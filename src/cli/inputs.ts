@@ -366,6 +366,10 @@ export function changesOf(flags: Flags, times: TypedTimes): Partial<TaskFields> 
   if (week !== undefined) {
     changes.week = week === NONE ? null : week;
   }
+  const parts = flags.get('parts');
+  if (parts !== undefined) {
+    changes.parts = parts === NONE ? [] : listOf('--parts', parts).map(taskIdOf);
+  }
   const after = flags.get('after');
   if (after !== undefined) {
     changes.after = after === NONE ? [] : afterOf(after);

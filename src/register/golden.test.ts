@@ -37,6 +37,7 @@ describe('golden register logs', () => {
       noGoal: false,
       week: '2030-01-07',
       after: [],
+      parts: [],
       size: null,
       type: null,
       critical: false,

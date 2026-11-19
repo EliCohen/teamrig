@@ -16,7 +16,7 @@ const fields = (owner: string, title = 'Ship it'): TaskFields => ({
   goals: [],
   noGoal: false,
   week: null,
-  after: [],
+  after: [], parts: [],
   size: null,
   type: null,
   critical: false,

@@ -98,7 +98,8 @@ export function rankParts(task: Task, tree: TaskTree): string[] {
 
 /**
  * The fields every task row starts with: `T12 in-progress`, its {@link rankParts}, `p2`, its type past a plain task
- * (`bug`, `critical bug`), `owner alpha`, then `due 01-15` and `after T5,T6` (its plan dependency) when it has them. The
+ * (`bug`, `critical bug`), `owner alpha`, then `due 01-15`, `after T5,T6` (its plan dependency) and `parts T7,T8` (the
+ * tasks it is a goal of) when it has them. The
  * due is the effective one of `tree`, in its zone: an earlier due of a task that needs it names that task (`due 01-10
  * (from T194)`).
  */
@@ -115,6 +116,9 @@ function rowHead(task: Task, team: string | undefined, tree: TaskTree): string[]
   }
   if (task.after.length > 0) {
     parts.push(`after ${task.after.join(',')}`);
+  }
+  if (task.parts.length > 0) {
+    parts.push(`parts ${task.parts.join(',')}`);
   }
   return parts;
 }
@@ -384,6 +388,7 @@ export function formatEvent(event: RegisterEvent, zone: TimeZone): string {
         task.week === null ? undefined : `week=${task.week}`,
         task.goals.length > 0 ? `goals=${task.goals.join(',')}` : task.noGoal ? 'goals=none' : undefined,
         task.after.length === 0 ? undefined : `after=${task.after.join(',')}`,
+        task.parts.length === 0 ? undefined : `parts=${task.parts.join(',')}`,
         task.size === null ? undefined : `size=${sizeText(task.size)}`,
         task.type === null ? undefined : `type=${task.type}`,
         task.critical ? 'critical=true' : undefined,

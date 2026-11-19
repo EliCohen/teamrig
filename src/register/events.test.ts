@@ -6,7 +6,7 @@ import { TEST_CARD } from '../testing/card.ts';
 import { EVENT_VERSION, eventRecord, parseEvent, TASK_LINE_VERSION, type EventParse, type RegisterEvent } from './events.ts';
 
 const BASE = { id: 'T3', at: '2030-01-07T09:00:00.000Z', by: 'alpha' };
-const TASK = { title: 'A task', description: null, owner: 'alpha', source: 'owner', ref: null, priority: 2, due: null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null };
+const TASK = { title: 'A task', description: null, owner: 'alpha', source: 'owner', ref: null, priority: 2, due: null, goals: [], noGoal: false, week: null, after: [], parts: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null };
 
 function parse(record: JsonRecord, version = 0): EventParse {
   return parseEvent({ lineNumber: 1, raw: JSON.stringify(record), record, version });
@@ -24,9 +24,9 @@ function createdMark(result: EventParse): [string | null, boolean] | undefined {
 describe('eventRecord', () => {
   it('leaves an empty after, a null description, size, type, pin, exempt or workClass and a false critical or noGoal off a create line, and keeps ones that hold something', () => {
     const create: RegisterEvent = { ...BASE, v: 2, type: 'create', task: TASK };
-    const { after, description, size, type, critical, noGoal, pin, exempt, workClass, prepares, ...withoutEither } = TASK;
+    const { after, parts, description, size, type, critical, noGoal, pin, exempt, workClass, prepares, ...withoutEither } = TASK;
     assert.deepEqual(eventRecord(create), { ...create, task: withoutEither });
-    assert.deepEqual([after, description, size, type, critical, noGoal, pin, exempt, workClass, prepares], [[], null, null, null, false, false, null, null, null, null]);
+    assert.deepEqual([after, parts, description, size, type, critical, noGoal, pin, exempt, workClass, prepares], [[], [], null, null, null, false, false, null, null, null, null]);
     const marked: RegisterEvent = { ...create, task: { ...TASK, type: 'bug', critical: true } };
     assert.deepEqual(eventRecord(marked), { ...marked, task: { ...withoutEither, type: 'bug', critical: true } });
     const described: RegisterEvent = { ...create, task: { ...TASK, description: 'Why it matters.\nWhat to do.' } };
@@ -340,6 +340,19 @@ describe('parseEvent', () => {
     }
     for (const value of ['', '1st', 'Road/map', 'x'.repeat(33), 7]) {
       assert.equal(reason(parse({ ...BASE, type: 'create', task: { ...TASK, workClass: value } }, 2)), `bad workClass ${JSON.stringify(value)}`, String(value));
+    }
+  });
+
+  it("reads a goal's parts on a create line and an update, reads an older line as none, and refuses a list that is not task ids (T3155)", () => {
+    const goal: RegisterEvent = { ...BASE, v: 2, type: 'create', task: { ...TASK, parts: ['T7', 'T8'] } };
+    assert.deepEqual(parse(eventRecord(goal), 2), { kind: 'event', event: goal });
+    const { parts, ...older } = TASK;
+    assert.deepEqual(parts, []);
+    const old = parse({ ...BASE, type: 'create', task: older }, 2);
+    assert.deepEqual(old.kind === 'event' && old.event.type === 'create' ? old.event.task.parts : undefined, []);
+    assert.deepEqual(parse({ ...BASE, type: 'update', changes: { parts: ['T7'] } }, 2), { kind: 'event', event: { ...BASE, v: 2, type: 'update', changes: { parts: ['T7'] }, note: null } });
+    for (const value of ['T7', ['7'], [7]]) {
+      assert.equal(reason(parse({ ...BASE, type: 'update', changes: { parts: value } }, 2)), 'parts is not a list of task ids', JSON.stringify(value));
     }
   });
 

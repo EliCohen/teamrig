@@ -265,11 +265,13 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   update <id> [--title ..] [--description ..|none] [--owner ..] [--priority p<n>|blocker] [--ref ..|none]
       [--due <date>|none] [--goals a,b|none] [--week <date>|none] [--after T5,T6|none] [--size <pct>|none]
       [--type task|bug] [--class <name>|none] [--critical|--not-critical] [--pin|--unpin]
-      [--exempt|--not-exempt] [--prepares <goal>:<slice>|none] [--note ..]
-      the lead may change owner, priority, due, week, after, size, type, class, critical, pin and exempt on any
+      [--exempt|--not-exempt] [--prepares <goal>:<slice>|none] [--parts T7,T8|none] [--note ..]
+      the lead may change owner, priority, due, week, after, parts, size, type, class, critical, pin and exempt on any
       task
       --exempt: a held owner still wakes for the task past the daily cap or a plain budget cut, never a stop;
       set only by a leader above the owner (the lead on its own tasks too)
+      --after orders tasks only (blocked-by links on the issue host); --parts T7,T8|none: makes the task a goal of
+      those parts: their issues become its sub-issues and its own issue shows no status label; none clears it
       --pin: puts the task above every other task on its owner's list, set by the owner's leaders (the lead
       on its own tasks too); it moves the owner's earlier pin, and handing the task on clears it
       --prepares <goal>:<slice>|none: marks a design, study or prep plan for that slice of a goal, set only by

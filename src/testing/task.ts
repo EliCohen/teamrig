@@ -15,6 +15,7 @@ export function testTask(overrides: Partial<Task> = {}): Task {
     noGoal: false,
     week: null,
     after: [],
+    parts: [],
     size: null,
     type: null,
     critical: false,

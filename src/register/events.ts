@@ -23,8 +23,8 @@ import { parseWaits, type WaitReason } from './waits.ts';
  * `review` (T916), a task's `type` and `critical` mark (T1252), which replaced `kind`, and a `done` status's `watch`
  * (T1306), an update's `waits` (T1295), a task's `noGoal` mark (T1730), an update's `decided` mark (T1366) and its
  * `sizeBase` (T649), a task's `workClass` (T2076), a start's `oneCommit` mark (T2110), an update's hand step `audit`
- * (T2312), a card's `affects` (T2623), a task's `prepares` marker (T2453), an update's `securityVerdict` (T2761) and a task's `blocker` mark on p0 (T4329),
- * which an older reader ignores:
+ * (T2312), a card's `affects` (T2623), a task's `prepares` marker (T2453), an update's `securityVerdict` (T2761), a task's `blocker` mark on p0 (T4329) and
+ * its `parts` (T3155), which an older reader ignores:
  * each reads there as none (an answered update as a note alone). An older teamrig re-serialized the events of the snapshot a rotation or
  * `compact` rewrites, so it dropped such a field there (the archive keeps the lines as written); this one copies
  * each kept line as written (compaction.ts).
@@ -79,6 +79,11 @@ export interface TaskFields {
   readonly week: string | null;
   /** The plan dependency: tasks to finish before this one starts (`after T5`). Absent on older lines: none. */
   readonly after: readonly string[];
+  /**
+   * The tasks this one is a goal of (T3155): its parts, whose issues become its sub-issues while its own issue shows no
+   * status. `after` is plain ordering and never makes a task a goal. Absent on older lines: none.
+   */
+  readonly parts: readonly string[];
   /** What the task still costs, in percent of the weekly usage limit (above 0, at most 100). Absent on older lines: not sized. */
   readonly size: number | null;
   /**
@@ -145,7 +150,7 @@ const LEGACY_KINDS: ReadonlyMap<unknown, Pick<TaskFields, 'type' | 'critical'>> 
   ['critical', { type: 'bug', critical: true }],
 ]);
 
-export const TASK_FIELD_NAMES = ['title', 'description', 'owner', 'source', 'ref', 'priority', 'due', 'goals', 'noGoal', 'week', 'after', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares'] as const;
+export const TASK_FIELD_NAMES = ['title', 'description', 'owner', 'source', 'ref', 'priority', 'due', 'goals', 'noGoal', 'week', 'after', 'parts', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares'] as const;
 
 export type TaskFieldName = (typeof TASK_FIELD_NAMES)[number];
 
@@ -283,7 +288,7 @@ export function sizeProblem(value: number): string | undefined {
 const STATUS_NAME = /^[a-z]+(?:-[a-z]+)*$/;
 
 /**
- * The record an event is written as. A create line leaves out an empty `after`, a null `description`, `size`, `type`,
+ * The record an event is written as. A create line leaves out an empty `after` or `parts`, a null `description`, `size`, `type`,
  * `pin`, `workClass` or `prepares` and a false `critical` or `noGoal`, which read back as none, so a task without them costs
  * no bytes and its line is the one an older teamrig wrote. A blocker priority, a create's or an update's, is written as
  * p0 with BLOCKER_FIELD (diskPriority).
@@ -298,6 +303,7 @@ export function eventRecord(event: RegisterEvent): JsonRecord {
   const task = diskPriority(event.task);
   const left = (name: string): boolean =>
     (name === 'after' && task.after.length === 0) ||
+    (name === 'parts' && task.parts.length === 0) ||
     (name === 'description' && task.description === null) ||
     (name === 'size' && task.size === null) ||
     (name === 'type' && task.type === null) ||
@@ -598,6 +604,16 @@ function readField(fields: { -readonly [K in TaskFieldName]?: TaskFields[K] }, n
         return 'after is not a list of task ids';
       }
       fields.after = value;
+      return undefined;
+    case 'parts':
+      if (value === undefined || value === null) {
+        fields.parts = [];
+        return undefined;
+      }
+      if (!Array.isArray(value) || !value.every((id): id is string => typeof id === 'string' && TASK_ID.test(id))) {
+        return 'parts is not a list of task ids';
+      }
+      fields.parts = value;
       return undefined;
     case 'size':
       if (value === undefined || value === null) {

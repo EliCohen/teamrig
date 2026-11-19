@@ -48,10 +48,11 @@ export const IMPORT_STATUSES: readonly TaskStatus[] = ['open', 'done', 'dropped'
 /**
  * Fields the lead may change on a task someone else owns: who does it, how urgent, when, in what order and its size
  * (the lead plans the week), its type and critical mark, so the lead can mark another session's fix a bug, its
- * work class, as leaders triage the class of their sessions' tasks (T2076), the goal slice it prepares (T2453) and
- * its exemption from its owner's rest (T4948).
+ * work class, as leaders triage the class of their sessions' tasks (T2076), the goal slice it prepares (T2453), the
+ * parts it is a goal of (T3155), as the lead plans which tasks make up which, and its exemption from its owner's rest
+ * (T4948).
  */
-export const LEAD_FIELDS: readonly TaskFieldName[] = ['owner', 'priority', 'due', 'week', 'after', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares'];
+export const LEAD_FIELDS: readonly TaskFieldName[] = ['owner', 'priority', 'due', 'week', 'after', 'parts', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares'];
 
 /**
  * Fields the lead may change on a task whose owner is no session of the team any more (a retired hire, a session that
@@ -393,6 +394,8 @@ export class RegisterPolicy {
       noGoal: input.noGoal ?? false,
       week: input.week ?? null,
       after: input.after ?? [],
+      // A goal's parts are marked with `update` once both tasks exist.
+      parts: [],
       size: input.size ?? null,
       type: input.type ?? null,
       critical: input.critical ?? false,
@@ -1305,10 +1308,11 @@ export class RegisterPolicy {
     // A task keeps the source it was added with, even one from the parent team's lead.
     const sourceRule: SourceRule = (source) => (source === task.source ? undefined : this.teamSourceProblem(source));
     const after = changes.after === undefined ? undefined : afterChangeProblem(task, changes.after, state, elsewhere);
+    const parts = changes.parts === undefined ? undefined : partsProblem(task.id, changes.parts, state, elsewhere);
     const goals = changes.goals === undefined ? undefined : this.goalProblem(changes.goals, goalTags);
     // Only a change to what a blocker rests on is judged, so a blocker added before these rules still takes other edits.
     const blocker = changes.priority === undefined && changes.after === undefined && changes.description === undefined ? undefined : blockerProblem(task, merged);
-    const problem = after ?? this.checkFields(merged, sourceRule, task) ?? blocker ?? goals ?? this.checkText('note', text);
+    const problem = after ?? parts ?? this.checkFields(merged, sourceRule, task) ?? blocker ?? goals ?? this.checkText('note', text);
     return problem === undefined ? ok({ changes, note: text }) : refuse(problem);
   }
 
@@ -1445,7 +1449,7 @@ export class RegisterPolicy {
     if (!input.ref.startsWith(prefix)) {
       return refuse(`ref ${input.ref} is not a ${source} ref: it starts with ${prefix}`);
     }
-    const fields: TaskFields = { ...input, source, due: input.due ?? null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null };
+    const fields: TaskFields = { ...input, source, due: input.due ?? null, goals: [], noGoal: false, week: null, after: [], parts: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null };
     const holder = [...state.tasks.values()].find((task) => task.ref === input.ref);
     if (holder !== undefined) {
       return refuse(`${holder.id} already has ref ${input.ref}`);
@@ -1586,8 +1590,8 @@ export class RegisterPolicy {
 const OWN_LIMITS: readonly string[] = ['title', 'description'];
 
 function pickFields(task: Task): TaskFields {
-  const { title, description, owner, source, ref, priority, due, goals, noGoal, week, after, size, type, critical, pin, exempt, workClass, prepares } = task;
-  return { title, description, owner, source, ref, priority, due, goals, noGoal, week, after, size, type, critical, pin, exempt, workClass, prepares };
+  const { title, description, owner, source, ref, priority, due, goals, noGoal, week, after, parts, size, type, critical, pin, exempt, workClass, prepares } = task;
+  return { title, description, owner, source, ref, priority, due, goals, noGoal, week, after, parts, size, type, critical, pin, exempt, workClass, prepares };
 }
 
 /** An update naming goals for a task said to serve none also clears that mark, which a task with goals cannot hold. */
@@ -1807,6 +1811,50 @@ function afterProblem(id: string | null, after: readonly string[], state: Regist
     const loop = loopProblem(id, other, tasks, false);
     if (loop !== undefined) {
       return loop;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The parts of goal `id` must exist, here or on another register of the team tree, be named once, and never have `id`
+ * among their own parts, directly or not: an issue cannot be a sub-issue of its own sub-issue.
+ */
+function partsProblem(id: string, parts: readonly string[], state: RegisterState, elsewhere: TasksElsewhere): string | undefined {
+  const twice = parts.find((other, index) => parts.indexOf(other) !== index);
+  if (twice !== undefined) {
+    return `--parts names ${twice} twice`;
+  }
+  if (parts.includes(id)) {
+    return `${id} cannot be a part of itself`;
+  }
+  const missing = parts.find((other) => !elsewhere.has(other) && taskNumber(other) >= taskNumber(state.nextId));
+  if (missing !== undefined) {
+    return `no task ${missing}`;
+  }
+  const tasks = treeTasks(state, elsewhere);
+  for (const part of parts) {
+    const path = partPath(tasks, part, id, new Set());
+    if (path !== undefined) {
+      return `${[id, ...path].join(' has part ')} would be a loop: a goal cannot be a part of its own part (teamrig update ${part} --parts none to clear)`;
+    }
+  }
+  return undefined;
+}
+
+/** The chain of parts from `from` down to `to`, both named, or undefined when `to` is not among them. */
+function partPath(tasks: ReadonlyMap<string, Pick<Task, 'parts'>>, from: string, to: string, seen: Set<string>): string[] | undefined {
+  if (from === to) {
+    return [to];
+  }
+  if (seen.has(from)) {
+    return undefined;
+  }
+  seen.add(from);
+  for (const part of tasks.get(from)?.parts ?? []) {
+    const rest = partPath(tasks, part, to, seen);
+    if (rest !== undefined) {
+      return [from, ...rest];
     }
   }
   return undefined;

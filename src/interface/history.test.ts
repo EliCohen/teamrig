@@ -36,6 +36,7 @@ function fields(changes: Partial<TaskFields> = {}): TaskFields {
     noGoal: false,
     week: null,
     after: [],
+    parts: [],
     size: null,
     type: null,
     critical: false,
