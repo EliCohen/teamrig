@@ -17,7 +17,8 @@ import { parseRef } from './ref.ts';
  * issue a person assigned keeps its assignees, and the push takes none off.
  * An open task no session has scheduled leaves its issue open to anyone (T3021): `status:open` and no assignee, so a
  * contributor sees what is free to take. A scheduled one, or one a person took, shows `status:claimed`. A goal, a
- * task planned after its parts, shows no status label: its parts' issues carry theirs (T3056).
+ * task that names its parts (`update --parts`), shows no status label: its parts' issues carry theirs (T3056). A task
+ * planned after another is ordered only, not a goal, so it shows its status like any other (T3155).
  */
 
 /** The label namespace the push owns: any label in it but the task's own is taken off. */
@@ -91,7 +92,7 @@ export function hourPushWrites(probeSeconds: number, sent: number): number {
 export type IssueGoal = { readonly open: true; readonly label: string | undefined; readonly claim: boolean } | { readonly open: false; readonly reason: CloseReason };
 
 /** The task facts that decide its issue's look. */
-export type GoalFacts = Pick<Task, 'status' | 'due' | 'after'>;
+export type GoalFacts = Pick<Task, 'status' | 'due' | 'parts'>;
 
 /**
  * Whether a session has taken the task on: started, or given a due date. An open one with neither is work no session
@@ -102,11 +103,12 @@ export function scheduled(task: Pick<Task, 'status' | 'due'>): boolean {
 }
 
 /**
- * Whether the task is a goal: a whole planned after its parts, which the issue links make the parent of their issues
- * (issues/links.ts). Its parts carry the status, so its own issue shows none.
+ * Whether the task is a goal: a whole that names its parts, which the issue links make the parent of their issues
+ * (issues/links.ts). Its parts carry the status, so its own issue shows none. An after edge is plain ordering (T3155):
+ * 133 tasks of one register used it so, and reading them as goals left 75 issues with no status label.
  */
-export function isGoal(task: Pick<Task, 'after'>): boolean {
-  return task.after.length > 0;
+export function isGoal(task: Pick<Task, 'parts'>): boolean {
+  return task.parts.length > 0;
 }
 
 /**

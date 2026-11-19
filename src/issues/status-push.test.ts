@@ -51,9 +51,14 @@ describe('issueGoal (T2682)', () => {
     assert.deepEqual(issueGoal(task({ status: 'open' }), TAKEN), { open: true, label: 'status:claimed', claim: false });
   });
 
-  it('gives a goal, a task planned after its parts, no status label (T3056)', () => {
-    assert.deepEqual(issueGoal(task({ status: 'open', after: ['T2'] }), FREE), { open: true, label: undefined, claim: false });
-    assert.deepEqual(issueGoal(task({ status: 'in-progress', after: ['T2'] }), FREE), { open: true, label: undefined, claim: true });
+  it('gives a goal, a task that names its parts, no status label (T3056)', () => {
+    assert.deepEqual(issueGoal(task({ status: 'open', parts: ['T2'] }), FREE), { open: true, label: undefined, claim: false });
+    assert.deepEqual(issueGoal(task({ status: 'in-progress', parts: ['T2'] }), FREE), { open: true, label: undefined, claim: true });
+  });
+
+  it('gives a task planned after another its status label: an after edge is ordering, not a goal (T3155)', () => {
+    assert.deepEqual(issueGoal(task({ status: 'open', after: ['T2'] }), FREE), { open: true, label: 'status:open', claim: false });
+    assert.deepEqual(issueGoal(task({ status: 'in-progress', after: ['T2'] }), FREE), { open: true, label: 'status:in progress', claim: true });
   });
 
   it('gives a design issue no status label and no claim, whatever its task, until the task closes (T3096)', () => {
@@ -65,7 +70,7 @@ describe('issueGoal (T2682)', () => {
 
   it('closes a done task as completed and a dropped one as not planned, goal or not', () => {
     assert.deepEqual(issueGoal(task({ status: 'done' }), FREE), { open: false, reason: 'completed' });
-    assert.deepEqual(issueGoal(task({ status: 'dropped', after: ['T2'] }), FREE), { open: false, reason: 'not-planned' });
+    assert.deepEqual(issueGoal(task({ status: 'dropped', parts: ['T2'] }), FREE), { open: false, reason: 'not-planned' });
   });
 });
 
@@ -76,9 +81,9 @@ describe('scheduled and isGoal (T3021)', () => {
     assert.equal(scheduled({ status: 'waiting', due: null }), true);
   });
 
-  it('counts a task as a goal when it is planned after parts', () => {
-    assert.equal(isGoal({ after: [] }), false);
-    assert.equal(isGoal({ after: ['T2', 'T3'] }), true);
+  it('counts a task as a goal when it names parts', () => {
+    assert.equal(isGoal({ parts: [] }), false);
+    assert.equal(isGoal({ parts: ['T2', 'T3'] }), true);
   });
 });
 
@@ -496,9 +501,15 @@ describe('the assignee (T2999)', () => {
 
   it('takes every status label off a goal, and still assigns it once scheduled (T3056)', () => {
     const issues = [testHostIssue(7, { labels: ['feature', 'status:open'] }), testHostIssue(8)];
-    const tasks = [holding('T1', 7, { owner: 'bravo', after: ['T3'] }), holding('T2', 8, { owner: 'bravo', status: 'in-progress', after: ['T3'] })];
+    const tasks = [holding('T1', 7, { owner: 'bravo', parts: ['T3'] }), holding('T2', 8, { owner: 'bravo', status: 'in-progress', parts: ['T3'] })];
     const plan = planPush(REPO, issues, tasks, undefined, who);
     assert.deepEqual(plan.changes.map(changeLine), ['LABEL acme/web#7 T1 open: take off status:open', 'ASSIGN acme/web#8 T2 in-progress: assign octocat']);
+  });
+
+  it('gives back the status label of an issue whose task is only planned after another (T3155)', () => {
+    const issues = [testHostIssue(7, { labels: ['feature'] })];
+    const plan = planPush(REPO, issues, [holding('T1', 7, { owner: 'bravo', status: 'in-progress', after: ['T3'] })], undefined, who);
+    assert.deepEqual(plan.changes.map(changeLine), ['LABEL acme/web#7 T1 in-progress: add status:in progress, assign octocat']);
   });
 
   it('assigns no closing issue, and nobody without logins', () => {
