@@ -1,12 +1,13 @@
 /**
- * Issue links from the task tree. The register has no parent field: a whole is planned after its parts (`update T9
- * --after T10,T11`), so each `after` edge between two tasks whose refs are issues of one repository becomes links on
- * the host. Every edge makes the whole blocked by the part; a part with one whole also becomes its sub-issue, since
- * an issue has one parent at most. A started task cannot take an `after` edge, so it waits on a task instead
- * (`set --waits task:T10`): that wait makes it blocked by the other task's issue too, but never its parent, since a
- * task waited on is a blocker, not a part. Links are only ever added: one a person set on the host stays. A link is
- * between two issues, not two tasks: two tasks can hold one issue, so the edges are kept once per issue pair, and an
- * edge between two tasks of one issue makes no link (T3352).
+ * Issue links from the task tree, between two tasks whose refs are issues of one repository. A goal names its parts
+ * (`update T9 --parts T10,T11`, T3155): each part blocks the goal and, with one goal only, becomes its sub-issue, since
+ * an issue has one parent at most. An `after` edge is plain ordering (`update T9 --after T10`): the later task is
+ * blocked by the earlier one and never its parent. A started task cannot take an `after` edge, so it waits on a task
+ * instead (`set --waits task:T10`): that wait makes it blocked by the other task's issue too. Links are added, and one
+ * kind only is taken off: a sub-issue under a task that is only planned after it, as issue links made before parts
+ * existed (T3155). Any other link a person set on the host stays. A link is between two issues, not two tasks: two
+ * tasks can hold one issue, so the edges are kept once per issue pair, and an edge between two tasks of one issue makes
+ * no link (T3352).
  */
 
 import type { Task } from '../register/fold.ts';
@@ -14,10 +15,19 @@ import type { IssueTarget } from './host.ts';
 import type { LinkedIssue } from './issue.ts';
 import { parseRef } from './ref.ts';
 
-/** One link to add: a sub-issue under its parent, or a blocker on the issue it blocks. */
+/** One link to add, a sub-issue under its parent or a blocker on the issue it blocks, or a sub-issue to take off. */
 export type LinkWrite =
   | { readonly kind: 'sub-issue'; readonly parent: IssueTarget; readonly child: IssueTarget; readonly childId: number }
-  | { readonly kind: 'blocked-by'; readonly target: IssueTarget; readonly blocker: IssueTarget; readonly blockerId: number };
+  | { readonly kind: 'blocked-by'; readonly target: IssueTarget; readonly blocker: IssueTarget; readonly blockerId: number }
+  | SubIssueRemove;
+
+/** A sub-issue to take off its parent. */
+export interface SubIssueRemove {
+  readonly kind: 'sub-issue-remove';
+  readonly parent: IssueTarget;
+  readonly child: IssueTarget;
+  readonly childId: number;
+}
 
 /** The links to add on one repository, and how many of the tree's links were left, by why. */
 export interface LinkPlan {
@@ -40,8 +50,8 @@ export function refTarget(task: Pick<Task, 'ref'>): IssueTarget | undefined {
 }
 
 /**
- * One edge between two tasks of the repository: the whole is planned after the part (`after`, which also asks for
- * the sub-issue), or waits on it (a task wait, which asks for the blocker only).
+ * One edge between two tasks of the repository: the whole names the part among its parts (which asks for the blocker
+ * and the sub-issue), or is planned after it or waits on it (which ask for the blocker only).
  */
 interface Edge {
   readonly whole: IssueTarget;
@@ -49,15 +59,40 @@ interface Edge {
   readonly sub: boolean;
 }
 
-/** The ids `task` is planned after, each asking for a sub-issue, then those it waits on and is not planned after. */
+/** The ids `task` names as its parts, each asking for a sub-issue, then those it is planned after or waits on, once each. */
 function partsOf(task: Task): readonly { readonly id: string; readonly sub: boolean }[] {
-  const waited = task.waits.flatMap((reason) => (reason.kind === 'task' && !task.after.includes(reason.id) ? [reason.id] : []));
-  return [...task.after.map((id) => ({ id, sub: true })), ...[...new Set(waited)].map((id) => ({ id, sub: false }))];
+  const waited = task.waits.flatMap((reason) => (reason.kind === 'task' ? [reason.id] : []));
+  const ordered = [...new Set([...task.after, ...waited])].filter((id) => !task.parts.includes(id));
+  return [...task.parts.map((id) => ({ id, sub: true })), ...ordered.map((id) => ({ id, sub: false }))];
 }
 
 /**
- * The links the tasks' `after` edges and task waits ask for on `repo` (`owner/name`, lowercase) that `issues`, the
- * host's read of it, does not have yet. A dropped task makes no link: its plan no longer holds.
+ * The sub-issues to take off: an issue under the issue of a task that is only planned after it, not a goal of it. issue
+ * links made every after edge a sub-issue before goals named their parts (T3155), and those hang 75 ordered issues
+ * under issues they are not part of. A dropped task's link goes too, as the plan that made it no longer holds.
+ */
+function orderedSubIssues(tasks: ReadonlyMap<string, Task>, repo: string, byNumber: ReadonlyMap<number, LinkedIssue>): SubIssueRemove[] {
+  const removes: SubIssueRemove[] = [];
+  for (const whole of tasks.values()) {
+    const wholeTarget = refTarget(whole);
+    if (wholeTarget?.repo !== repo) {
+      continue;
+    }
+    for (const id of whole.after.filter((other) => !whole.parts.includes(other))) {
+      const partTarget = refTarget(tasks.get(id) ?? { ref: null });
+      const part = partTarget?.repo === repo ? byNumber.get(partTarget.number) : undefined;
+      if (partTarget !== undefined && part?.parent?.repo === repo && part.parent.number === wholeTarget.number) {
+        removes.push({ kind: 'sub-issue-remove', parent: wholeTarget, child: partTarget, childId: part.hostId });
+      }
+    }
+  }
+  return removes;
+}
+
+/**
+ * The links the tasks' parts, `after` edges and task waits ask for on `repo` (`owner/name`, lowercase) that `issues`,
+ * the host's read of it, does not have yet, after the sub-issues an `after` edge alone made, taken off first so a part
+ * they held can go under its goal. A dropped task makes no link: its plan no longer holds.
  */
 export function planLinks(tasks: ReadonlyMap<string, Task>, repo: string, issues: readonly LinkedIssue[]): LinkPlan {
   const edges = new Map<string, Edge>();
@@ -84,11 +119,15 @@ export function planLinks(tasks: ReadonlyMap<string, Task>, repo: string, issues
     }
   }
   const byNumber = new Map(issues.map((issue) => [issue.number, issue]));
+  // Two tasks can hold one issue (T3352): a sub-issue one of them names as a part stays, though the other is only
+  // planned after it, or each run would take it off and put it back.
+  const removes = orderedSubIssues(tasks, repo, byNumber).filter((remove) => edges.get(`${remove.parent.number}>${remove.child.number}`)?.sub !== true);
+  const freed = new Set(removes.map((remove) => remove.child.number));
   const wholesOf = new Map<number, number>();
   for (const edge of [...edges.values()].filter((each) => each.sub)) {
     wholesOf.set(edge.part.number, (wholesOf.get(edge.part.number) ?? 0) + 1);
   }
-  const writes: LinkWrite[] = [];
+  const writes: LinkWrite[] = [...removes];
   let present = 0;
   let otherParent = 0;
   let manyWholes = 0;
@@ -112,7 +151,7 @@ export function planLinks(tasks: ReadonlyMap<string, Task>, repo: string, issues
       manyWholes += 1;
     } else if (part.parent?.repo === repo && part.parent.number === whole.number) {
       present += 1;
-    } else if (part.parent !== undefined) {
+    } else if (part.parent !== undefined && !freed.has(part.number)) {
       otherParent += 1;
     } else {
       writes.push({ kind: 'sub-issue', parent: edge.whole, child: edge.part, childId: part.hostId });
@@ -123,5 +162,5 @@ export function planLinks(tasks: ReadonlyMap<string, Task>, repo: string, issues
 
 /** The issues a plan writes on: a sub-issue's parent, a blocker's blocked issue. */
 export function changedIssues(plan: Pick<LinkPlan, 'writes'>): number {
-  return new Set(plan.writes.map((write) => (write.kind === 'sub-issue' ? write.parent.number : write.target.number))).size;
+  return new Set(plan.writes.map((write) => (write.kind === 'blocked-by' ? write.target.number : write.parent.number))).size;
 }
