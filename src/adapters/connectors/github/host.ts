@@ -57,6 +57,7 @@ import {
 import {
   assigneeReadArgs,
   blockedByAddArgs,
+  subIssueRemoveArgs,
   commentsReadArgs,
   fieldValueSetArgs,
   pullFilesArgs,
@@ -624,6 +625,10 @@ export class GitHubIssueHost implements IssueHost {
 
   addSubIssue(parent: IssueTarget, childId: number): Promise<HostEnd> {
     return this.write(parent, { args: subIssueAddArgs(parent, childId) }, 'add a sub-issue to');
+  }
+
+  removeSubIssue(parent: IssueTarget, childId: number): Promise<HostEnd> {
+    return this.write(parent, subIssueRemoveArgs(parent, childId), 'take a sub-issue off');
   }
 
   addBlockedBy(target: IssueTarget, blockerId: number): Promise<HostEnd> {
