@@ -370,6 +370,12 @@ Flags:
   `set --status waiting --waits task:T5`). The owner or a leader above it changes it. A plan that would close a
   loop (`T5 -> T3 -> T5`: T3 already needs T5) is refused with the fix ([errors](errors.md)).
 - `--size <pct>|none`: a new size, in percent of the weekly usage limit, or `none` to clear it.
+- `--parts T7,T8|none`: makes the task a goal made of those tasks, or `none` to clear it. `--after` only orders
+  tasks: on the issue host it links a blocked-by, and the task's issue keeps its status label. A goal's issue takes
+  its parts' issues as sub-issues and shows no status label of its own (its parts carry theirs). The owner or a
+  leader above it sets it; each part must exist, be named once, and never hold the goal among its own parts (the
+  loop is refused with the fix). `add` takes no `--parts`: tie the tasks once they exist. Its `list --all` row says
+  `parts T7,T8`.
 - `--type task|bug`: makes the item a task or a bug (`--type task` also quiets the hint); the lead may type any
   task. A critical bug made a task loses its critical mark.
 - `--class <name>|none`: a new work class, one of `focus.classes` in any case, or `none` to clear it (it then counts as
@@ -1467,7 +1473,7 @@ Flags:
   `gh:<owner>/<name>#<number>` ref, the writes that make the issue show the task's status. An active task gives its
   issue one label (`open` `status:open` while no one scheduled or took it, `status:claimed` once it has a due date
   or an assignee, `in-progress` `status:in progress`, `waiting` `status:waiting`, `verifying` `status:in review`)
-  and any other `status:` label comes off; a goal, a task planned after its parts, shows none, as its parts' issues
+  and any other `status:` label comes off; a goal, a task that names its parts (`update --parts`), shows none, as its parts' issues
   carry theirs, and so does a design issue (labelled `design`: talk, not work to take until agreed), which is also
   assigned to no one; a done task closes it as completed, a
   dropped one as not planned. It plans against the issues as GitHub lists them now, so a label someone changed by
@@ -2128,9 +2134,11 @@ RERUN acme/web run 45027704561 (ci.yml, push): its failed jobs started again as 
 
 Puts the task tree on the issues of `github.repos`. A task planned after another or waiting on it (a `task:` wait),
 both mirrored in one repository (their `ref`s are `gh:owner/name#n`), becomes blocked by it on GitHub; a part of
-exactly one whole (a task planned after its parts) becomes its sub-issue too. Without `--yes` it reads the links
-GitHub has and shows what it would add, writing nothing. It only adds: a link a person set, or a part under another
-parent, stays as it is, and an edge to another repository is left for a person (the `LEFT` line counts them). It
+exactly one goal (a task that names its parts, `teamrig update T9 --parts T10,T11`) becomes its sub-issue too and
+blocks it. Planning a task after another is ordering only, never a sub-issue: a sub-issue that an older teamrig hung
+under a task only planned after it is taken off first (a `TAKE-OFF` line), the one link it removes. Without `--yes`
+it reads the links GitHub has and shows what it would change, writing nothing. A link a person set, or a part under
+another parent, stays as it is, and an edge to another repository is left for a person (the `LEFT` line counts them). It
 stops a repository at its first failed link; a rerun reads again and adds only what is still missing. The task list
 is only read. Exit 1 when a repository could not be read or a link not added, 2 when refused, else 0.
 

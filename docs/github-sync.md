@@ -592,7 +592,7 @@ PREVIEW nothing was written; a push would send 7 write(s) now, at most 40 a run,
 - **One status label.** An `open` task no one scheduled shows `status:open`: open to anyone, no one assigned. Once
   it has a due date, or a person assigned the issue, it shows `status:claimed`. `in-progress` shows
   `status:in progress`, `waiting` `status:waiting`, `verifying` `status:in review`; any other `status:` label comes
-  off. A goal, a task planned after its parts, shows none: its parts' issues carry theirs. Done closes the issue as
+  off. A goal, a task that names its parts (`teamrig update T9 --parts T10,T11`), shows none: its parts' issues carry theirs. Done closes the issue as
   completed, dropped as not planned. A repository that lacks one of these labels gets it made first, with a
   `MADE` line: these five and `design` are the only labels teamrig ever makes, and the push makes its five only with
   `--yes` or the automatic push.
@@ -679,8 +679,9 @@ commenter, swaps `status:open` for `status:claimed`, and replies once with the r
 
 `teamrig issue links` puts the task tree on the issues of `github.repos`. A task planned after another (`--after`),
 or waiting on it (`--waits task:T10`), both mirrored in one repository, makes its issue blocked by the other's on
-GitHub. A whole is planned after its parts, so a part planned before exactly one whole becomes that whole's sub-issue
-as well. Without `--yes` it reads the links GitHub has and shows what it would add:
+GitHub. A goal names its parts (`teamrig update T9 --parts T10,T11`): each part blocks it, and a part of exactly one
+goal becomes that goal's sub-issue as well. Planning after is ordering only and never makes a sub-issue. Without
+`--yes` it reads the links GitHub has and shows what it would change:
 
 ```sh
 teamrig issue links
@@ -696,8 +697,10 @@ SUB-ISSUE #10 under #9
 PREVIEW nothing was written; teamrig issue links --yes adds the links above
 ```
 
-- **Adds only.** It never removes or moves a link. A part GitHub already shows under another parent gets only its
-  blocker, and a part of several wholes gets only blockers, as an issue has one parent. The `LEFT` line counts what
+- **Adds, with one take-off.** It removes one kind of link only: a sub-issue under a task that is only planned after
+  it, as teamrig made before goals named their parts (a `TAKE-OFF` line), so the issue can show its status label
+  again. It never moves or removes any other link. A part GitHub already shows under another parent gets only its
+  blocker, and a part of several goals gets only blockers, as an issue has one parent. The `LEFT` line counts what
   it leaves for a person, an edge to another repository among them.
 - **Rerun to finish.** It stops a repository at its first failed link (a refused token or a rate limit would refuse
   the rest too); a rerun reads GitHub again and adds only what is still missing.
@@ -758,7 +761,8 @@ again.
   description, word for word; `teamrig issue label` makes only one `areaOwners` names) or of one that file named
   when the same run read it, word for word, and
   `teamrig issue links`'s one link (`.../issues/<number>/sub_issues` or `.../dependencies/blocked_by`, `-X POST`
-  with one issue id only). No link is ever removed.
+  with one issue id only) and its one removal (`.../issues/<number>/sub_issue -X DELETE` with one issue id only,
+  for a sub-issue under a task only planned after it). No other link is ever removed.
 - **Never on disk in the clear.** The token lives in the system's credential store, encrypted under your login. It
   is never in the team config, a command line, a log or teamrig's output: teamrig hands it to `gh` as `GH_TOKEN` for
   that one run.
