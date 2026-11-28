@@ -1,4 +1,4 @@
-import { runsSession, sessionProcessOf } from "../open/session-processes.js";
+import { lookUpSessionProcess, runsSession, sessionProcessOf } from "../open/session-processes.js";
 import { sessionProcessCheckOf } from "./host.js";
 /**
  * Whether `pid` still runs a session, in the program of a host teamrig ships with or of the running host
@@ -14,4 +14,8 @@ export function runsHostSession(runtime, pid) {
  */
 export function hostSessionAbove(runtime) {
     return sessionProcessOf(runtime.sessionProcesses, runtime.sessionProcesses.parentPid, sessionProcessCheckOf(runtime));
+}
+/** {@link hostSessionAbove}, with why the lookup failed when it did, for the restart log (#706). */
+export function hostSessionLookup(runtime) {
+    return lookUpSessionProcess(runtime.sessionProcesses, runtime.sessionProcesses.parentPid, sessionProcessCheckOf(runtime));
 }

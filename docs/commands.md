@@ -59,7 +59,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       --read binds the answer to the card read (its cardDigest); refused on a task that waits on no
       decision or approval of the owner, an option its card lacks, yes or no to a decision, an option
       to an approval, a --read the card no longer matches, a security card without its current
-      verdict, and where Claude Code sets $CLAUDECODE
+      verdict, and where Claude Code sets $CLAUDECODE; once the owner enrolled a key (owner.proof), the
+      answer needs --read and the key's signature after the owner's gesture, kept on the decision, and a
+      proof not made, declined or not verified refuses it, the card staying in the decision queue
   owner later <[team/]T<id>> --until in-<n>h|tomorrow|monday|<time>   the owner puts a card off from
       the pane: to n hours from now, 09:00 on the team's clock tomorrow or next Monday, or a time; kept
       in the task's history as the owner's, the session told with no wake; refused on a task that
@@ -71,7 +73,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   restore                      what a restore would do now with each Claude Code session this machine
       recorded: RESTORE (how it comes back, at which effort), CLOSED (kept, reopened only on ask), HUNG
       (still running but mid-turn with its transcript unwritten 3 h, ended and reopened only on ask),
-      KEEP or DISCARD, and why; it only reads
+      KEEP or DISCARD (a tab teamrig closed, as the idle pass does, until teamrig reopens it), and why;
+      it only reads
   restore run [--since <time>] [--terminal <name>] [--home <dir>] [--tab]   reopens the Claude Code
       sessions the last shutdown killed, after a 60 s countdown (Enter: now, i: all with no prompt,
       a: also the tabs closed outside a shutdown in the last 48 h, k: also end and reopen the tabs
@@ -434,7 +437,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       leaves each other session; it changes nothing
   close <id|name> [--project <dir>] [--yes]   (the lead) ends an idle session's Claude Code and its tab
       to free the host, logged, so teamrig open resumes it; it refuses the lead, the delivery owner,
-      a session with work it can start or a time wait ending within 30 min, quiet under
+      a session with work it can start (until a wake by the idle pass went unanswered) or a time
+      wait ending within 30 min, quiet under
       open.headroom.closeIdleMinutes, in a turn, at a tool call or waiting on a decision it put to the
       person, running background work or shells, or too big or old to resume with no refresh ready;
       without --yes it shows the close and ends nothing

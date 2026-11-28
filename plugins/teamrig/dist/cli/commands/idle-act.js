@@ -54,7 +54,7 @@ export async function idleClose(args, runtime) {
         return report(runtime, kit, { ...act, ...unmeasured, at: runtime.clock.now(), outcome: 'failed', line: `FAILED to weigh ${label}: ${weighed.error}` });
     }
     const { verdict } = weighed;
-    if (verdict.kind === 'keep') {
+    if (verdict.kind !== 'close') {
         return report(runtime, kit, { ...act, ...unmeasured, at: runtime.clock.now(), outcome: 'kept', line: `KEPT ${verdict.why}` });
     }
     const before = await runtime.memory.commit();
@@ -80,6 +80,7 @@ function stayText(step) {
     switch (step.kind) {
         case 'close':
         case 'keep':
+        case 'wake':
             return 'it is running';
         case 'closed':
             return 'still closed, nothing it can start';

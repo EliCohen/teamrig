@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto';
-import { challengeDigest, instantOf, type OwnerProofChallenge } from './challenge.ts';
+import { challengeDigest } from './challenge.ts';
+import { instantOf, type OwnerProofChallenge } from './challenge-shape.ts';
 import { jcs } from './jcs.ts';
 import { RSA_MIN_MODULUS_BITS, type PinnedKey, type SignatureAlgorithm } from './pin.ts';
 
@@ -12,8 +13,14 @@ export interface ActBinding {
   readonly cardDigest: string | null;
 }
 
-/** What the nonce ledger knows of a challenge's nonce: never issued, already used, or issued for an act (its digest). */
-export type NonceState = { readonly kind: 'unknown' } | { readonly kind: 'used' } | { readonly kind: 'issued'; readonly actDigest: string };
+/**
+ * What the nonce ledger knows of a challenge's nonce: never issued, issued for an act (its digest) and unused, or
+ * used, with the act id that spent it.
+ */
+export type NonceState =
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'issued'; readonly actDigest: string }
+  | { readonly kind: 'used'; readonly actDigest: string; readonly spentBy: string };
 
 /** Why a proof is refused. */
 export type ProofRefusal =
@@ -21,6 +28,8 @@ export type ProofRefusal =
   | 'other-act'
   | 'nonce-unknown'
   | 'nonce-used'
+  | 'nonce-unspent'
+  | 'nonce-spent-by-other'
   | 'nonce-other-act'
   | 'expired'
   | 'issued-in-future'
@@ -99,23 +108,45 @@ function signatureHolds(pin: PinnedKey, data: Buffer, signature: Buffer): boolea
   }
 }
 
+/** A challenge's times as instants, once both are in form and it expires after it was issued. */
+interface Lifetime {
+  readonly issuedAt: number;
+  readonly expires: number;
+}
+
 /**
- * Why the challenge's times refuse it, if they do. A time out of form or a lifetime of zero or less refuses it here
- * too, not only in parseChallenge, so a challenge built in code fails closed: NaN would pass every compare below.
+ * The challenge's lifetime, or why its times refuse it whatever the clock reads. A time out of form or a lifetime of
+ * zero or less refuses it here too, not only in parseChallenge, so a challenge built in code fails closed: NaN would
+ * pass every compare.
  */
-function timeRefusal(challenge: OwnerProofChallenge, now: number): ProofRefusal | undefined {
+function lifetimeOf(challenge: OwnerProofChallenge): Lifetime | ProofRefusal {
   const issuedAt = instantOf(challenge.issuedAt);
   const expires = instantOf(challenge.expires);
-  if (issuedAt === undefined || expires === undefined || expires <= issuedAt || !Number.isFinite(now)) return 'bad-times';
-  if (issuedAt > now + ISSUED_AT_SKEW_MS) return 'issued-in-future';
-  if (expires - issuedAt > MAX_LIFETIME_MS) return 'lifetime-too-long';
-  return now >= expires ? 'expired' : undefined;
+  if (issuedAt === undefined || expires === undefined || expires <= issuedAt) return 'bad-times';
+  return expires - issuedAt > MAX_LIFETIME_MS ? 'lifetime-too-long' : { issuedAt, expires };
+}
+
+/** Why the challenge's times refuse it now, if they do: lifetimeOf's refusals, then a future issuedAt or an expiry. */
+function timeRefusal(challenge: OwnerProofChallenge, now: number): ProofRefusal | undefined {
+  const lifetime = lifetimeOf(challenge);
+  if (typeof lifetime === 'string') return lifetime;
+  if (!Number.isFinite(now)) return 'bad-times';
+  if (lifetime.issuedAt > now + ISSUED_AT_SKEW_MS) return 'issued-in-future';
+  return now >= lifetime.expires ? 'expired' : undefined;
 }
 
 function nonceRefusal(nonce: NonceState, expected: ActBinding): ProofRefusal | undefined {
   if (nonce.kind === 'unknown') return 'nonce-unknown';
   if (nonce.kind === 'used') return 'nonce-used';
   return nonce.actDigest === actDigest(expected) ? undefined : 'nonce-other-act';
+}
+
+/** Why a recorded proof's nonce refuses it: it must have been spent, for this act, by the act id its record holds. */
+function spentRefusal(nonce: NonceState, expected: ActBinding, actId: string): ProofRefusal | undefined {
+  if (nonce.kind === 'unknown') return 'nonce-unknown';
+  if (nonce.kind === 'issued') return 'nonce-unspent';
+  if (nonce.actDigest !== actDigest(expected)) return 'nonce-other-act';
+  return nonce.spentBy === actId ? undefined : 'nonce-spent-by-other';
 }
 
 /**
@@ -129,6 +160,37 @@ export function verifyProof(check: ProofCheck): ProofVerdict {
   if (pin === undefined) return { ok: false, reason: 'unknown-key' };
   if (!sameAct(check.challenge, check.expected)) return { ok: false, reason: 'other-act' };
   const refusal = nonceRefusal(check.nonce, check.expected) ?? timeRefusal(check.challenge, check.now);
+  if (refusal !== undefined) return { ok: false, reason: refusal };
+  if (!signatureHolds(pin, challengeDigest(check.challenge), check.signature)) return { ok: false, reason: 'bad-signature' };
+  return { ok: true, keyId: pin.keyId };
+}
+
+/** A proof a Decided event recorded, checked again when the act it approved runs. */
+export interface RecordedProofCheck {
+  readonly challenge: OwnerProofChallenge;
+  readonly signature: Buffer;
+  readonly pins: readonly PinnedKey[];
+  /** Rebuilt from the act about to run (its argv, the card, the head it will merge or deploy), never from the event. */
+  readonly expected: ActBinding;
+  /** The ledger's state of the challenge's nonce, read without spending it. */
+  readonly nonce: NonceState;
+  /** The act id the proof's record holds: what the ledger must name as having spent the nonce. */
+  readonly actId: string;
+}
+
+/**
+ * Whether a proof a Decided event recorded still approves the act about to run (T4758 security read, O4): the key is
+ * pinned and verified by the pin's algorithm; the challenge names this act; its nonce was spent, for this act, by
+ * the act id this record holds and no other, so one signature never serves a second record or another task; its times are in
+ * form and within the lifetime ceiling; and the signature holds. Expiry is not checked: the act may run long after
+ * the owner signed. This is its own check, never verifyProof with the nonce check turned off.
+ */
+export function verifyRecordedProof(check: RecordedProofCheck): ProofVerdict {
+  const pin = check.pins.find((candidate) => candidate.keyId === check.challenge.keyId);
+  if (pin === undefined) return { ok: false, reason: 'unknown-key' };
+  if (!sameAct(check.challenge, check.expected)) return { ok: false, reason: 'other-act' };
+  const lifetime = lifetimeOf(check.challenge);
+  const refusal = spentRefusal(check.nonce, check.expected, check.actId) ?? (typeof lifetime === 'string' ? lifetime : undefined);
   if (refusal !== undefined) return { ok: false, reason: refusal };
   if (!signatureHolds(pin, challengeDigest(check.challenge), check.signature)) return { ok: false, reason: 'bad-signature' };
   return { ok: true, keyId: pin.keyId };

@@ -47,7 +47,8 @@ function rowText(row, zone) {
     }
     const ended = Date.parse(row.endedAt);
     const when = Number.isNaN(ended) ? row.endedAt : zone.clock(new Date(ended));
-    return `${row.kind} at ${when}${row.why === null ? '' : ` (${row.why})`}`;
+    const reasons = [...(row.why === null ? [] : [row.why]), ...(row.lookupFailure === null ? [] : [`lookup: ${row.lookupFailure}`])];
+    return `${row.kind} at ${when}${reasons.length === 0 ? '' : ` (${reasons.join('; ')})`}`;
 }
 /**
  * RESTART-STALLED (#705), for `check`: a session the automatic restart covers (`refresh.autoRestart`) whose handover

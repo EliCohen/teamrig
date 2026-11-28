@@ -106,6 +106,8 @@ export function teamPaths(kitHome, team, hostSkills, overrides = {}) {
         renamesLock: join(state, 'renames.lock'),
         stepBackups: join(state, 'step-backups.jsonl'),
         stepBackupsLock: join(state, 'step-backups.lock'),
+        ownerProofNonces: join(state, 'owner-proof-nonces.json'),
+        ownerProofNoncesLock: join(state, 'owner-proof-nonces.lock'),
         skills: inHome(overrides.skills) ?? hostSkills ?? join(home, 'skills'),
         refresh: join(state, 'refresh'),
         handover: inHome(overrides.handover) ?? join(home, 'handover'),

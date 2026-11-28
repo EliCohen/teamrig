@@ -482,7 +482,7 @@ How teamrig worktree add --task names a new branch, and so its worktree folder: 
 | `itemTypes` | [object](#deliverybranchesitemtypes) |  | Per item type, the branch type its branch takes; an item type left out keeps its default (task: feat, bug: fix). |
 | `classes` | map from string to string |  | Per work class (focus.classes), the branch type its tasks' branches take, in place of their item type's, such as chore for Improvements. |
 | `slugMax` | integer (8 to 100) | `40` | The slug, made from the task's title (lowercase words joined by -, task ids left out), is cut at a word to at most this many characters. |
-| `enforce` | boolean | `true` | teamrig worktree add refuses a new branch whose name matches neither pattern nor a typePatterns entry, naming them, so a project never mixes branch styles; false lets any branch name through. |
+| `enforce` | boolean | `true` | teamrig worktree add refuses a new branch whose name matches neither pattern nor a typePatterns entry, naming them, so a project never mixes branch styles; a git push of a task branch and a queued ship take such a name only when origin has the branch already. A retry suffix (-2) after a name a pattern makes passes too. false lets any branch name through. |
 
 ## `delivery.branches.itemTypes`
 
@@ -528,7 +528,7 @@ The weekly token budget: the pace line the team is measured against and each ses
 | `extraWPerUsd` | integer (1000 to 1000000000) |  | W per US dollar of extra usage, standing in until two spent readings past 100% of the week teach the rate. Unset: the team above's, in a team under another on its account; else the extra-usage pool shows in dollars only until then, with no allowance. |
 | `reset` | [object](#budgetreset) |  | When the weekly limit resets, for a team without a status line. Unset: the team above's, in a team under another on its account; else the reset time the status line reports. |
 | `resets` | array (at most 20 items) of [object](#budgetresets) | `[]` | The resets the account holds beside its weekly one, each grant with its expiry and the uses taken from it, and the person's other Claude accounts; Claude Code does not tell a session about them, so the team writes them down as they are granted and used. teamrig budget shows what is left of each. Unset: the team above's, in a team under another on its account; else none. |
-| `targetPct` | number (1 to 100) | `99.5` | Use the week up to this share of the weekly limit. |
+| `targetPct` | number (1 to 100) | `99.5` | Use the week up to this share of the weekly limit. From it on, only blocker-priority tasks run, in every session, until the weekly reset. |
 | `reservePct` | number (0 to 50) | `0.5` | Kept back for incidents until shortly before the reset; targetPct plus reservePct is at most 100. |
 | `shareFloorPct` | integer (0 to 50) | `10` | The least share of each weekly split a team with planned work gets, in % of the part being split; when the floors do not fit, each team gets an equal part. 0: no floor. The team's own, never taken from the team above. The lead's rules print it while the budget is enabled. |
 | `paceEndHoursBeforeReset` | number (0 to 48) | `1` | The pace line reaches targetPct this many hours before the reset. |
@@ -907,7 +907,7 @@ How teamrig open starts a session in a new terminal tab.
 | `terminal` | one of `"auto"`, `"tmux"`, `"windows-terminal"`, `"macos-terminal"`, `"gnome-terminal"`, `"konsole"`, `"x-terminal-emulator"`, `"headless"`, `"print"` | `"auto"` | The terminal to open the tab in. auto takes tmux inside tmux, else Windows Terminal on Windows, Terminal on macOS, or the first of gnome-terminal, konsole and x-terminal-emulator on Linux; headless runs the session with no window (conhost --headless on Windows, a detached tmux session elsewhere), an opt-in auto never picks; print opens nothing and prints the command to run. teamrig open --terminal wins over it. |
 | `teamWindow` | boolean | `false` | Opens each tab of the team's sessions (teamrig open, a meeting start, a refresh restart, the idle pass's reopen and a restore after a reboot) in a Windows Terminal window of the team's own, named teamrig-\<team>, made when none is open, so each team's tabs stay apart from other teams'. Off opens them in the most recent window. Other terminals open as before. |
 | `headroom` | [object](#openheadroom) |  | The room teamrig open and teamrig hire --yes need on the host before they add a session: free memory over floorMb with the session and the tabs still loading counted, and the commit charge within commitMaxPct. One tab is admitted at a time on the host, for every team. The lead opens whatever the room. |
-| `idle` | [object](#openidle) |  | The idle pass: it would close a session the wake check would not wake once it has been quiet open.headroom.closeIdleMinutes, and reopen it when the wake check would wake it. The delivery owner is never closed, nor the leads open.idle.leaders keeps. |
+| `idle` | [object](#openidle) |  | The idle pass: it would close a session the wake check would not wake once it has been quiet open.headroom.closeIdleMinutes, wake one that quiet with work it can start first and close it if it stays quiet that long after, and reopen it when the wake check would wake it. The delivery owner is never closed, nor the leads open.idle.leaders keeps. |
 
 ## `open.headroom`
 
@@ -924,7 +924,7 @@ The room teamrig open and teamrig hire --yes need on the host before they add a 
 
 ## `open.idle`
 
-The idle pass: it would close a session the wake check would not wake once it has been quiet open.headroom.closeIdleMinutes, and reopen it when the wake check would wake it. The delivery owner is never closed, nor the leads open.idle.leaders keeps.
+The idle pass: it would close a session the wake check would not wake once it has been quiet open.headroom.closeIdleMinutes, wake one that quiet with work it can start first and close it if it stays quiet that long after, and reopen it when the wake check would wake it. The delivery owner is never closed, nor the leads open.idle.leaders keeps.
 
 | Key | Type | Default | What it does |
 | --- | --- | --- | --- |

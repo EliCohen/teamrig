@@ -4,7 +4,7 @@ import { parseObject, recordVersion, VERSION_FIELD } from "../core/jsonl.js";
 import { answerTo } from "../register/approval.js";
 import { isItemType, parseSizeBase } from "../register/events.js";
 import { layoutPaths } from "../register/layout.js";
-import { isTaskStatus } from "../register/model.js";
+import { BLOCKER_PRIORITY_ID, isTaskStatus } from "../register/model.js";
 import { likeTasksOf } from "../register/ranking.js";
 import { JsonlEventLog } from "../register/store.js";
 /** The statuses whose tasks are a session's queued work: what it can work on now. */
@@ -45,7 +45,7 @@ export function workWeightOf(work) {
     return sum;
 }
 /** No queued work: every part falls back to its session's `share`, no session has p0 work, and no task has a size base or measures another. */
-export const NO_WORK = { weights: new Map(), urgent: new Map(), awaited: new Map(), sizeBases: new Map(), likeTasks: [] };
+export const NO_WORK = { weights: new Map(), urgent: new Map(), blockers: new Map(), awaited: new Map(), sizeBases: new Map(), likeTasks: [] };
 /**
  * True when a waiting task's owner can take it up again (T4388): every reason it waits for is an approval its giver
  * answered (either way, as `waitsLetGoOn` reads it: an approval sends the owner to merge, a decline back to work) or a
@@ -107,9 +107,13 @@ export function queuedWork(tasks, priorities, now) {
     const queued = all.filter((task) => QUEUED.has(task.status));
     const statuses = new Map(all.map((task) => [task.id, task.status]));
     const urgent = new Map();
+    const blockers = new Map();
     for (const task of all) {
         if (isRightNow(task.priority) && (QUEUED.has(task.status) || waitIsOver(task, statuses))) {
             appended(urgent, task.owner, task.id);
+            if (task.priority === BLOCKER_PRIORITY_ID) {
+                appended(blockers, task.owner, task.id);
+            }
         }
     }
     const sizeBases = new Map();
@@ -118,7 +122,7 @@ export function queuedWork(tasks, priorities, now) {
             sizeBases.set(id, sizeBase);
         }
     }
-    return { weights: workWeights(queued, priorities), urgent, awaited: awaitedAnswers(all), sizeBases, likeTasks: likeTasksOf(all, now) };
+    return { weights: workWeights(queued, priorities), urgent, blockers, awaited: awaitedAnswers(all), sizeBases, likeTasks: likeTasksOf(all, now) };
 }
 /** The tasks of the register's working set at `eventsPath`; undefined when it cannot be read, so a damaged register never stops the budget. */
 export async function readTasks(files, eventsPath) {
@@ -141,9 +145,9 @@ export const WORK_CACHE_FILE = 'work.cache.json';
  * The work cache's format (2: with each session's p0 ids; 3: each session's weights by priority id; 4: its top task's
  * weight only, T1588, so a format-3 cache of every task's weights is read again; 5: with each task's size base, T2141;
  * 6: with the like tasks, T2194; 7: with the answers awaited, T2656; 8: its p0 ids with the waiting ones whose waits
- * are over, T4388); a cache in any other reads as missing and is written again.
+ * are over, T4388; 9: with its blocker ids apart, T5393); a cache in any other reads as missing and is written again.
  */
-const WORK_CACHE_FORMAT = 8;
+const WORK_CACHE_FORMAT = 9;
 function sameKey(a, b) {
     return a.tail === b.tail && a.snapshot === b.snapshot && a.priorities.length === b.priorities.length && a.priorities.every((id, index) => id === b.priorities[index]);
 }
@@ -228,12 +232,14 @@ function parseWorkCache(text) {
     const work = stored === undefined ? undefined : stored['work'];
     const urgentField = stored === undefined ? undefined : recordField(stored, 'urgent');
     const urgent = urgentField === undefined ? undefined : storedIdsBySession(urgentField);
+    const blockersField = stored === undefined ? undefined : recordField(stored, 'blockers');
+    const blockers = blockersField === undefined ? undefined : storedIdsBySession(blockersField);
     const awaitedField = stored === undefined ? undefined : recordField(stored, 'awaited');
     const awaited = awaitedField === undefined ? undefined : storedIdsBySession(awaitedField);
     const sizeBasesField = stored === undefined ? undefined : recordField(stored, 'sizeBases');
     const sizeBases = sizeBasesField === undefined ? undefined : storedSizeBases(sizeBasesField);
     const likeTasks = stored === undefined ? undefined : storedLikeTasks(stored['likeTasks']);
-    if (stored === undefined || recordVersion(stored) !== WORK_CACHE_FORMAT || key === undefined || !isRecord(work) || urgent === undefined || awaited === undefined || sizeBases === undefined || likeTasks === undefined) {
+    if (stored === undefined || recordVersion(stored) !== WORK_CACHE_FORMAT || key === undefined || !isRecord(work) || urgent === undefined || blockers === undefined || awaited === undefined || sizeBases === undefined || likeTasks === undefined) {
         return undefined;
     }
     const tail = storedStamp(key['tail']);
@@ -250,11 +256,11 @@ function parseWorkCache(text) {
         }
         weights.set(session, byPriority);
     }
-    return { key: { tail, snapshot, priorities }, work: { weights, urgent, awaited, sizeBases, likeTasks } };
+    return { key: { tail, snapshot, priorities }, work: { weights, urgent, blockers, awaited, sizeBases, likeTasks } };
 }
 function formatWorkCache(key, work) {
     const weights = Object.fromEntries([...work.weights].map(([session, byPriority]) => [session, Object.fromEntries(byPriority)]));
-    return JSON.stringify({ [VERSION_FIELD]: WORK_CACHE_FORMAT, key, work: weights, urgent: Object.fromEntries(work.urgent), awaited: Object.fromEntries(work.awaited), sizeBases: Object.fromEntries(work.sizeBases), likeTasks: work.likeTasks });
+    return JSON.stringify({ [VERSION_FIELD]: WORK_CACHE_FORMAT, key, work: weights, urgent: Object.fromEntries(work.urgent), blockers: Object.fromEntries(work.blockers), awaited: Object.fromEntries(work.awaited), sizeBases: Object.fromEntries(work.sizeBases), likeTasks: work.likeTasks });
 }
 /** The key of a reading taken now; undefined when a stamp cannot be taken. */
 async function workKeyOf(files, eventsPath, priorities) {

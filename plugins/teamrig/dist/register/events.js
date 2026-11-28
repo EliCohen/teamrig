@@ -1,6 +1,7 @@
 import { isRecord } from "../core/guards.js";
 import { ID_PATTERN } from "../core/ids.js";
 import { parseIsoStamp, parseUtcDeadline } from "../core/time.js";
+import { parseOwnerProofRecord } from "../owner-proof/record.js";
 import { BLOCKER_PRIORITY_ID, isTaskStatus, LEGACY_WAITING_STATUS, TASK_ID, WAIT_STATUSES, WORK_CLASS_NAME } from "./model.js";
 import { parseCard } from "./card.js";
 import { GOAL_TAG, isSlice } from "./goals.js";
@@ -209,6 +210,13 @@ export function parseEvent(line) {
             if (decided !== undefined && decided !== true) {
                 return unreadable(`decided is ${JSON.stringify(decided)}, not true`);
             }
+            const ownerProof = record['ownerProof'] === undefined ? undefined : parseOwnerProofRecord(record['ownerProof']);
+            if (typeof ownerProof === 'string') {
+                return unreadable(ownerProof);
+            }
+            if (ownerProof !== undefined && decided !== true) {
+                return unreadable('ownerProof is only kept on a Decided');
+            }
             const sizeBase = record['sizeBase'] === undefined ? undefined : parseSizeBase(record['sizeBase']);
             if (typeof sizeBase === 'string') {
                 return unreadable(sizeBase);
@@ -229,6 +237,7 @@ export function parseEvent(line) {
                 ...(verdict === undefined ? {} : { verdict }),
                 ...(waits === undefined ? {} : { waits }),
                 ...(decided === undefined ? {} : { decided }),
+                ...(ownerProof === undefined ? {} : { ownerProof }),
                 ...(sizeBase === undefined ? {} : { sizeBase }),
                 ...(audit === undefined ? {} : { audit }),
                 ...(securityVerdict === undefined ? {} : { securityVerdict }),

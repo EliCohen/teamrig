@@ -30,6 +30,7 @@ import { CONNECTOR_RUN_MAX_BYTES, CONNECTOR_RUN_TIMEOUT_MS } from "../plugin-api
 import { GIT_PULLS } from "../sync/pull-conflicts.js";
 import { GIT_MERGE } from "../merge/git.js";
 import { nodeProcesses } from "../open/processes.js";
+import { unprovedOwnerProof } from "../owner-proof/port.js";
 import { nodeSessionProcesses } from "../open/session-processes.js";
 import { httpPackageRegistry } from "../package-guard/registry.js";
 import { GIT_CLI, GIT_COMMIT_LOG } from "../push-guard/git.js";
@@ -153,6 +154,7 @@ export async function runWithNode(argv, entry) {
         packageRegistry: httpPackageRegistry(),
         exec: { spawner: nodeExecSpawner(process.platform), checkout: GIT_CHECKOUT },
         webhook: chatWebhook(),
+        ownerProof: unprovedOwnerProof,
         cmdShimLine,
         readStdin: entry.readStdin,
         newId: () => randomUUID(),

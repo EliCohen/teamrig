@@ -100,7 +100,7 @@ const BRANCH_NAME = /^[\w./-]+$/;
  * <remote> <branch>`, the remote one the repository names, the branch one of a task the caller owns (`t<id>-...`, or
  * `feat/t<id>-...` with the id starting a part: owner.ts `branchTaskOf`) and no protected branch, a lease naming only
  * that same branch, and git's config pushing it to the remote branch of its own name (else a protected branch could
- * be where it lands).
+ * be where it lands), and the branch one the team's pattern names or the remote has (#1433).
  */
 export async function matchesGitPush(words, context) {
     const line = gitLineOf(words, 'push');
@@ -115,7 +115,10 @@ export async function matchesGitPush(words, context) {
     if (!line.args.filter((word) => word.startsWith('-')).every((word) => isPushOption(word, branch))) {
         return false;
     }
-    return (await context.ownsTask(task)) && (await context.isRemote(line.folders, remote)) && context.pushesToSameName(line.folders, remote);
+    return ((await context.ownsTask(task)) &&
+        (await context.isRemote(line.folders, remote)) &&
+        (await context.pushesToSameName(line.folders, remote)) &&
+        context.mayPushBranch(line.folders, remote, branch ?? ''));
 }
 function isPushOption(word, branch) {
     if (word.startsWith(`${LEASE_OPTION}=`)) {

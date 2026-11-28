@@ -17,7 +17,7 @@ import { UsageStore } from "../../budget/store.js";
 import { keepTasksWeek, tasksWeekOf } from "../../budget/task-week-file.js";
 import { teamWeekOf } from "../../budget/team-week.js";
 import { keepTeamWeek, teamWeekSummaryOf } from "../../budget/team-week-file.js";
-import { helperGate, promptWarning, stopWarning } from "../../budget/warn.js";
+import { helperGate, promptWarning, stopWarning, weekStopOf } from "../../budget/warn.js";
 import { WarnStore } from "../../budget/warn-store.js";
 import { wSince } from "../../budget/week.js";
 import { cachedWork, WORK_CACHE_FILE } from "../../budget/work.js";
@@ -185,6 +185,8 @@ export async function budgetFactsOf(runtime, scope, transcript) {
         unheld: unheldOf(config, kit.paths.team).has(id),
         urgent: work.urgent.get(id) ?? [],
         awaited: work.awaited.get(id) ?? [],
+        blockers: work.blockers.get(id) ?? [],
+        weekStop: weekStopOf(week.usedPct, budget.targetPct, week.window?.reset),
         leader: budgetLeaderOf(config, roster, id),
         zone: teamZone(config, runtime),
     };

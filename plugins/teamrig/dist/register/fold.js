@@ -195,13 +195,13 @@ function reparksAfter(task, event) {
  * wrote it (T2312). An update that gives a description, or clears it, ends the mark of a cut one (T4781): the task
  * holds its text whole again.
  */
-function withChanges(task, { changes, note, at, by, verdict, waits, decided, sizeBase, audit, securityVerdict }) {
+function withChanges(task, { changes, note, at, by, verdict, waits, decided, ownerProof, sizeBase, audit, securityVerdict }) {
     const priorityAt = changes.priority === undefined || changes.priority === task.priority ? task.priorityAt : at;
     const shown = note !== null && by === task.owner ? note : task.note;
     const answer = verdict === undefined ? task.answer : { verdict, by, at, note };
     const waitable = WAIT_STATUSES.includes(task.status);
     const kept = waits !== undefined && waitable ? waits : task.waits;
-    const decision = decided === true && waitable ? { by, at, note } : task.decided;
+    const decision = decided === true && waitable ? { by, at, note, ...(ownerProof === undefined ? {} : { ownerProof }) } : task.decided;
     const base = changes.size === undefined ? task.sizeBase : (sizeBase ?? null);
     const next = {
         ...task,

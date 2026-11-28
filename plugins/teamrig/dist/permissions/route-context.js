@@ -1,3 +1,4 @@
+import { branchPatternRefusal } from "../worktree/branch-name.js";
 import { bashDrivePath, resolveDir } from "../push-guard/location.js";
 /**
  * The `push.default` values under which git pushes a branch named alone to the remote branch of its own name; git
@@ -18,6 +19,13 @@ export function gitContextOf(ports) {
             }
             const pushDefault = ports.git.config(dir, 'push.default');
             return pushDefault.kind === 'unset' || (pushDefault.kind === 'set' && SAME_NAME_PUSH_DEFAULTS.has(pushDefault.value));
+        },
+        mayPushBranch: async (folders, remote, branch) => {
+            if (branchPatternRefusal(branch, ports.branches) === undefined) {
+                return true;
+            }
+            const dir = gitDirOf(ports, folders);
+            return dir !== undefined && ports.hasRef(dir, `refs/remotes/${remote}/${branch}`);
         },
         protectedBranches: ports.protectedBranches,
     };

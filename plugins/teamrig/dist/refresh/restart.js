@@ -26,6 +26,24 @@ export function restartMayAct(request, now) {
 const QUIET_TAIL_BYTES = 4_096;
 /** The user typed (the prompt hook cleared the request) or a later notice replaced it. */
 const CANCELLED = { kind: 'cancelled', why: 'the restart was cancelled or replaced' };
+/** Who typed or sent a prompt, for a line. */
+export function promptOriginText(origin) {
+    switch (origin.kind) {
+        case 'person':
+            return 'a person typed';
+        case 'wake':
+            return "teamrig's wake of the tab arrived";
+        case 'peer':
+            return origin.from === null ? "a peer's message arrived" : `a message from ${origin.from} arrived`;
+        case 'unknown':
+            return 'a prompt teamrig could not trace arrived';
+    }
+}
+/** CANCELLED, naming where the prompt that cancelled this run's request came from when the prompt hook recorded it (#706). */
+async function cancelledOf(deps, plan) {
+    const cancel = await deps.store.takeCancel(plan.id, plan.at);
+    return cancel === undefined ? CANCELLED : { kind: 'cancelled', why: `${promptOriginText(cancel.origin)}, so the restart was cancelled`, by: cancel.origin };
+}
 /** How long the tab's mod has to claim the ask before the session is ended instead: it looks every second. */
 export const CLAIM_WAIT_MS = 10_000;
 /**
@@ -104,7 +122,7 @@ async function waitForQuiet(deps, plan, transcript, started) {
         await deps.sleep(wait);
         const request = await pendingOf(deps, plan);
         if (request === undefined) {
-            return CANCELLED;
+            return cancelledOf(deps, plan);
         }
         if ((await deps.store.state(plan.id))?.phase !== 'ready') {
             await deps.store.clearRestart(plan.id);
@@ -223,7 +241,7 @@ async function endSession(deps, plan, request, claude) {
     }
     // A second look takes a moment: a prompt typed meanwhile still cancels.
     if ((await pendingOf(deps, plan)) === undefined) {
-        return CANCELLED;
+        return cancelledOf(deps, plan);
     }
     await deps.store.setRestart(plan.id, { ...request, phase: 'ending' });
     if (request.supervised) {
@@ -309,7 +327,7 @@ export async function runRestart(deps, plan) {
         }
         // That look takes a moment: a prompt typed meanwhile still cancels.
         if ((await pendingOf(deps, plan)) === undefined) {
-            return CANCELLED;
+            return cancelledOf(deps, plan);
         }
         if (!isClaudeSessionId(request.hostSession)) {
             return endSession(deps, plan, request, claude);
@@ -326,7 +344,7 @@ export async function runRestart(deps, plan) {
                 // The end claim leaves the request pending, so a prompt typed since still cancels the end.
                 return endSession(deps, plan, request, claude);
             case 'cancelled':
-                return CANCELLED;
+                return cancelledOf(deps, plan);
             case 'held': {
                 // A helper may still run, which the transcript may not show: busy, never ended, however idle the transcript looks.
                 modHeld = true;
@@ -353,7 +371,7 @@ export async function runRestart(deps, plan) {
             continue;
         }
         if ((await pendingOf(deps, plan)) === undefined) {
-            return CANCELLED;
+            return cancelledOf(deps, plan);
         }
         return endSession(deps, plan, request, claude);
     }

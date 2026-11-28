@@ -83,6 +83,14 @@ export const WAITS_USAGE = 'decision:<who>, approval:<who>, task:T<id> or time:<
 export const PROOF_WAITS_USAGE = 'time:<YYYY-MM-DD HH:MM> when it runs, or task:T<id> for a task in progress or verifying, or an open one of your own, whose end runs it';
 /** The statuses of a task a proof may wait on: one under way, whose end runs the proof. */
 const PROOF_TASK_STATUSES = ['in-progress', 'verifying'];
+/**
+ * The act the owner's proof of an answer signs: `owner decide <team>/T<id>` and `--approve`, `--decline` or
+ * `--option <n>`. The one builder both the proof's request and its check use, so the two never drift apart (T5912).
+ */
+export function ownerDecideAct(team, id, answer) {
+    const words = answer.kind === 'option' ? ['--option', String(answer.option)] : [`--${answer.kind}`];
+    return ['owner', 'decide', `${team}/${id}`, ...words];
+}
 /** How the refusals about an audit name what it reads, and the core rule behind it. */
 const AUDITED = {
     file: { own: 'audit its own hand step', other: (owner) => `audit a hand step of ${owner}'s`, rule: 'core rule 11' },
@@ -799,11 +807,14 @@ export class RegisterPolicy {
      * or no answers a wait on the owner's approval. With `read`, the digest of the card the owner read (cardDigest), only
      * while the card still has it, so an option number never lands on a card edited in between. A security-related card
      * needs its current verdict, as on its move to the owner (securityGap), since it may have changed while it sat on
-     * the owner (#1517).
+     * the owner (#1517). With `signed`, the owner's signed proof of the answer (T4758 C1), kept on the Decided only when
+     * it was signed on this team for this exact act (task and answer) and the card read, so a proof never lands on
+     * another answer, another team's task or a card edited after it was signed (T5912).
      */
-    ownerDecide(task, answer, read) {
+    ownerDecide(task, answer, read, signed) {
         const by = this.config.register.ownerSource;
-        const held = this.ownerAnswerHeld(task, read);
+        const ownerProof = signed?.record;
+        const held = this.ownerAnswerHeld(task, read) ?? (signed === undefined ? undefined : proofHeld(task, answer, read, signed));
         if (held !== undefined) {
             return refuse(held);
         }
@@ -812,7 +823,10 @@ export class RegisterPolicy {
             return note;
         }
         const decided = this.decideFrom(task, note.value);
-        return decided.ok ? ok({ ...decided.value, by }) : decided;
+        if (!decided.ok) {
+            return decided;
+        }
+        return ok({ ...decided.value, by, ...(ownerProof === undefined ? {} : { ownerProof }) });
     }
     /**
      * Why the owner may not answer the card as it stands, checked before the answer itself so a card changed since it
@@ -1527,4 +1541,30 @@ function blankToNull(text) {
 /** Titles compare case- and space-insensitively when looking for duplicates. */
 export function normaliseTitle(title) {
     return title.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+/**
+ * Why an owner's proof may not go on this task's Decided: it was signed on another team, for another task or answer
+ * (its whole act is compared to the one rebuilt from team, task and answer), or for another card than the one read.
+ */
+function proofHeld(task, answer, read, signed) {
+    const { challenge } = signed.record;
+    if (challenge.team !== signed.team) {
+        return `the owner's proof was signed on team ${challenge.team}, not ${signed.team}`;
+    }
+    const expected = ownerDecideAct(signed.team, task.id, answer);
+    const named = challenge.act[2];
+    if (named !== expected[2]) {
+        return `the owner's proof was signed for ${named ?? 'no task'}, not ${expected[2]}`;
+    }
+    if (!sameWords(challenge.act, expected)) {
+        return `the owner's proof was signed for "${challenge.act.join(' ')}", not this answer "${expected.join(' ')}"`;
+    }
+    if (read === undefined || challenge.cardDigest !== read.toLowerCase()) {
+        return `the owner's proof was signed for another card than the one read: answer ${task.id} with --read and prove it again`;
+    }
+    return undefined;
+}
+/** True when two argvs hold the same words in the same order. */
+function sameWords(left, right) {
+    return left.length === right.length && left.every((word, index) => word === right[index]);
 }

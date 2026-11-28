@@ -14,6 +14,13 @@ import { runsHostSession } from "../session-process.js";
 import { teamRegister } from "../team-register.js";
 import { readHookInput, readModRequest } from "./hook-input.js";
 import { wakeScopeOf } from "./hook-wake.js";
+/** How soon a mod showing asks asks again: the hand's tick (src/mod/needs-you-hand.ts NEEDS_YOU_TICK_MS). */
+export const ASKS_RECHECK_MS = 10_000;
+/** The files a found tab's answer read: see NeedsYouLook. */
+function watchOf(scope) {
+    const { paths } = scope.kit;
+    return [paths.tabs, paths.config, paths.renames, paths.inboxMarks];
+}
 function answer(runtime, value) {
     runtime.out.stdout(JSON.stringify(value));
     return EXIT.ok;
@@ -84,9 +91,14 @@ async function notifyNew(runtime, scope) {
  */
 export async function needsYou(args, runtime) {
     noPositionals(args);
-    const scope = await scopeOf(runtime, (await readHookInput(runtime)).event);
-    if (scope.kind === 'off') {
-        return answer(runtime, scope);
+    const found = await wakeScopeOf(runtime, (await readHookInput(runtime)).event, false);
+    if (found.kind === 'off') {
+        // No team or no session: nothing names a file, so the hand waits for its own recheck.
+        return answer(runtime, { ...found, watch: [], recheckAt: null });
+    }
+    const scope = found;
+    if (!scope.config.needsYou.enabled) {
+        return answer(runtime, { kind: 'off', why: 'needsYou.enabled is false', watch: watchOf(scope), recheckAt: null });
     }
     if (scope.config.needsYou.osToast) {
         await notifyNew(runtime, scope);
@@ -102,7 +114,8 @@ export async function needsYou(args, runtime) {
         since: need.since,
         focus: focus(need),
     }));
-    return answer(runtime, { kind: 'asks', asks: shown });
+    const recheckAt = shown.length === 0 ? null : runtime.clock.now() + ASKS_RECHECK_MS;
+    return answer(runtime, { kind: 'asks', asks: shown, watch: watchOf(scope), recheckAt });
 }
 /** The text of a focus outcome, as `meeting start` words its own. */
 function focusText(outcome, title) {

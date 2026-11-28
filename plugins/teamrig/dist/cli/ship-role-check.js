@@ -8,6 +8,7 @@ import { taskBranchOf } from "../permissions/route-git.js";
 import { JsonlEventLog } from "../register/store.js";
 import { isOlder, MIN_GIT, parseVersion, versionText } from "../requirements/requirements.js";
 import { moduleSpecifiersOf } from "./module-specifiers.js";
+import { branchPatternRefusal } from "../worktree/branch-name.js";
 import { worktreeFolderOf } from "./worktree-folder.js";
 /** The repository whose configured ship tool `tool` names; undefined when none does. */
 function shipRepoOf(kit, config, tool) {
@@ -435,7 +436,7 @@ export async function shipBranchOf(runtime, kit, config, holder, run) {
     const checkout = git.checkoutOf(run.worktree);
     const branch = checkout?.branch;
     const task = branch === undefined ? undefined : taskBranchOf(branch, config.pushGuard.protectedBranches);
-    if (checkout === undefined || !checkout.linked || !samePath(checkout.top, run.worktree) || task === undefined || (run.task !== undefined && run.task !== task)) {
+    if (checkout === undefined || branch === undefined || !checkout.linked || !samePath(checkout.top, run.worktree) || task === undefined || (run.task !== undefined && run.task !== task)) {
         return undefined;
     }
     const owner = await ownerOf(runtime, kit, task);
@@ -443,5 +444,7 @@ export async function shipBranchOf(runtime, kit, config, holder, run) {
     if (owner !== holder || !run.files.every((file) => isInside(file, folder))) {
         return undefined;
     }
-    return sameRepository(git, run.worktree, repo.mainDir) && toolIsLanded(git, run.tool, repo.mainDir) ? branch : undefined;
+    // A branch off the team's pattern ships only when origin has it already, a branch made before the pattern (#1433).
+    const named = branchPatternRefusal(branch, config.delivery.branches) === undefined || git.sha(run.worktree, `refs/remotes/${ORIGIN}/${branch}`) !== undefined;
+    return named && sameRepository(git, run.worktree, repo.mainDir) && toolIsLanded(git, run.tool, repo.mainDir) ? branch : undefined;
 }

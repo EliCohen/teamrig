@@ -231,10 +231,10 @@ export class Register {
     }
     /**
      * The owner's answer to a card from the pane (T4078): a Decided naming the option chosen, or yes or no, written as in
-     * ownerNote.
+     * ownerNote; `signed`, the owner's proof of it, kept only for this team's exact act (RegisterPolicy.ownerDecide).
      */
-    ownerDecide(id, answer, read) {
-        return this.write((snapshot, elsewhere) => onTask(snapshot, elsewhere, id, (task) => single(this.ownerEvent(task, this.deps.policy.ownerDecide(task, answer, read)))));
+    ownerDecide(id, answer, read, signed) {
+        return this.write((snapshot, elsewhere) => onTask(snapshot, elsewhere, id, (task) => single(this.ownerEvent(task, this.deps.policy.ownerDecide(task, answer, read, signed)))));
     }
     /** The owner's Later from the pane (T4078): the card put off to `until` (stored form), written as in ownerNote. */
     ownerLater(id, until) {

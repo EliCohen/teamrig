@@ -81,9 +81,12 @@ export interface JudgeFacts {
   readonly kinds: ReadonlyMap<string, TranscriptKind>;
   /** The host's reading of where a session ran, from the words its entry kept; one it says nothing of reads as a tab. */
   readonly placeOf: SessionLauncher['sessionPlaceOf'];
+  /** The host sessions teamrig closed and has not reopened since (`RestoreTeam.closed`), of every team. */
+  readonly closedByTeamrig: ReadonlySet<string>;
 }
 
 export function judgeEntry(entry: RestoreEntry, facts: JudgeFacts): Judgement {
+  const session = entry.hostSession;
   const place = facts.placeOf({ startedAs: entry.entrypoint, sessionKind: entry.sessionKind });
   if (place === 'elsewhere') {
     return { verdict: 'discard', reason: entry.entrypoint === undefined ? 'not a terminal session' : `not a terminal session (${entry.entrypoint})` };
@@ -101,26 +104,31 @@ export function judgeEntry(entry: RestoreEntry, facts: JudgeFacts): Judgement {
     return { verdict: 'discard', reason: 'stale' };
   }
   // Before `active since logon`: a tab that hung after this logon began is still hung (10-31, T1744).
-  if (facts.running.has(entry.hostSession) && facts.stalled.has(entry.hostSession)) {
+  if (facts.running.has(session) && facts.stalled.has(session)) {
     return { verdict: 'hung', reason: `hung: mid-turn, its transcript unwritten for ${HUNG_AFTER_MS / 3_600_000} h` };
   }
   if (entry.updatedAt >= facts.since) {
     return { verdict: 'keep', reason: 'active since logon' };
   }
-  if (facts.running.has(entry.hostSession)) {
+  if (facts.running.has(session)) {
     return { verdict: 'keep', reason: 'still running' };
   }
   // `claude --resume` needs the transcript; a session that never got a first prompt has none.
-  if (!facts.transcripts.has(entry.hostSession)) {
+  if (!facts.transcripts.has(session)) {
     return { verdict: 'discard', reason: 'no transcript' };
   }
   // A job's hooks may not see its session kind, and a tab sent to a job never records an end: its transcript tells.
-  const kind = facts.kinds.get(entry.hostSession);
+  const kind = facts.kinds.get(session);
   if (kind?.background === true) {
     return { verdict: 'discard', reason: 'background session' };
   }
   if (kind?.continuedIn !== undefined) {
     return { verdict: 'discard', reason: `continued in ${kind.continuedIn.slice(0, 8)}` };
+  }
+  // Ended on purpose, whatever end its SessionEnd hook recorded after the close: work or an answer reopens it, with a
+  // reopen record that takes it off this set (#767).
+  if (facts.closedByTeamrig.has(session)) {
+    return { verdict: 'discard', reason: 'closed by teamrig' };
   }
   if (entry.endedAt === undefined) {
     return { verdict: 'restore', reason: 'killed without exiting' };

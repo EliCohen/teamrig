@@ -808,8 +808,8 @@ hold, and only a person at that tab can answer it, and RESTART-STALLED: a sessio
 (`refresh.autoRestart`) sits quiet with its handover ready and noticed, no restart pending or parked, for longer than
 `refresh.restartDelaySeconds` plus 10 minutes (a prompt cancelled its restart, or its runner died where no hook
 re-arms it), its Claude Code still running (with its tab gone, its next start takes the handover); the row names how
-long it sat and its last row in the restart log (`refresh/restarts.jsonl`), it is raised once a handover, and typing
-/clear in its tab gives it its fresh start.
+long it sat and its last row in the restart log (`refresh/restarts.jsonl`), with why the process lookup failed when
+that stopped the restart, it is raised once a handover, and typing /clear in its tab gives it its fresh start.
 Each row names the check it came from; the
 lead fixes it, hands it on (`teamrig add --owner <session>`) or settles the check. The lead's `start` shows them
 too, and any session's `start` posts the lead one inbox line per warning it was not told of yet, at most 5 per
@@ -1483,7 +1483,7 @@ Flags:
   sends the push itself when `github.statusPush` is on. When a team task
   and an imported one hold the same issue, the team task speaks for it; when two or more active team tasks hold it,
   the push writes nothing to it and a `SHARED` line names them. One active team task speaks over finished ones; with
-  none active, the newest finished one speaks.
+  none active, an active imported task speaks, else the newest finished team task.
   After the labels it sets each held open issue's fields and type, one way from the task list, on a repository
   that has them ([github.fields]): the priority as an option of the `Priority` field (`P<n>`, else Urgent, High,
   Medium or Low by level, [github.fields.priorityOptions]), the day the task
@@ -3208,7 +3208,9 @@ does not count. Then the host's free memory and commit charge (Windows, and Linu
 With `--pass` it prints, in the roster's order, what an idle pass would do, and changes nothing: `CLOSE` a running
 session [teamrig close](#teamrig-close) would close (quiet `open.headroom.closeIdleMinutes` or more, nothing it can
 start under the wake priority its budget leaves it, no [urgent line](hooks.md#urgent-lines) waiting to wake it),
-`KEEP` one it keeps open and why, `REOPEN` a session teamrig closed that the wake check would now wake (urgent lines
+`WAKE` a running session quiet that long with work it can start that the pass has not woken for it yet ([the idle
+pass](hooks.md#the-idle-pass) wakes it first, then closes it if it stays quiet), `KEEP` one it keeps open and why,
+`REOPEN` a session teamrig closed that the wake check would now wake (urgent lines
 posted for it, work handed to it since its close, or, unless its budget rests it, [open.idle.reopenUnreadLines] (10)
 inbox lines it has not seen, or the day's start with work it can start), `LATER` such a session
 this pass leaves for the next (one reopen a pass, urgent lines first, the oldest first, then the most urgent top task,
@@ -3256,7 +3258,7 @@ host: 21400 MB free; commit 85300 of 100700 MB (85%)
 KEEP shop-lead (session lead) holds the lead role: teamrig never closes it
 REOPEN shop-api (session api): work handed to it since its close: T12
 AWAY shop-site (session web): not running, and teamrig did not close it
-PASS 3 session(s): 0 to close, 1 to reopen, 0 to reopen later, 1 kept open, 0 closed, 1 away; nothing changed
+PASS 3 session(s): 0 to close, 0 to wake, 1 to reopen, 0 to reopen later, 1 kept open, 0 closed, 1 away; nothing changed
 ```
 
 ### teamrig close
@@ -3267,7 +3269,9 @@ It refuses the lead of the tree's root team (every team's lead with [open.idle.l
 session listed in `open.idle.keepOpen`, one in the owner's open booked
 meeting (started, under 4 hours, neither ended nor dropped: the owner talks to its tab), a lead or sub-lead that a
 live task's approval or decision waits on (the team's lead for the owner's too) or one of whose sessions runs, a session not running, one
-with work it can start or a time wait of its own ending within 30 minutes, one quiet under
+with work it can start (unless the idle pass woke it for that work `open.headroom.closeIdleMinutes` ago and it stayed
+quiet; a task whose own run waits in the host queue does not count) or a time wait of its own ending within 30
+minutes, one quiet under
 `open.headroom.closeIdleMinutes` (60) since its transcript's last entry of the person or the model (a slash command,
 an away summary or a file change with no entry is no activity), in a turn, at a tool call (running, or waiting on a permission or an answer), waiting on a decision it put to the
 person (a `Decision needed:` line) or still running background work, one whose Claude Code runs shells the end
@@ -5190,7 +5194,13 @@ is told to type `/clear`, which keeps it. A prompt typed before then cancels it.
 One that ended without a word (its process was killed) is started again from the session's tab by `hook wake-check`,
 70 minutes after it was asked, once no restart could still act on its request.
 Every outcome (cleared, restarted, cancelled, failed) is one JSON line in the team's `state/refresh/restarts.jsonl`
-(`session`, `at`, `endedAt`, `result`): the record to judge a trial or a week of automatic restarts by.
+(`session`, `at`, `endedAt`, `result`): the record to judge a trial or a week of automatic restarts by. A cancelled
+row names where the prompt that cancelled it came from in its `why` and in `result.by` (`person`, `wake` for teamrig's
+own wake of the tab, with the turn log on or off, `peer` with the sender in `from`, or `unknown` when the prompt hook
+could not tell); a restart held back for work that a prompt drops gets such a
+row too. A restart a failed lookup of the session's process stopped before it was armed gets a `failed` row with
+`lookupFailure`, the listing's reason: its time limit, its exit code and the first line of its error output, or why it
+could not start.
 
 Flags:
 
@@ -9652,7 +9662,8 @@ when no meeting waits for its time), or `{"kind":"off","why"}`.
 
 ### teamrig hook needs-you
 
-Run by the plugin's mod in every open tab of the team, every 10 s, with `needsYou.enabled` on. It reads each session's
+Run by the plugin's mod in every open tab of the team with `needsYou.enabled` on: at its first look, once a file its
+last answer named changed, at the time that answer named, and at least every 10 minutes. It reads each session's
 tab file (`<team>/state/tabs/<id>.json`, which the tab-status, tool-end and stop hooks keep) and answers the asks of
 the team's other tabs now, of a kind `needsYou.kinds` names: a permission prompt, a question or plan, an MCP form, a
 `Decision needed:` line or an API error. A file whose Claude Code process no longer runs asks nobody. During the
@@ -9670,7 +9681,10 @@ teamrig hook needs-you < session.json
 
 Output: one JSON line, exit 0: `{"kind":"asks","asks"}` (`asks`: newest first, each as
 `{"session","tab","kind","text","task","since","focus"}`, `tab` the asking tab's title and `focus` whether its band
-offers Focus), or `{"kind":"off","why"}`.
+offers Focus), or `{"kind":"off","why"}`. Each also carries `watch`, the files and folders the answer read that can
+turn no ask into one (the tabs folder, the team config, the renames and the inbox marks; none outside a team
+session), and `recheckAt`, epoch ms: 10 s on while asks show, since a tab's process ending changes no file; else
+null. A mod that finds neither looks every 10 s.
 
 ### teamrig hook needs-you-focus
 

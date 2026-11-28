@@ -35,6 +35,8 @@ import { startDailyRollup } from "../rollup-start.js";
 import { EXIT } from "../runtime.js";
 import { readMeasuredTurns, readTodayWPerPct } from "../stored-week.js";
 import { teamRegister } from "../team-register.js";
+import { mayWeekStopHold } from "../../budget/team-week-file.js";
+import { BLOCKER_PRIORITY_ID } from "../../register/model.js";
 import { budgetFactsOf } from "./hook-budget.js";
 import { inboxDepsOf } from "./inbox.js";
 import { runIdlePass } from "./hook-idle-pass.js";
@@ -128,7 +130,11 @@ async function restCappedDecision(runtime, scope, input) {
     const decision = decideWake(input);
     const due = dueIdsOf(decision.verdict);
     const dueTasks = [...input.tasks.values()].filter((task) => due.has(task.id));
-    if (!config.budget.enabled || dueTasks.every((task) => task.priority <= HELD_PRIORITY)) {
+    if (!config.budget.enabled || dueTasks.every((task) => task.priority <= BLOCKER_PRIORITY_ID)) {
+        return decision;
+    }
+    // Only the week's stop cuts a p0 (T5393): its one-file check spares a p0 wake the full reading.
+    if (dueTasks.every((task) => task.priority <= HELD_PRIORITY) && !(await mayWeekStopHold(runtime.files, scope.kit.paths.teamWeek, config.budget.targetPct, input.now))) {
         return decision;
     }
     const facts = await budgetFactsOf(runtime, { kit: scope.kit, config, roster: scope.roster, id: scope.id }, undefined);
@@ -488,8 +494,9 @@ export async function wakeAnswerOf(runtime, scope, cwd) {
     return rememberWake(runtime, scope, { kind: 'wake', ids, text, toast: dayStartToast(verdict.moments, verdict.tasks, cost) });
 }
 /**
- * A wake, its text kept first, so the prompt it submits is told teamrig's: by the turn log when it is on, and always
- * by the last-typed mark a UI follows, which must not move to a woken tab (T5388).
+ * A wake, its text kept first, so the prompt it submits is told teamrig's: by the turn log when it is on, always by
+ * the last-typed mark a UI follows, which must not move to a woken tab (T5388), and in the restart log when it
+ * cancels a restart, which runs with the turn log off too. The text is teamrig's own, not the person's.
  */
 async function rememberWake(runtime, scope, value) {
     await new WakePrompts(runtime.files, scope.kit.paths.wake).remember(scope.id, { tab: scope.tab, text: value.text });

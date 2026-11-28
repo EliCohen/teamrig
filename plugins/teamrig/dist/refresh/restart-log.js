@@ -30,12 +30,15 @@ export class RestartLog {
 }
 function rowOf(line) {
     const record = parseObject(line.trim());
-    const result = record === undefined ? undefined : recordField(record, 'result');
-    const session = record === undefined ? undefined : stringField(record, 'session');
-    const endedAt = record === undefined ? undefined : stringField(record, 'endedAt');
+    if (record === undefined) {
+        return undefined;
+    }
+    const result = recordField(record, 'result');
+    const session = stringField(record, 'session');
+    const endedAt = stringField(record, 'endedAt');
     const kind = result === undefined ? undefined : stringField(result, 'kind');
     if (result === undefined || session === undefined || endedAt === undefined || kind === undefined) {
         return undefined;
     }
-    return { session, endedAt, kind, why: stringField(result, 'why') ?? null };
+    return { session, endedAt, kind, why: stringField(result, 'why') ?? null, lookupFailure: stringField(record, 'lookupFailure') ?? null };
 }

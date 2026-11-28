@@ -16,8 +16,12 @@ import { holdsPastPart, holdsTeamPast } from "./pace.js";
 export const WARN_STEP_PCT = 25;
 const BUDGET_COMMAND = `${KIT_NAME} budget`;
 export const MORE = `More: ${BUDGET_COMMAND}`;
+/** The week's stop at `weekUsedPct` against `targetPct`: in force from the line on, undefined below it. */
+export function weekStopOf(weekUsedPct, targetPct, resetAt) {
+    return weekUsedPct >= targetPct ? { linePct: targetPct, resetAt } : undefined;
+}
 export function emptyWarnState(day) {
-    return { day, level: 0, modelLevel: 0, ahead: false, held: false, escalated: false, leadTold: false, quietFrom: undefined, liftAt: undefined, burstAt: undefined, modelBurstAt: undefined, surplusShown: undefined };
+    return { day, level: 0, modelLevel: 0, ahead: false, held: false, escalated: false, leadTold: false, weekStopped: false, modelWeekStopped: false, quietFrom: undefined, liftAt: undefined, burstAt: undefined, modelBurstAt: undefined, surplusShown: undefined };
 }
 /** The state for `now`'s day: a new day keeps only the quiet-hours, lift and burst marks, which cross midnight. */
 function stateFor(state, now) {
@@ -92,10 +96,11 @@ export function isPastDailyBudget(facts, extraPct = 0) {
  * turn spent it; and as the quiet hours end the in-day pace is the night's use alone, so the team's room is a few
  * seconds of pace, which the wake's turn would spend at once (T1322). A leader's stop (a cut with `stop`) holds it
  * whatever its use, from the day's start on, when it has all its part left (T3455). A session the budget never holds
- * (`unheld`) is held by that stop alone (T4388).
+ * (`unheld`) is held by that stop alone (T4388). The week's stop holds every session, the lead and the unheld ones too
+ * (T5393).
  */
 export function isHeld(facts, extraPct = 0) {
-    if (facts.cut?.stop === true) {
+    if (facts.weekStop !== undefined || facts.cut?.stop === true) {
         return true;
     }
     if (facts.unheld) {
@@ -176,8 +181,14 @@ function heldClause(facts, standing) {
 function roomText(facts) {
     return `The team has room today: ${formatPct(facts.teamDay.usedPct)} of the week used, below its in-day pace of ${formatPct(facts.teamDay.pacePct)}, so nothing more happens.`;
 }
-/** The session's work that goes on past the daily stop, in the voice `whose` speaks; undefined when it has none. */
+/**
+ * The session's work that goes on past the daily stop, in the voice `whose` speaks; undefined when it has none. Past the
+ * week's stop only its blocker work does.
+ */
 function pastStopWork(facts, whose) {
+    if (facts.weekStop !== undefined) {
+        return facts.blockers.length === 0 ? undefined : { text: `${whose} blocker work (${facts.blockers.join(', ')})`, plural: false };
+    }
     const parts = [];
     if (facts.urgent.length > 0) {
         parts.push(`${whose} p0 work (${facts.urgent.join(', ')})`);
@@ -225,6 +236,23 @@ function levelLine(facts, budget, standing) {
     }
     return joined([`Budget: ${use}`, `${capitalized(heldClause(facts, standing))}.`, escalatedText(facts, budget), MORE]);
 }
+/** Why the week's stop holds: the week's use against its line, and the reset that ends it, on the team's clock. */
+function weekStopClause(facts, stop) {
+    const until = stop.resetAt === undefined ? 'until the weekly reset' : `until the reset at ${formatEndTime(stop.resetAt, facts.zone)}`;
+    return `the week passed its stop line: ${formatPct(facts.weekUsedPct)} used against budget.targetPct ${formatPct(stop.linePct)}, so ${until} only blocker-priority tasks run, in every session`;
+}
+/** The person's line as the week's stop holds the session, once a day. */
+function weekStopLine(facts, stop) {
+    const goesOn = pastStopWork(facts, 'its');
+    const what = goesOn === undefined ? `${facts.name} has no blocker work: it finishes a merge or release in hand and starts nothing else` : `${facts.name} goes on with ${goesOn.text}, and finishes a merge or release in hand`;
+    return `Budget: ${capitalized(weekStopClause(facts, stop))}. ${what}; new helpers only for blocker work. ${MORE}`;
+}
+/** The model's line as the week's stop holds it, once a day. */
+function weekStopModelLine(facts, stop) {
+    const goesOn = pastStopWork(facts, 'your');
+    const what = goesOn === undefined ? 'You have no blocker work: finish a merge or release in hand' : `Go on with ${goesOn.text} and finish a merge or release in hand`;
+    return `${BUDGET_COMMAND}: ${weekStopClause(facts, stop)}. ${what}; start no other work items or helpers. Never skip a test or check to save budget.`;
+}
 /** The person's line as quiet hours start, their times on the team's clock. */
 function quietLine(quiet, span, facts) {
     const helpers = facts.isLead ? undefined : helperClause(quiet.action);
@@ -263,14 +291,20 @@ export function stopWarning(facts, budget, previous) {
     if (budget.quietHours !== undefined && standing.quiet !== undefined && standing.quiet.from !== state.quietFrom) {
         lines.push(quietLine(budget.quietHours, standing.quiet, facts));
     }
-    // A state saved before `escalated` was kept reads as not escalated: a session escalated then sees this line once more.
-    if (standing.level > state.level) {
+    // The week's stop holds every session alike, so its line stands for the daily ones and no leader is told.
+    if (facts.weekStop !== undefined) {
+        if (!state.weekStopped) {
+            lines.push(weekStopLine(facts, facts.weekStop));
+        }
+    }
+    else if (standing.level > state.level) {
+        // A state saved before `escalated` was kept reads as not escalated: a session escalated then sees the line below once more.
         lines.push(levelLine(facts, budget, standing));
     }
     else if (standing.escalated && !state.escalated) {
         lines.push(joined([`Budget: ${facts.name} is past its daily budget, and ${heldClause(facts, standing)}.`, escalatedText(facts, budget), MORE]));
     }
-    const tellLead = standing.escalated && budget.overAction !== 'warn' && !facts.isLead && !state.leadTold && facts.cut === undefined;
+    const tellLead = standing.escalated && facts.weekStop === undefined && budget.overAction !== 'warn' && !facts.isLead && !state.leadTold && facts.cut === undefined;
     return {
         lines,
         leadLine: tellLead ? leadLineOf(facts, standing) : undefined,
@@ -282,6 +316,8 @@ export function stopWarning(facts, budget, previous) {
             held: standing.held,
             escalated: standing.escalated,
             leadTold: state.leadTold || tellLead,
+            weekStopped: facts.weekStop !== undefined,
+            modelWeekStopped: state.modelWeekStopped,
             quietFrom: standing.quiet?.from ?? state.quietFrom,
             liftAt: facts.lift?.at,
             burstAt: burst.burstAt,
@@ -320,7 +356,10 @@ export function promptWarning(facts, budget, previous) {
     const state = stateFor(previous, facts.now);
     const standing = standingOf(facts, budget);
     const burst = burstPromptLines(facts, state);
-    const escalation = escalationLine(facts, budget, standing, state);
+    const stop = facts.weekStop;
+    const stopLine = stop === undefined || state.modelWeekStopped ? undefined : weekStopModelLine(facts, stop);
+    // Under the week's stop its line stands for the daily one.
+    const escalation = stop === undefined ? escalationLine(facts, budget, standing, state) : stopLine;
     const lines = escalation === undefined ? burst.lines : [...burst.lines, escalation];
     if (lines.length === 0) {
         return { line: undefined, state };
@@ -329,7 +368,8 @@ export function promptWarning(facts, budget, previous) {
         line: lines.join('\n'),
         state: {
             ...state,
-            modelLevel: escalation === undefined ? state.modelLevel : standing.level,
+            modelWeekStopped: state.modelWeekStopped || stopLine !== undefined,
+            modelLevel: escalation === undefined || stop !== undefined ? state.modelLevel : standing.level,
             modelBurstAt: burst.modelBurstAt,
             surplusShown: burst.surplusShown,
         },
@@ -340,9 +380,14 @@ export function promptWarning(facts, budget, previous) {
  * `quietHours.action`; the stronger wins. Only "ask" and "block" hold a launch back. The lead's own
  * helpers, a session under its own lift and no cut, and one with p0 work or an answer another session waits on always go
  * ahead: the lead decides, a lift is a leader's decision (a cut given after it, a later one), p0 work is done right now,
- * and a held answer blocks its waiter.
+ * and a held answer blocks its waiter. Under the week's stop only a session with blocker work starts one, the lead too
+ * (T5393).
  */
 export function helperGate(facts, budget) {
+    const stop = facts.weekStop;
+    if (stop !== undefined) {
+        return facts.blockers.length > 0 ? { kind: 'allow' } : { kind: 'deny', reason: `${BUDGET_COMMAND}: ${capitalized(weekStopClause(facts, stop))}. ${facts.name} has no blocker work, so new helpers are refused. ${MORE}` };
+    }
     if (facts.isLead || (facts.lift !== undefined && facts.cut === undefined) || pastStopWork(facts, 'its') !== undefined) {
         return { kind: 'allow' };
     }

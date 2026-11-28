@@ -1,4 +1,5 @@
 import { isNonNegativeInteger, isRecord } from "../core/guards.js";
+import { parseOwnerProofRecord } from "../owner-proof/record.js";
 import { parseCard } from "./card.js";
 import { parseDescriptionCut } from "./description-cut.js";
 import { diskPriority, isApprovalVerdict, parseCompleteTaskFields, parseFollowups, parseSizeBase } from "./events.js";
@@ -85,7 +86,12 @@ function parseDecided(value) {
     if (by === undefined || note === undefined) {
         return `bad decision ${JSON.stringify(value)}`;
     }
-    return { ...by, note };
+    const stored = isRecord(value) ? value['ownerProof'] : undefined;
+    if (stored === undefined) {
+        return { ...by, note };
+    }
+    const ownerProof = parseOwnerProofRecord(stored);
+    return typeof ownerProof === 'string' ? `bad decision: ${ownerProof}` : { ...by, note, ownerProof };
 }
 function parseCardOrNull(value) {
     const card = parseCard(value);

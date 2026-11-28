@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { challengeDigest, instantOf } from "./challenge.js";
+import { challengeDigest } from "./challenge.js";
+import { instantOf } from "./challenge-shape.js";
 import { jcs } from "./jcs.js";
 import { RSA_MIN_MODULUS_BITS } from "./pin.js";
 /** How far ahead of this clock a challenge's issuedAt may be, for a signer whose clock runs a little fast. */
@@ -58,19 +59,27 @@ function signatureHolds(pin, data, signature) {
     }
 }
 /**
- * Why the challenge's times refuse it, if they do. A time out of form or a lifetime of zero or less refuses it here
- * too, not only in parseChallenge, so a challenge built in code fails closed: NaN would pass every compare below.
+ * The challenge's lifetime, or why its times refuse it whatever the clock reads. A time out of form or a lifetime of
+ * zero or less refuses it here too, not only in parseChallenge, so a challenge built in code fails closed: NaN would
+ * pass every compare.
  */
-function timeRefusal(challenge, now) {
+function lifetimeOf(challenge) {
     const issuedAt = instantOf(challenge.issuedAt);
     const expires = instantOf(challenge.expires);
-    if (issuedAt === undefined || expires === undefined || expires <= issuedAt || !Number.isFinite(now))
+    if (issuedAt === undefined || expires === undefined || expires <= issuedAt)
         return 'bad-times';
-    if (issuedAt > now + ISSUED_AT_SKEW_MS)
+    return expires - issuedAt > MAX_LIFETIME_MS ? 'lifetime-too-long' : { issuedAt, expires };
+}
+/** Why the challenge's times refuse it now, if they do: lifetimeOf's refusals, then a future issuedAt or an expiry. */
+function timeRefusal(challenge, now) {
+    const lifetime = lifetimeOf(challenge);
+    if (typeof lifetime === 'string')
+        return lifetime;
+    if (!Number.isFinite(now))
+        return 'bad-times';
+    if (lifetime.issuedAt > now + ISSUED_AT_SKEW_MS)
         return 'issued-in-future';
-    if (expires - issuedAt > MAX_LIFETIME_MS)
-        return 'lifetime-too-long';
-    return now >= expires ? 'expired' : undefined;
+    return now >= lifetime.expires ? 'expired' : undefined;
 }
 function nonceRefusal(nonce, expected) {
     if (nonce.kind === 'unknown')
@@ -78,6 +87,16 @@ function nonceRefusal(nonce, expected) {
     if (nonce.kind === 'used')
         return 'nonce-used';
     return nonce.actDigest === actDigest(expected) ? undefined : 'nonce-other-act';
+}
+/** Why a recorded proof's nonce refuses it: it must have been spent, for this act, by the act id its record holds. */
+function spentRefusal(nonce, expected, actId) {
+    if (nonce.kind === 'unknown')
+        return 'nonce-unknown';
+    if (nonce.kind === 'issued')
+        return 'nonce-unspent';
+    if (nonce.actDigest !== actDigest(expected))
+        return 'nonce-other-act';
+    return nonce.spentBy === actId ? undefined : 'nonce-spent-by-other';
 }
 /**
  * Whether a signed challenge proves the owner approved exactly the act teamrig is about to run (T4758 security read, C3):
@@ -92,6 +111,27 @@ export function verifyProof(check) {
     if (!sameAct(check.challenge, check.expected))
         return { ok: false, reason: 'other-act' };
     const refusal = nonceRefusal(check.nonce, check.expected) ?? timeRefusal(check.challenge, check.now);
+    if (refusal !== undefined)
+        return { ok: false, reason: refusal };
+    if (!signatureHolds(pin, challengeDigest(check.challenge), check.signature))
+        return { ok: false, reason: 'bad-signature' };
+    return { ok: true, keyId: pin.keyId };
+}
+/**
+ * Whether a proof a Decided event recorded still approves the act about to run (T4758 security read, O4): the key is
+ * pinned and verified by the pin's algorithm; the challenge names this act; its nonce was spent, for this act, by
+ * the act id this record holds and no other, so one signature never serves a second record or another task; its times are in
+ * form and within the lifetime ceiling; and the signature holds. Expiry is not checked: the act may run long after
+ * the owner signed. This is its own check, never verifyProof with the nonce check turned off.
+ */
+export function verifyRecordedProof(check) {
+    const pin = check.pins.find((candidate) => candidate.keyId === check.challenge.keyId);
+    if (pin === undefined)
+        return { ok: false, reason: 'unknown-key' };
+    if (!sameAct(check.challenge, check.expected))
+        return { ok: false, reason: 'other-act' };
+    const lifetime = lifetimeOf(check.challenge);
+    const refusal = spentRefusal(check.nonce, check.expected, check.actId) ?? (typeof lifetime === 'string' ? lifetime : undefined);
     if (refusal !== undefined)
         return { ok: false, reason: refusal };
     if (!signatureHolds(pin, challengeDigest(check.challenge), check.signature))

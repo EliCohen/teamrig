@@ -235,8 +235,11 @@ export function coreRuleTexts(config, command, platform, clock) {
             // T2657: a budget hold on a review or a leader's answer stalls every session waiting on it, so
             // those answers go first past any budget, and a lead plans its cuts around them. T4388: p0 and blocker work go on
             // past it too. The unheld roles (budget/unheld.ts) are told by their own budget line, so the rule fits the cap.
+            // T5393: the rest of the week past the line is the incident reserve, so only blockers go on there; saying so
+            // in place of the reserve's own percent keeps the rule inside the cap. The never-held list is scoped to below
+            // the line, as budget/warn.ts holds p0s and waited-on answers past it.
             (budget.enabled
-                ? ` Pace the week to ${percent(budget.targetPct)} of the limit, ${percent(budget.reservePct)} kept for incidents [budget]; waited-on answers, p0s, blockers: never budget-held.`
+                ? ` Pace the week to ${percent(budget.targetPct)} of the limit [budget], then blockers only; below it waited-on answers, p0s, blockers are never held.`
                 : ''),
         investigate: 'Investigate first: frequency × impact, the cheapest fix for the symptom.' +
             // Owner order 11-13 (T2607): a hand step named its files repo-relative and the owner had to ask for full paths.

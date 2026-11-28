@@ -34,7 +34,7 @@ When the team's `hosts` does not list the host a hook line names (a team made af
 | The mod, while a tab is idle | `hook wake-check`, `hook wake-dropped` | Wakes the tab's session when unblocked urgent work is handed to it, [batched, with its cost shown](#the-mod-the-wake-on-urgent-work), and runs the team's [idle pass](#the-idle-pass), at most once a minute |
 | The mod, when one of its hands' ticks throws or stays unsettled past its limit | `hook hand-trace` | Logs that hand to `<team>/state/hand-trace.jsonl`, each hand and kind at most once per 10 minutes, so a hand that stopped answering shows in teamrig's own logs (#920) |
 | The mod, every 30 s in each tab | `hook meeting-due` | Sends a scheduled meeting's notices before, at and past its time (OS notification, tab toast, a missed one to the lead), from one tab of the team ([a scheduled meeting's notification](#the-mod-a-scheduled-meetings-notification)) |
-| The mod, every 10 s in each tab | `hook needs-you`, `hook needs-you-focus` | Names another tab of the team that asks the user something (a permission prompt, a question, a decision line) in a toast and a band above the prompt, whose Focus brings that tab to the front ([the needs-you band](#the-mod-the-needs-you-band)) |
+| The mod, in each tab once the tab asks change (10 s while asks show) | `hook needs-you`, `hook needs-you-focus` | Names another tab of the team that asks the user something (a permission prompt, a question, a decision line) in a toast and a band above the prompt, whose Focus brings that tab to the front ([the needs-you band](#the-mod-the-needs-you-band)) |
 | The mod, every 15 s in each tab | `hook meeting-panel` | While the owner's daily meeting is open, shows its cards in a pane beside the chat of the team's lead that started it, and while a booked `M<n>` is started, its cards beside the chat of the session it meets, in sections (on the table, up next, decided), each with a one-line summary and a decided one with its decision ([the meeting's agenda panel](#the-mod-the-meetings-agenda-panel)) |
 | The mod, a minute after a tab starts and every 10 minutes, and when an install changes `installed_plugins.json` | `hook update-check`, `hook update-dismiss`, `hook update-apply` | Tells, in a band above the prompt, of a newer teamrig or teamrig-pane than the one installed, and runs the band's Update or Dismiss ([the update notice](#the-mod-the-update-notice)) |
 | `PreCompact` (a compaction Claude Code runs on its own) | `hook pre-compact` | While the session's handover is asked for or written, holds the compaction under `refresh.compactCeilingTokens`, and a tab's first one once for the refresh, where a managed mod keeps the plugin's mod from holding it ([the hold within a turn](#the-mod-the-refresh-within-a-turn)) |
@@ -1560,6 +1560,18 @@ read and reopened in its `launch.<id>.project`, the team's `team.project`, else 
 the key to set. A team whose pass fails this way is a `WARN` on the hook's stderr; the tab's wake answer and the other
 teams' passes stand.
 
+Work a session can start never keeps it open for good. A session quiet `open.headroom.closeIdleMinutes` with work it
+can start, its last turn ended, is woken for that work first (`WAKE` in the log): in `on` an [urgent
+line](#urgent-lines) from teamrig names its tasks, says how to be left alone (set a task it cannot move waiting on
+what it waits for) and when it closes; in both modes the log keeps the line and `state/idle-pass.json` marks the
+session woken for those tasks, and whether the line went out. It stays open while that wake is under
+`closeIdleMinutes` old; still quiet after, it closes as any idle session, and reopens when work is handed to it or a
+line wakes it. In `on`, a wake whose line never went out (one marked in `dry-run`, or a post that failed) closes
+nobody: once it is `closeIdleMinutes` old the session is woken again, a try at most each `closeIdleMinutes`. New work
+it was not woken for, or a quiet spell that began more than `closeIdleMinutes` after the wake (it worked on), wakes
+it again first. A task with a run of its own in the host queue (its label names the task) counts for nothing here:
+the run's end wakes the session.
+
 A tab held on a permission prompt runs no wake check of its own, so the pass watches for it too: a tab file in
 `state/tabs/` that has asked for a permission for 10 minutes, its Claude Code still running, pages the owner once
 through the same chat webhook an expired login pages ([alerts.pageWebhookFile] or [alerts.pageWebhookEnv], the team's
@@ -1580,7 +1592,9 @@ for a tab that opened fresh). A line the inbox refused is logged with why, and n
 
 A tab that asks the user something (a permission prompt, a question or plan, an MCP form, a `Decision needed:` line)
 is often not the tab the user is in. Each tab's hooks record what it asks in `<team>/state/tabs/<id>.json`, and in
-every other tab of the team the mod runs [`teamrig hook needs-you`](commands.md#teamrig-hook-needs-you) every 10 s.
+every other tab of the team the mod runs [`teamrig hook needs-you`](commands.md#teamrig-hook-needs-you) once a file
+its last answer named changes (a tab's ask, the team config), every 10 s while asks show, and at least every 10
+minutes.
 Each new ask shows once as a toast, `[team] name needs you: <text>`, and the newest one not dismissed shows as a band
 above the prompt, `[team] name asks: <text> (+N more)` (the text cut at 100 characters; the count only when more
 tabs ask), with Focus, which brings that tab to the front
@@ -1832,6 +1846,16 @@ end of the budget day). New helpers are refused. More: teamrig budget`. Its lead
 gave the cut, and the model reads `you are past today's budget and the lead cut you to it until 03:00 IDT (the end of
 the budget day)`. A stop (`--stop`) holds the session whatever its use: the wake check and the idle pass wake and
 reopen it for p0 work only from the day's start, and past its part the model reads `the lead stopped you until ...`.
+
+Once the week's use reaches `budget.targetPct` (99.5% by default), the week's stop holds every session until the
+weekly reset, the lead, the security reviewer and the tracker answerer too, whatever `budget.overAction` says: only
+blocker-priority tasks wake a session, keep its idle tab open or send it back to work, p0s and waited-on answers
+included in the wait, and a new helper launch is refused unless the session has blocker work. Each session reads it
+once a day: `Budget: The week passed its stop line: 99.6% used against budget.targetPct 99.5%, so until the reset at
+Wed 03:00 IST only blocker-priority tasks run, in every session. shop-web has no blocker work: it finishes a merge or
+release in hand and starts nothing else; new helpers only for blocker work. More: teamrig budget`. The last
+`budget.reservePct` of the week is kept for those blockers; to run other work past the line, raise the task to
+`blocker` or the line itself.
 
 A session held by the daily cap or a plain cut, never a stop, quiet hours or a short day's pause, still wakes for
 two kinds of task up to its configured wake priority, since a waited-on answer is never budget-held: a task another

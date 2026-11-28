@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import type { Burst } from '../budget/burst.ts';
 import { BurstLog } from '../budget/burst-log.ts';
+import { projectTranscriptPath } from '../budget/discover.ts';
 import { MeterLog } from '../budget/calibration.ts';
 import { formatConfig } from '../config/load.ts';
 import type { Files } from '../core/files.ts';
@@ -12,6 +13,7 @@ import { ENV } from '../core/home.ts';
 import { inboxLineOf } from '../inbox/inbox.ts';
 import { lineHash } from '../inbox/line-hash.ts';
 import type { RunRequest } from '../open/processes.ts';
+import { LastTypedStore } from '../sessions/last-typed.ts';
 import { SessionLog } from '../sessions/log.ts';
 import { formatTabNeed } from '../tabs/need.ts';
 import { SessionRecordStore } from '../sessions/record.ts';
@@ -27,7 +29,7 @@ import { formatLoginMarker, LOGIN_PROBE_STALE_MS, LOGIN_RETRY_GAP_MS, loginMarke
 import { dayProbePath, formatDayProbe, parseDayProbe, type DayProbe } from '../restore/day-probe.ts';
 import type { RestoreEntry } from '../restore/entry.ts';
 import { RestoreRegistry, restoreLogPath, restoreSessionsDir } from '../restore/registry.ts';
-import { HOLDING_BUDGET, holdAlpha, meterDearDay, meterToday } from '../testing/budget-hold.ts';
+import { HOLDING_BUDGET, holdAlpha, meterDearDay, meterToday, stopTheWeek } from '../testing/budget-hold.ts';
 import { DEFAULT_HOST } from '../composition/adapters.ts';
 import { APP, AUTO_RESTART_TEAM, CliHarness, EVENTS_PATH, KIT, TEAM, TEAM_HOME, USER_HOME, type CliResult } from '../testing/cli-harness.ts';
 import { holdFileLock } from '../testing/held-file-lock.ts';
@@ -50,6 +52,7 @@ const MINUTE = 60 * SECOND;
 const WAKE_LOG = join(TEAM_HOME, 'state', 'wakes.jsonl');
 const ALPHA_LOCK = join(TEAM_HOME, 'state', 'wake', 'alpha.lock');
 const ASKS = join(TEAM_HOME, 'state', 'wake-asks');
+const RESTART_LOG = join(TEAM_HOME, 'state', 'refresh', 'restarts.jsonl');
 /** What a waiting tab of the session watches: the register, and the session's asks folder. */
 const watchOf = (id = 'alpha'): readonly string[] => [EVENTS_PATH, join(ASKS, id)];
 
@@ -159,7 +162,7 @@ describe('hook wake-check', () => {
     assert.deepEqual(answerOf(await check(kit)), { kind: 'wait', watch: watchOf(), recheckAt: null }, 'never twice for one task');
   });
 
-  it('keeps the wake prompt with turnLog off too, so the last-typed mark a UI follows does not move to it (T5388)', async () => {
+  it('keeps the wake prompt with turnLog off too, so the last-typed mark does not move to it (T5388) and a restart it cancels is logged as its (#706)', async () => {
     const kit = await teamWithAlphaTab({ ...TEAM, turnLog: { enabled: false } });
     await check(kit);
     await hand(kit, 'Fix the login', 'p1');
@@ -168,6 +171,9 @@ describe('hook wake-check', () => {
     const woke = answerOf(await check(kit));
     assert.ok(isRecord(woke) && woke['kind'] === 'wake', 'it woke');
     assert.deepEqual(await keptPrompt(kit), { tab: ALPHA_TAB, text: woke['text'] });
+    const prompted = await kit.run(['hook', 'inbox-reminder'], { env: { TEAMRIG_SESSION: 'alpha' }, stdin: JSON.stringify({ session_id: ALPHA_TAB, cwd: APP, prompt: woke['text'] }) });
+    assert.equal(prompted.code, EXIT.ok, prompted.stderr.join('\n'));
+    assert.equal(await new LastTypedStore(kit.files, KIT).read(), undefined, "teamrig's wake leaves the last-typed record as it was");
   });
 
   it('never wakes for less urgent work by default, and wakes for p2 when wake.priority is 2, costed cold with no transcript', async () => {
@@ -259,6 +265,23 @@ describe('hook wake-check', () => {
     assert.equal((await check(kit)).stdout[0]?.includes('"kind":"wake","ids":["T2"]'), true);
     kit.clock.advance(24 * 60 * MINUTE);
     assert.equal((await check(kit)).stdout[0]?.includes('"kind":"wake","ids":["T1"]'), true, "a new day's budget ends the hold");
+  });
+
+  it("wakes for blocker work alone under the week's stop, a p0 waiting for the reset (T5393)", async () => {
+    const kit = await teamWithAlphaTab({ ...TEAM, wake: { batchSeconds: 0 }, budget: { enabled: true, weeklyLimitW: 1_000_000_000, overAction: 'warn' } });
+    await stopTheWeek(kit);
+    await check(kit);
+    await hand(kit, 'Stop the outage', 'p0');
+    assert.deepEqual(answerOf(await check(kit)), { kind: 'wait', watch: watchOf(), recheckAt: null }, 'the week stop holds a p0, even with overAction warn');
+    await hand(kit, 'Unblock the release', 'blocker');
+    assert.equal((await check(kit)).stdout[0]?.includes('"kind":"wake","ids":["T2"]'), true);
+  });
+
+  it('wakes for p0 below the week stop, under an overAction warn that holds nothing else (T5393)', async () => {
+    const kit = await teamWithAlphaTab({ ...TEAM, wake: { batchSeconds: 0 }, budget: { enabled: true, weeklyLimitW: 1_000_000_000, overAction: 'warn' } });
+    await check(kit);
+    await hand(kit, 'Stop the outage', 'p0');
+    assert.equal((await check(kit)).stdout[0]?.includes('"kind":"wake","ids":["T1"]'), true);
   });
 
   it("holds a session whose daily budget the wake's own turn would pass, though it spent nothing today (T1322)", async () => {
@@ -460,6 +483,19 @@ describe('hook wake-check', () => {
     const processes = new FakeProcesses();
     assert.equal((await checkUnder(unseen.kit, processes, new FakeSessionProcesses(7000))).stdout[0]?.includes('"kind":"wake","ids":["T1"]'), true, 'no Claude Code found');
     assert.deepEqual([await unseen.store.restart('alpha'), processes.hidden], [undefined, []]);
+    assert.equal(await unseen.kit.files.read(RESTART_LOG), undefined, 'a lookup that worked and found none logs no failure');
+
+    // #706: a failed lookup leaves a row saying why the re-arm stopped.
+    const blind = await deadRestart(AUTO_RESTART_TEAM);
+    const hidden = UNDER_CLAUDE().hideLineage('ps exited with code 1: ps: cannot read /proc');
+    assert.equal((await checkUnder(blind.kit, new FakeProcesses(), hidden)).stdout[0]?.includes('"kind":"wake","ids":["T1"]'), true);
+    assert.equal(await blind.store.restart('alpha'), undefined);
+    const row: unknown = JSON.parse((await blind.kit.files.read(RESTART_LOG)) ?? '');
+    assert.ok(isRecord(row));
+    assert.deepEqual(
+      [row['session'], row['result'], row['lookupFailure']],
+      ['alpha', { kind: 'failed', why: "its session's process could not be looked up, so no restart was armed" }, 'ps exited with code 1: ps: cannot read /proc'],
+    );
   });
 
   it('starts a session whose restart waits for work fresh once work is handed, the work left to wake the fresh session (T1383)', async () => {
@@ -914,7 +950,7 @@ describe('hook wake-check runs the idle pass', () => {
       [reopen],
     );
     const state: unknown = JSON.parse(kit.files.get(PASS_STATE) ?? '');
-    assert.deepEqual(state, { v: 1, at: started, kinds: { lead: 'away', alpha: 'away', bravo: 'reopen' }, logged: started, pending: { bravo: { act: 'reopen', at: started } } });
+    assert.deepEqual(state, { v: 2, at: started, kinds: { lead: 'away', alpha: 'away', bravo: 'reopen' }, logged: started, pending: { bravo: { act: 'reopen', at: started } } });
     kit.clock.advance(4 * MINUTE);
     await passCheck(kit, { processes });
     assert.equal(processes.hidden.length, 1, 'held while its reopen may still run');
@@ -1078,6 +1114,93 @@ describe('hook wake-check runs the idle pass', () => {
     const later = { kind: 'later', id: 'bravo', line: `LATER app-bravo (session bravo): work handed to it since its close: T1; the project folder ${gone} does not exist` };
     assert.deepEqual(await logLines(kit, PASS_LOG), [pass(at, [AWAY_LEAD, AWAY_ALPHA, later], 'on')]);
     assert.deepEqual(processes.hidden, []);
+  });
+
+  /**
+   * Bravo runs in Claude Code 9100 in tab 9000, quiet 75 min since `quietSince`, with p1 work handed to it; alpha's
+   * tab's wake check runs the pass.
+   */
+  async function quietBravo(kit: CliHarness, quietSince: number): Promise<(processes: FakeProcesses, files?: Files) => Promise<CliResult>> {
+    await handBravo(kit);
+    await new SessionRecordStore(kit.files, { sessions: join(STATE, 'sessions') }).write('bravo', { claudePid: 9100, hostSession: 'claude-bravo', at: '2030-01-08T08:00:00.000Z' });
+    const transcript = projectTranscriptPath(join(USER_HOME, '.claude', 'projects'), APP, 'claude-bravo');
+    const line = `${JSON.stringify({ type: 'assistant', isSidechain: false, timestamp: new Date(quietSince).toISOString(), message: { role: 'assistant', usage: { input_tokens: 2, cache_read_input_tokens: 40_000, output_tokens: 50 } } })}\n`;
+    await kit.files.write(transcript, line);
+    const sessionProcesses = new FakeSessionProcesses()
+      .add({ pid: 9000, parentPid: 1, name: 'powershell.exe', commandLine: 'powershell -NoExit -Command claude --resume claude-bravo' })
+      .add({ pid: 9100, parentPid: 9000, name: 'claude.exe', commandLine: 'claude --resume claude-bravo' });
+    const memory = new FakeHostMemory().lists([{ pid: 9100, parent: 9000, bytes: 1100 * 2 ** 20 }], COMMIT);
+    return (processes, files) =>
+      kit.run(['hook', 'wake-check'], { stdin: payload(), platform: 'win32', processes, sessionProcesses, memory, ...(files === undefined ? {} : { files }), probe: new FakePathProbe({ folders: [APP] }), transcripts: new MemoryTranscripts({ [transcript]: line }, quietSince) });
+  }
+
+  /** Bravo's lines in the pass log, the wakes' lines marked. */
+  async function bravoLines(kit: CliHarness): Promise<string[]> {
+    return (await logLines(kit, PASS_LOG)).flatMap((record) => {
+      if (!isRecord(record) || !Array.isArray(record['steps'])) {
+        return isRecord(record) && record['kind'] === 'wake' && record['id'] === 'bravo' ? [`wake: ${String(record['line'])}`] : [];
+      }
+      return record['steps'].flatMap((step: unknown) => (isRecord(step) && step['id'] === 'bravo' ? [String(step['line'])] : []));
+    });
+  }
+
+  it('wakes a quiet session with work it can start once, then closes it still quiet, in dry-run changing nothing (T1247)', async () => {
+    const kit = await idleTeam();
+    const woken = kit.clock.now();
+    const pass = await quietBravo(kit, woken - 75 * MINUTE);
+    const processes = new FakeProcesses();
+    await pass(processes);
+    const wakeLine =
+      'The idle pass found you quiet with work you can start: T1. Start it now; one you cannot move yet, set waiting on what it waits for (teamrig set <id> --status waiting --waits ...). ' +
+      'Still quiet at 11:00 UTC, you are closed to free the host, and reopened when work is handed to you or a line wakes you.';
+    assert.deepEqual(await bravoLines(kit), [
+      'WAKE app-bravo (session bravo) has work it can start (T1) and has been quiet 75 min: the idle pass wakes it for that work, and closes it if it stays quiet 60 min after (open.headroom.closeIdleMinutes)',
+      `wake: ${wakeLine}`,
+    ]);
+    const state: unknown = JSON.parse(kit.files.get(PASS_STATE) ?? '');
+    assert.ok(isRecord(state));
+    assert.deepEqual(state['woken'], { bravo: { at: woken, ids: ['T1'], posted: false } });
+    assert.deepEqual(await new WakeAsks(kit.files, ASKS).read('bravo'), [], 'dry-run posts no wake');
+    kit.clock.advance(MINUTE);
+    await pass(processes);
+    kit.clock.advance(58 * MINUTE);
+    await pass(processes);
+    assert.equal((await bravoLines(kit)).length, 3, 'kept once woken, logged as it changed');
+    assert.match((await bravoLines(kit))[2] ?? '', /^KEEP app-bravo \(session bravo\) has work it can start \(T1\), woken for it at 10:00 UTC: it closes at 11:00 UTC if still quiet$/);
+    kit.clock.advance(MINUTE);
+    await pass(processes);
+    assert.match((await bravoLines(kit))[3] ?? '', /^CLOSE app-bravo \(session bravo\): quiet 135 min/);
+    assert.deepEqual(processes.hidden, [], 'and dry-run starts no close');
+  });
+
+  it('in mode on posts the wake as an urgent line from teamrig to the session (T1247)', async () => {
+    const kit = await idleTeam(ON);
+    const pass = await quietBravo(kit, kit.clock.now() - 75 * MINUTE);
+    await pass(new FakeProcesses());
+    const asks = (await new WakeAsks(kit.files, ASKS).read('bravo')).map(({ ask }) => `${ask?.from}: ${ask?.text}`);
+    assert.equal(asks.length, 1);
+    assert.match(asks[0] ?? '', /^teamrig: The idle pass found you quiet with work you can start: T1\. Start it now; .+ Still quiet at 11:00 UTC, you are closed/);
+    assert.match((await bravoLines(kit))[1] ?? '', /^wake: The idle pass found you quiet/);
+  });
+
+  it('in mode on marks a wake whose post failed as not posted, and wakes the session again, not closing it, once that wake is the threshold old (T1247)', async () => {
+    const kit = await idleTeam(ON);
+    const pass = await quietBravo(kit, kit.clock.now() - 75 * MINUTE);
+    const faulty = new FaultyFiles(kit.files).fail('append', join(STATE, 'inbox', 'bravo.md'), systemError('EACCES', 'EACCES: permission denied'));
+    const first = kit.clock.now();
+    const processes = new FakeProcesses();
+    await pass(processes, faulty);
+    const woken = (): unknown => {
+      const state: unknown = JSON.parse(kit.files.get(PASS_STATE) ?? '');
+      return isRecord(state) ? state['woken'] : undefined;
+    };
+    assert.deepEqual(woken(), { bravo: { at: first, ids: ['T1'], posted: false } });
+    assert.deepEqual(await new WakeAsks(kit.files, ASKS).read('bravo'), []);
+    kit.clock.advance(60 * MINUTE);
+    await pass(processes);
+    assert.deepEqual(woken(), { bravo: { at: kit.clock.now(), ids: ['T1'], posted: true } }, 'woken again, its line out this time');
+    assert.equal((await new WakeAsks(kit.files, ASKS).read('bravo')).length, 1);
+    assert.deepEqual(processes.hidden, [], 'and no close started');
   });
 
   it('logs a failed pass once until its error changes, keeps the wake answer, and logs every step once it runs through', async () => {

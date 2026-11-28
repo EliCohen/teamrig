@@ -1,9 +1,11 @@
+import { mayWeekStopHold } from '../budget/team-week-file.ts';
 import type { Roster } from '../config/roster.ts';
 import type { KitConfig } from '../config/types.ts';
 import { KIT_NAME } from '../core/home.ts';
 import type { TimeZone } from '../core/zone.ts';
 import { isRightNow } from '../config/priorities.ts';
 import type { Task } from '../register/fold.ts';
+import { BLOCKER_PRIORITY_ID } from '../register/model.ts';
 import { parkRulesOf } from '../register/park.ts';
 import { isActive } from '../register/stats.ts';
 import { TaskTree, type TasksElsewhere } from '../register/tree.ts';
@@ -37,6 +39,8 @@ type Reopening = Exclude<ReopenVerdict, { readonly kind: 'stay' }>;
 export type PassStep =
   | { readonly kind: 'close'; readonly id: string; readonly closable: Closable; readonly project: string }
   | { readonly kind: 'keep'; readonly id: string; readonly why: string }
+  /** A quiet session with work it can start, not yet woken for it: the pass wakes it for those tasks (`ids`). */
+  | { readonly kind: 'wake'; readonly id: string; readonly ids: readonly string[]; readonly why: string }
   | { readonly kind: 'reopen'; readonly id: string; readonly reopening: Reopening; readonly project: string }
   /**
    * A reopen this pass does not make: another took its one reopen, its folder is refused, the plugin install is not
@@ -143,21 +147,27 @@ export interface RestCap {
 }
 
 /**
- * True when the session has an unfinished task past p0 within `configured`: the only tasks a rest (which caps that
- * priority at p0 or p1) can take out of a running session's verdict.
+ * True when the session has an unfinished task past `floor` within `configured`: the only tasks a rest can take out of
+ * a running session's verdict. A daily rest caps that priority at p0 or p1 (floor `HELD_PRIORITY`), the week's stop at
+ * blockers (floor `BLOCKER_PRIORITY_ID`, T5393).
  */
-function hasWorkARestCuts(tasks: ReadonlyMap<string, Task>, id: string, configured: number): boolean {
-  return [...tasks.values()].some((task) => task.owner === id && task.priority > HELD_PRIORITY && task.priority <= configured && task.status !== 'done' && task.status !== 'dropped');
+function hasWorkARestCuts(tasks: ReadonlyMap<string, Task>, id: string, configured: number, floor: number): boolean {
+  return [...tasks.values()].some((task) => task.owner === id && task.priority > floor && task.priority <= configured && task.status !== 'done' && task.status !== 'dropped');
 }
 
 /**
  * The least urgent priority up to `configured` whose work keeps the running session open, and the waited-on work past
  * it, weighed as `hook wake-check` weighs them ({@link wakeWeightOf}). Its budget takes thousands of file reads, so it
- * counts as awake unless its rest can change the verdict: when it has work a rest cuts ({@link hasWorkARestCuts}).
+ * counts as awake unless its rest can change the verdict: when it has work a rest cuts ({@link hasWorkARestCuts}); p0
+ * work only while the week's stop may hold, by its one-file check (`mayWeekStopHold`).
  */
 export async function restCapOf(runtime: CliRuntime, kit: Kit, config: KitConfig, roster: Roster, work: RestWork, configured: number): Promise<RestCap> {
-  if (!hasWorkARestCuts(work.tasks, work.id, configured)) {
-    return { maxPriority: configured, exemption: undefined };
+  const awake = { maxPriority: configured, exemption: undefined };
+  if (!hasWorkARestCuts(work.tasks, work.id, configured, BLOCKER_PRIORITY_ID)) {
+    return awake;
+  }
+  if (!hasWorkARestCuts(work.tasks, work.id, configured, HELD_PRIORITY) && !(await mayWeekStopHold(runtime.files, kit.paths.teamWeek, config.budget.targetPct, runtime.clock.now()))) {
+    return awake;
   }
   const { maxPriority, exemption } = await wakeWeightOf(runtime, kit, config, roster, work, configured);
   return { maxPriority, exemption };
@@ -183,7 +193,14 @@ export async function judgeSession(runtime: CliRuntime, kit: Kit, config: KitCon
       return { kind: 'keep', id, why: `${roster.nameOf(id) ?? id} (session ${id}): ${folder.why}` };
     }
     const verdict = await runningVerdictOf(runtime, kit, config, roster, facts, id, folder.project);
-    return verdict.kind === 'close' ? { kind: 'close', id, closable: verdict.closable, project: folder.project } : { kind: 'keep', id, why: verdict.why };
+    switch (verdict.kind) {
+      case 'close':
+        return { kind: 'close', id, closable: verdict.closable, project: folder.project };
+      case 'wake':
+        return { kind: 'wake', id, ids: verdict.ids, why: verdict.why };
+      case 'keep':
+        return { kind: 'keep', id, why: verdict.why };
+    }
   }
   const awake = { rest: AWAKE, maxPriority: config.wake.priority };
   const closed = closedOf(closes, id);
@@ -224,12 +241,12 @@ async function wishOf(folderOf: SessionFolderOf, id: string, reopening: Reopenin
 
 /**
  * What one pass over the team's sessions does, in the roster's order, changing nothing (T1100): each running session
- * closes when `idleVerdictOf` finds it idle, else stays; each one teamrig closed reopens when the wake check would wake
- * it. One reopen a pass, urgent lines first, the oldest first, then the most urgent top task, and only on a settled
- * plugin install for its folder with room on the host, both read fresh (`reopenHoldOf`); the rest wait for the next
- * pass, so reopens never outrun what the host can hold. A running session's transcript is read in the folder
- * `folderOf` names for it when its record names none, and each close and reopen acts in that folder; a session whose
- * folder is refused holds only itself (`judgeSession`).
+ * closes when `idleVerdictOf` finds it idle, is woken when it finds it quiet with work it can start, else stays;
+ * each one teamrig closed reopens when the wake check would wake it. One reopen a pass, urgent lines first, the
+ * oldest first, then the most urgent top task, and only on a settled plugin install for its folder with room on the
+ * host, both read fresh (`reopenHoldOf`); the rest wait for the next pass, so reopens never outrun what the host can
+ * hold. A running session's transcript is read in the folder `folderOf` names for it when its record names none, and
+ * each close and reopen acts in that folder; a session whose folder is refused holds only itself (`judgeSession`).
  */
 export async function idlePassOf(runtime: CliRuntime, kit: Kit, config: KitConfig, roster: Roster, folderOf: SessionFolderOf): Promise<readonly PassStep[]> {
   const facts = await idleFactsOf(runtime, kit, config, roster);
@@ -294,6 +311,8 @@ export function passLineOf(step: PassStep, roster: Roster, zone: TimeZone): stri
       return `CLOSE ${label}: ${closableText(step.closable)}`;
     case 'keep':
       return `KEEP ${step.why}`;
+    case 'wake':
+      return `WAKE ${step.why}`;
     case 'reopen':
       return `REOPEN ${label}: ${reopeningText(step.reopening, zone)}`;
     case 'later':
@@ -308,5 +327,5 @@ export function passLineOf(step: PassStep, roster: Roster, zone: TimeZone): stri
 /** The pass's total line. */
 export function passTotalOf(steps: readonly PassStep[]): string {
   const count = (kind: PassStep['kind']): number => steps.filter((step) => step.kind === kind).length;
-  return `PASS ${steps.length} session(s): ${count('close')} to close, ${count('reopen')} to reopen, ${count('later')} to reopen later, ${count('keep')} kept open, ${count('closed')} closed, ${count('away')} away; nothing changed`;
+  return `PASS ${steps.length} session(s): ${count('close')} to close, ${count('wake')} to wake, ${count('reopen')} to reopen, ${count('later')} to reopen later, ${count('keep')} kept open, ${count('closed')} closed, ${count('away')} away; nothing changed`;
 }

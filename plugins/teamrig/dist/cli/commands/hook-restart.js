@@ -7,7 +7,7 @@ import { parkRulesOf } from "../../register/park.js";
 import { startableTasks } from "../../wake/day-start.js";
 import { identityOf, transcriptsIfKept } from "../host.js";
 import { teamZone } from "../kit.js";
-import { hostSessionAbove } from "../session-process.js";
+import { hostSessionLookup } from "../session-process.js";
 import { teamRegister } from "../team-register.js";
 /** The restart's target; undefined when the event names no session, no transcript or no folder. */
 export function restartTargetOf(runtime, event) {
@@ -46,15 +46,30 @@ export async function workFollows(runtime, paths, config, id) {
  * found or `restart` does not start, nothing is left armed and the notice asks for /clear instead.
  */
 export async function armRestart(runtime, store, scope, notice) {
-    const { team, id, context, target, claude } = scope;
-    if (claude !== undefined) {
-        await store.setRestart(id, { ...restartTabOf(runtime, id, target), phase: 'pending', at: context.now, pid: claude });
+    const { team, id, context, target, lookup } = scope;
+    if (lookup.kind === 'found') {
+        await store.setRestart(id, { ...restartTabOf(runtime, id, target), phase: 'pending', at: context.now, pid: lookup.pid });
         if (await startRunner(runtime, team, id, context.now, target.project)) {
             return notice;
         }
         await store.clearRestart(id);
     }
+    await logLookupFailure(runtime, store, id, context.now, lookup);
     return noticeOf(notice.state, context, 'clear');
+}
+/**
+ * A restart a failed lookup of its session's process stopped before it was armed leaves a row saying why (#706): no
+ * runner starts, so nothing else would log it. A log it cannot write is no reason to fail the hook.
+ */
+async function logLookupFailure(runtime, store, id, at, lookup) {
+    if (lookup.kind !== 'failed') {
+        return;
+    }
+    const result = { kind: 'failed', why: "its session's process could not be looked up, so no restart was armed" };
+    await store
+        .restartLog()
+        .record({ session: id, at, endedAt: new Date(runtime.clock.now()).toISOString(), result, lookupFailure: lookup.why })
+        .catch(() => undefined);
 }
 /**
  * Holds back the restart a notice announces when no work follows the handover (`workFollows`): records it parked for
@@ -104,16 +119,17 @@ export async function restartOrPark(runtime, store, scope, notice, register) {
 async function armFromTab(runtime, store, scope, tab) {
     const { team, id, cwd } = scope;
     // Looked up on this rare path only: each look at a process starts a PowerShell on Windows.
-    const claude = await hostSessionAbove(runtime);
+    const lookup = await hostSessionLookup(runtime);
     const project = identityOf(runtime).projectDir ?? tab.cwd ?? cwd;
-    if (claude !== undefined && project !== undefined) {
-        const at = new Date(runtime.clock.now()).toISOString();
-        await store.setRestart(id, { ...tab, phase: 'pending', at, pid: claude });
+    const at = new Date(runtime.clock.now()).toISOString();
+    if (lookup.kind === 'found' && project !== undefined) {
+        await store.setRestart(id, { ...tab, phase: 'pending', at, pid: lookup.pid });
         if (await startRunner(runtime, team, id, at, project)) {
             return true;
         }
     }
     await store.clearRestart(id);
+    await logLookupFailure(runtime, store, id, at, lookup);
     return false;
 }
 /**

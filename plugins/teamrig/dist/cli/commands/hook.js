@@ -31,6 +31,7 @@ import { TRANSCRIPT_TAIL_BYTES } from "../../names/title.js";
 import { decideStart, decideStop, reaskGrowth, thousands, } from "../../refresh/decide.js";
 import { ownerTurnsLine, ownerTurnsText } from "../../refresh/owner-turns.js";
 import { carryLines, carryStartOf, readCarry } from "../../refresh/carry.js";
+import { promptOriginText } from "../../refresh/restart.js";
 import { firedBySchedule } from "../../refresh/scheduled-prompt.js";
 import { RefreshStore } from "../../refresh/store.js";
 import { readContextTokens } from "../../refresh/usage.js";
@@ -39,7 +40,7 @@ import { hookLogOf } from "../hook-logs.js";
 import { contextSourceIfTold, hostHomeIfKnown, leadLaunchFrom, modelsIfKnown, pathsIfKnown, transcriptsIfKept, transcriptsOf } from "../host.js";
 import { openKit, renameDepsOf, rosterOf, rulesClockOf, teamZone } from "../kit.js";
 import { EXIT } from "../runtime.js";
-import { hostSessionAbove } from "../session-process.js";
+import { hostSessionLookup } from "../session-process.js";
 import { keptRulesAboveOf, readTeamRules } from "../team-rules.js";
 import { loadTree } from "../tree.js";
 import { bindAfterClear, bindHintOnce, bindNamedTab, bindTab, inboxLinesFor, readTitle } from "./hook-bind.js";
@@ -67,7 +68,7 @@ import { recordSessionStart } from "./hook-session-record.js";
 import { envSession, hookScopeOf, readHookInput, sessionScopeOf, sessionTeam, startSessionOf, teamScopeOf, teamSessionOf, turnLeadPathsOf, writeReply } from "./hook-input.js";
 import { recordTabNeed } from "./hook-tab-need.js";
 import { tabStatusOn, tabTitleOf } from "./hook-tab-status.js";
-import { logPrompt, logReply, logStart, noteLastTyped, sentPromptOf } from "./hook-turn-log.js";
+import { logPrompt, logReply, logStart, noteLastTyped, promptOriginOf, sentPromptOf } from "./hook-turn-log.js";
 import { keepWorkingReasonOf } from "./keep-working.js";
 import { lastTaskAskReasonOf } from "./last-task-ask.js";
 import { verifyByLinesOf, verifyStartNoteOf } from "./verify-queue.js";
@@ -235,23 +236,33 @@ async function scheduledPrompt(runtime, kit, id, seen) {
 /**
  * A prompt typed while the automatic restart waits for the session to be idle, or is held back until a wake brings it
  * work (T1383), cancels it, so the session keeps its context; one line tells the model, with the context growth
- * (`growth` tokens) that asks again. None when no restart waits, or one is already ending the session.
+ * (`growth` tokens) that asks again. None when no restart waits, or one is already ending the session. Where the
+ * prompt came from (#706) goes to the restart log: a pending restart's runner logs it from the cancel record, written
+ * before the request is cleared so the runner finds it; a held-back one has no runner, so its row is written here.
  */
-async function cancelledRestartLine(runtime, kit, id, refresh) {
+async function cancelledRestartLine(runtime, kit, id, refresh, origin) {
     const store = new RefreshStore(runtime.files, kit.paths);
-    const parked = (await store.parked(id)) !== undefined;
-    const pending = (await store.restart(id))?.phase === 'pending';
-    if (parked) {
+    const parked = await store.parked(id);
+    const request = await store.restart(id);
+    const pending = request?.phase === 'pending' ? request : undefined;
+    if (parked !== undefined) {
         await store.clearParked(id);
+        const result = { kind: 'cancelled', why: `${promptOriginText(origin)}, so the restart held back for work was cancelled`, by: origin };
+        await store
+            .restartLog()
+            .record({ session: id, at: parked.at, endedAt: new Date(runtime.clock.now()).toISOString(), result })
+            .catch(() => undefined);
     }
-    if (pending) {
+    if (pending !== undefined) {
+        await store.setCancel(id, { at: pending.at, origin });
         await store.clearRestart(id);
     }
-    if (!parked && !pending) {
+    if (parked === undefined && pending === undefined) {
         return undefined;
     }
     const growth = reaskGrowth(refresh);
-    return `${KIT_NAME}: the user typed, so the automatic restart is cancelled and you keep this context; a new handover is asked at your next task end, or once your context grew ${thousands(growth)} more`;
+    const who = origin.kind === 'person' ? 'the user typed' : promptOriginText(origin);
+    return `${KIT_NAME}: ${who}, so the automatic restart is cancelled and you keep this context; a new handover is asked at your next task end, or once your context grew ${thousands(growth)} more`;
 }
 /**
  * UserPromptSubmit: first stops a prompt that holds a secret, in a team or under a broken pointer, and cleans it out
@@ -304,8 +315,11 @@ export async function inboxReminder(args, runtime) {
     const hint = await bindHintOnce(runtime, kit, binding, hostSession);
     // Found like a rename: `$TEAMRIG_SESSION` first, so a session is shown its lines before its first `inbox read`.
     const session = await teamSessionOf(runtime, kit, own.roster, hostSession);
-    const sent = session === undefined ? undefined : await sentPromptOf(runtime, kit.paths.wake, session, event).catch(() => undefined);
-    if (session !== undefined && sent !== undefined) {
+    // Taken once: teamrig's wake is known by the text it kept for the tab, which marks one prompt only.
+    // A prompt whose wake record cannot be read is told as unknown (null), not as a person's.
+    const sent = session === undefined ? undefined : await sentPromptOf(runtime, kit.paths.wake, session, event).catch(() => null);
+    const origin = sent === null ? { kind: 'unknown' } : promptOriginOf(sent);
+    if (session !== undefined && sent !== undefined && sent !== null) {
         // Apart, so a log that cannot be written still leaves the UI following the person.
         await logPrompt(runtime, { config, paths: kit.paths, id: session }, sent).catch(() => undefined);
         await noteLastTyped(runtime, kit.paths, session, sent).catch(() => undefined);
@@ -313,7 +327,7 @@ export async function inboxReminder(args, runtime) {
     // A scheduled job's prompt is no one typing: it leaves the restart armed, which waits for the turn it starts to end.
     const waits = session !== undefined && (await restartWaits(runtime, kit, session));
     const scheduled = session !== undefined && waits && (await scheduledPrompt(runtime, kit, session, { transcript: event.transcript, prompt: event.prompt }));
-    const cancelled = session === undefined || !waits || scheduled ? undefined : await cancelledRestartLine(runtime, kit, session, sessionRefreshOf(config, session)).catch(() => undefined);
+    const cancelled = session === undefined || !waits || scheduled ? undefined : await cancelledRestartLine(runtime, kit, session, sessionRefreshOf(config, session), origin).catch(() => undefined);
     const budgetLine = session === undefined ? undefined : await promptBudgetLine(runtime, { kit, config, roster: own.roster, id: session }).catch(() => undefined);
     // Like the inbox lines below, reading the digest moves its cursor, so it is read late; only a leader gets one.
     const digest = session === undefined ? undefined : await leaderDigestText(runtime, kit.paths, config, session).catch(() => undefined);
@@ -732,9 +746,10 @@ async function refreshDecisionOf(runtime, scope, event) {
     const decided = facts !== undefined && measured.kind === 'measure' ? decideStop(state, context, { ...facts, due: await dueFactsAt(runtime, store, id, event.transcript) }) : measured;
     // Looked up once for the restart and the state: each look at a process starts a PowerShell on Windows, and a Stop
     // hook past Claude Code's timeout is killed with every process it started.
-    const claude = decided.kind === 'notice' ? await hostSessionAbove(runtime) : undefined;
-    const decision = decided.kind === 'notice' && decided.restart && target !== undefined
-        ? await restartOrPark(runtime, store, { team: kit.paths.team, id, context, target, claude }, decided, { paths: kit.paths, config })
+    const looked = decided.kind === 'notice' ? await hostSessionLookup(runtime) : undefined;
+    const claude = looked?.kind === 'found' ? looked.pid : undefined;
+    const decision = looked !== undefined && decided.kind === 'notice' && decided.restart && target !== undefined
+        ? await restartOrPark(runtime, store, { team: kit.paths.team, id, context, target, lookup: looked }, decided, { paths: kit.paths, config })
         : decided;
     switch (decision.kind) {
         case 'write':
