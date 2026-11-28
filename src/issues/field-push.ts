@@ -97,7 +97,7 @@ export function planFieldPush(input: FieldPushInput): FieldPlan {
 }
 
 /** What a task's issue is typed as: a design issue by its label, a goal by its parts, a bug by its type, else a task. */
-export function kindOf(task: Pick<Task, 'after' | 'type'>, labels: readonly string[]): IssueKind {
+export function kindOf(task: Pick<Task, 'parts' | 'type'>, labels: readonly string[]): IssueKind {
   if (labels.some((label) => label.toLowerCase() === DESIGN_LABEL)) {
     return 'design';
   }

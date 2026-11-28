@@ -628,7 +628,7 @@ export class GitHubIssueHost implements IssueHost {
   }
 
   removeSubIssue(parent: IssueTarget, childId: number): Promise<HostEnd> {
-    return this.write(parent, subIssueRemoveArgs(parent, childId), 'take a sub-issue off');
+    return this.write(parent, { args: subIssueRemoveArgs(parent, childId) }, 'take a sub-issue off');
   }
 
   addBlockedBy(target: IssueTarget, blockerId: number): Promise<HostEnd> {
