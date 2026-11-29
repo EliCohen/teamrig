@@ -6294,12 +6294,10 @@ Flags:
   naming the ones that do.
 - `--yes`: write the file, keeping the old one in the kit's `backups` folder first; without it, only count.
 - `--no-sandbox-grant`: leave out the sandbox grant. Where the host's sandbox keeps the model's own shell from writing
-  outside the project (Codex's workspace-write), a teamrig command the model runs could not write the team's state,
-  so by default the same config files grant the kit home's teams folder, `~/.teamrig/teams`, and no other folder: in
-  Codex, in `[sandbox_workspace_write] writable_roots` and, where the file's `default_permissions` picks a profile of
-  yours, as `"write"` in its `[permissions.<name>.filesystem]`. A built-in profile (one starting `:`) takes neither,
-  so a `NOTE` line says to start Codex with `--add-dir` instead. The drift check does not warn of a config without
-  the grant.
+  outside the project, a teamrig command the model runs could not write the team's state, so by default the same
+  config files grant the kit home's teams folder, `~/.teamrig/teams`, and no other folder, in the keys the host reads
+  for the sandbox the file picks. Where the file picks a sandbox no key can widen, a `NOTE` line says how to grant
+  the folder by hand. The drift check does not warn of a config without the grant.
 
 Example:
 
