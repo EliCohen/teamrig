@@ -71,7 +71,7 @@ describe('hookDriftWarnings (HOOK-DRIFT)', () => {
     assert.match(warnings[0]?.text ?? '', /^HOOK-DRIFT \/srv\/codex\/config\.toml lacks \[features\] unified_exec_tty = false/u);
   });
 
-  it('warns of no config that holds the guards\' setting without the teams folder grant, which a person may leave out (T5982)', async () => {
+  it('warns of no config that holds the guards\' setting without the team folder grant, which a person may leave out (T5982)', async () => {
     const kit = await healed();
     await kit.files.write(CODEX_CONFIG, '[features]\nunified_exec_tty = false\n');
     assert.deepEqual(await hookDriftWarnings(kit.runtime(options()), LISTED, TEAM_NAME), []);

@@ -23,9 +23,9 @@ function launcherAt(path: string): HookLauncher {
 const port = codexUserHooks({}, 'linux');
 
 /** A config edit with the sandbox grant left out, as `setup hooks --no-sandbox-grant` and the drift check ask. */
-const NO_GRANT: HostConfigContext = { writeRoot: undefined };
-/** A config edit granting the kit home's teams folder (T5982). */
-const GRANT: HostConfigContext = { writeRoot: '/k/teams' };
+const NO_GRANT: HostConfigContext = { writeRoots: [] };
+/** A config edit granting one team's folder (T5982). */
+const GRANT: HostConfigContext = { writeRoots: ['/k/teams/app'] };
 
 /** A plugin hooks file as teamrig ships it: each handler runs `node <root>/dist/cli/<script> hook <name>`. */
 function source(handlers: Readonly<Record<string, readonly string[]>>): unknown {
@@ -339,7 +339,7 @@ describe("Codex CLI's <name>.config.toml profiles (Codex 0.171)", () => {
   });
 });
 
-describe("Codex CLI: the kit home's teams folder as a sandbox write root (T5982)", () => {
+describe("Codex CLI: each Codex team's folder as a sandbox write root (T5982)", () => {
   function mainLine(platform: 'linux' | 'win32' = 'linux') {
     const [line] = codexUserHooks({}, platform).configLines;
     assert.ok(line);
@@ -358,15 +358,15 @@ describe("Codex CLI: the kit home's teams folder as a sandbox write root (T5982)
 
   it('adds the list beside the tty setting with no profile picked, and finds nothing to change on a second run', () => {
     const first = mainLine().merge('', GRANT);
-    assert.deepEqual(first, { ok: true, text: "[features]\nunified_exec_tty = false\n\n[sandbox_workspace_write]\nwritable_roots = ['/k/teams']\n", notes: [] });
+    assert.deepEqual(first, { ok: true, text: "[features]\nunified_exec_tty = false\n\n[sandbox_workspace_write]\nwritable_roots = ['/k/teams/app']\n", notes: [] });
     assert.deepEqual(mainLine().merge(first.ok ? (first.text ?? '') : '', GRANT), { ok: true, text: undefined, notes: [] });
   });
 
   it('writes the folder as "write" in the filesystem table of a profile of the person the file defines, and the list too', () => {
     const first = mainLine().merge('default_permissions = "dev"\n[permissions.dev]\nextends = ":workspace"\n', GRANT);
     assert.ok(first.ok && first.text !== undefined, JSON.stringify(first));
-    assert.match(first.text, /^\[permissions\.dev\.filesystem\]\n'\/k\/teams' = 'write'$/mu);
-    assert.match(first.text, /^writable_roots = \['\/k\/teams'\]$/mu);
+    assert.match(first.text, /^\[permissions\.dev\.filesystem\]\n'\/k\/teams\/app' = 'write'$/mu);
+    assert.match(first.text, /^writable_roots = \['\/k\/teams\/app'\]$/mu);
     assert.deepEqual(first.notes, []);
     assert.deepEqual(mainLine().merge(first.text, GRANT), { ok: true, text: undefined, notes: [] });
   });
@@ -374,35 +374,47 @@ describe("Codex CLI: the kit home's teams folder as a sandbox write root (T5982)
   it("tells the person to pass --add-dir for a built-in profile, which reads no list", () => {
     const answer = mainLine().merge('default_permissions = ":workspace"\n', GRANT);
     assert.ok(answer.ok && answer.text !== undefined);
-    assert.match(answer.text, /^writable_roots = \['\/k\/teams'\]$/mu);
+    assert.match(answer.text, /^writable_roots = \['\/k\/teams\/app'\]$/mu);
     assert.equal(answer.notes?.length, 1);
-    assert.match(answer.notes?.[0] ?? '', /":workspace" is one of Codex's built-in profiles.*--add-dir "\/k\/teams"/u);
+    assert.match(answer.notes?.[0] ?? '', /":workspace" is one of Codex's built-in profiles.*--add-dir "\/k\/teams\/app"/u);
   });
 
   it('leaves a profile the file does not define as it is, telling the person what to set by hand', () => {
     const answer = mainLine().merge('default_permissions = "dev"\n', GRANT);
     assert.ok(answer.ok);
-    assert.match(answer.notes?.[0] ?? '', /"dev" names a profile this file does not define.*'\/k\/teams' = "write" in its \[permissions\.dev\.filesystem\] by hand/u);
+    assert.match(answer.notes?.[0] ?? '', /"dev" names a profile this file does not define.*'\/k\/teams\/app' = "write" in its \[permissions\.dev\.filesystem\] by hand/u);
   });
 
   it('refuses a config it cannot grant in, naming the Codex config', () => {
     const answer = mainLine().merge('sandbox_workspace_write = { network_access = true }\n', GRANT);
-    assert.match(answer.ok ? '' : answer.problem, /^the Codex config is not one teamrig can grant the teams folder in: .*inline table/u);
+    assert.match(answer.ok ? '' : answer.problem, /^the Codex config is not one teamrig can grant the team folders in: .*inline table/u);
   });
 
   it('adds to a profile file only the list it sets, and the filesystem entry of the profile it picks and defines', () => {
     assert.deepEqual(profileSet().merge('model = "m"\n', GRANT), { ok: true, text: undefined, notes: [] });
-    assert.deepEqual(profileSet().merge('[sandbox_workspace_write]\nwritable_roots = ["/a"]\n', GRANT), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = [\"/a\", '/k/teams']\n", notes: [] });
-    assert.deepEqual(profileSet().merge('default_permissions = "dev"\n[permissions.dev.filesystem]\n', GRANT), { ok: true, text: "default_permissions = \"dev\"\n[permissions.dev.filesystem]\n'/k/teams' = 'write'\n", notes: [] });
+    assert.deepEqual(profileSet().merge('[sandbox_workspace_write]\nwritable_roots = ["/a"]\n', GRANT), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = [\"/a\", '/k/teams/app']\n", notes: [] });
+    assert.deepEqual(profileSet().merge('default_permissions = "dev"\n[permissions.dev.filesystem]\n', GRANT), { ok: true, text: "default_permissions = \"dev\"\n[permissions.dev.filesystem]\n'/k/teams/app' = 'write'\n", notes: [] });
   });
 
   it('reads a Windows path in the list as the same folder whatever its case and slashes, a POSIX one only as written', () => {
-    const listed = "[features]\nunified_exec_tty = false\n[sandbox_workspace_write]\nwritable_roots = ['c:/kit/teamrig/teams']\n";
-    assert.deepEqual(mainLine('win32').merge(listed, { writeRoot: 'C:\\Kit\\teamrig\\teams' }), { ok: true, text: undefined, notes: [] });
+    const listed = "[features]\nunified_exec_tty = false\n[sandbox_workspace_write]\nwritable_roots = ['c:/kit/teamrig/teams/app']\n";
+    assert.deepEqual(mainLine('win32').merge(listed, { writeRoots: ['C:\\Kit\\teamrig\\teams\\app'] }), { ok: true, text: undefined, notes: [] });
     const posixListed = "[features]\nunified_exec_tty = false\n[sandbox_workspace_write]\nwritable_roots = ['/K/Teams']\n";
     const posixAnswer = mainLine().merge(posixListed, GRANT);
     assert.ok(posixAnswer.ok && posixAnswer.text !== undefined);
-    assert.match(posixAnswer.text, /^writable_roots = \['\/K\/Teams', '\/k\/teams'\]$/mu);
+    assert.match(posixAnswer.text, /^writable_roots = \['\/K\/Teams', '\/k\/teams\/app'\]$/mu);
+  });
+
+  it("grants each team's folder in turn, in the list and in the profile's filesystem table, and finds nothing to change on a second run", () => {
+    const two: HostConfigContext = { writeRoots: ['/k/teams/app', '/k/teams/web'] };
+    const first = mainLine().merge('default_permissions = "dev"\n[permissions.dev]\nextends = ":workspace"\n', two);
+    assert.ok(first.ok && first.text !== undefined, JSON.stringify(first));
+    assert.match(first.text, /^writable_roots = \['\/k\/teams\/app', '\/k\/teams\/web'\]$/mu);
+    assert.match(first.text, /^\[permissions\.dev\.filesystem\]\n('\/k\/teams\/(app|web)' = 'write'\n){2}$/mu);
+    assert.match(first.text, /^'\/k\/teams\/app' = 'write'$/mu);
+    assert.match(first.text, /^'\/k\/teams\/web' = 'write'$/mu);
+    assert.equal(first.text.includes("'/k/teams'"), false);
+    assert.deepEqual(mainLine().merge(first.text, two), { ok: true, text: undefined, notes: [] });
   });
 
   it('writes no grant when the context leaves it out', () => {

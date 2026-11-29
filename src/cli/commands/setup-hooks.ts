@@ -3,11 +3,11 @@ import { formatConfig, writeConfigWithBackup, writeTextWithBackup } from '../../
 import { errorMessage, type JsonRecord } from '../../core/guards.ts';
 import type { ConfigLinesAnswer, HookLauncher, HostConfigContext, HostConfigFileSet, HostConfigLines, HostUserHooks, UserHooksAnswer } from '../../ports/host/index.ts';
 import { hookLauncher, hookLauncherProblem } from '../../kit/hook-launcher.ts';
-import { resolveKitHome, teamsFolder } from '../../core/home.ts';
+import { resolveKitHome, teamHome } from '../../core/home.ts';
 import { noPositionals, requiredFlag, type ParsedArgs } from '../args.ts';
 import { readUserSettings } from '../user-settings.ts';
 import { userHooksHostId, userHooksOf } from '../host.ts';
-import { teamHostsOf } from '../team-hosts.ts';
+import { teamHostsOf, teamsOnHost } from '../team-hosts.ts';
 import { pluginRootOf } from '../plugin-root.ts';
 import { EXIT, RefusedError, type CliRuntime, type ExitCode } from '../runtime.ts';
 
@@ -25,8 +25,9 @@ import { EXIT, RefusedError, type CliRuntime, type ExitCode } from '../runtime.t
  * same way, every other line kept, the old file backed up; any file it cannot edit refuses the run before a write.
  * A set of config files the host layers over its main one (the adapter's `configFileSets`, such as Codex's
  * `<name>.config.toml` profiles) is edited file by file the same way; none is created. A host whose sandbox keeps the
- * model's shell from writing the team's state (the adapter's `grant`, Codex) gets the kit home's teams folder as a
- * write root in the same files, so a teamrig command the model runs can write; `--no-sandbox-grant` leaves it out.
+ * model's shell from writing the team's state (the adapter's `grant`, Codex) gets the folder of each team whose `hosts`
+ * lists the host as a write root in the same files, never the whole teams folder, so a teamrig command the model runs
+ * can write its team's state; `--no-sandbox-grant` leaves it out.
  */
 
 /** The plugin's own hooks file, below its root. */
@@ -77,6 +78,9 @@ export async function hooks(args: ParsedArgs, runtime: CliRuntime): Promise<Exit
   if (unlisted !== undefined) {
     runtime.out.stdout(`  NOTE --yes is refused until the team lists the host: ${unlisted}`);
   }
+  if (plan.ungranted !== undefined) {
+    runtime.out.stdout(`  NOTE ${plan.ungranted}`);
+  }
   if (file !== undefined) {
     port.afterWrite.forEach((line) => runtime.out.stdout(`  NOTE ${line}`));
   }
@@ -110,12 +114,14 @@ export interface HooksSetupPlan {
   readonly unlisted: string | undefined;
   readonly answer: UserHooksAnswer;
   readonly configs: ConfigPlansAnswer;
+  /** Why the grant the plan was asked for grants no folder: no team's `hosts` lists the host. */
+  readonly ungranted: string | undefined;
 }
 
 /** What a plan holds the config files to beside the settings the guards need. */
 export interface HooksSetupOptions {
   /**
-   * Whether the plan grants the host's sandbox write access to the kit home's teams folder (T5982): `setup hooks`
+   * Whether the plan grants the host's sandbox write access to the folder of each team on the host (T5982): `setup hooks`
    * does unless `--no-sandbox-grant`; the drift check does not, so a person who left the grant out is not warned.
    */
   readonly grant: boolean;
@@ -132,10 +138,25 @@ export async function planHooksSetup(runtime: CliRuntime, port: HostUserHooks, p
   const target = port.file(runtime.userHome);
   const current = await readUserSettings(runtime, target);
   const kit = await launcherOf(runtime, port.kitLauncher !== undefined);
-  const unlisted = await unlistedHost(runtime, userHooksHostId(runtime, port.host), team);
+  const hostId = userHooksHostId(runtime, port.host);
+  const unlisted = await unlistedHost(runtime, hostId, team);
   const answer = port.merge(current.json, source, pluginRoot, kit.launcher);
-  const context: HostConfigContext = { writeRoot: options.grant ? teamsFolder(resolveKitHome(runtime.env, runtime.userHome)) : undefined };
-  return { target, existed: current.exists, kit, unlisted, answer, configs: await allConfigPlans(runtime, port, path, context) };
+  const context: HostConfigContext = { writeRoots: options.grant ? await grantedRoots(runtime, hostId) : [] };
+  const ungranted = options.grant && context.writeRoots.length === 0 && hostId !== undefined ? noTeamOnHost(hostId) : undefined;
+  return { target, existed: current.exists, kit, unlisted, answer, configs: await allConfigPlans(runtime, port, path, context), ungranted };
+}
+
+/** The folder of each team whose `hosts` lists the host, never the whole teams folder (T5982, security T5983 C1). */
+async function grantedRoots(runtime: CliRuntime, hostId: string | undefined): Promise<readonly string[]> {
+  if (hostId === undefined) {
+    return [];
+  }
+  const kitHome = resolveKitHome(runtime.env, runtime.userHome);
+  return (await teamsOnHost(runtime, hostId)).map((team) => teamHome(kitHome, team));
+}
+
+function noTeamOnHost(hostId: string): string {
+  return `no team's hosts lists ${hostId}, so no team folder is granted to its sandbox: add ${hostId} to a team's hosts, then run setup hooks again`;
 }
 
 async function allConfigPlans(runtime: CliRuntime, port: HostUserHooks, path: typeof posix, context: HostConfigContext): Promise<ConfigPlansAnswer> {
@@ -214,7 +235,7 @@ const MAIN_CONFIG_LABEL = 'config';
 
 /** A config edit's setting as the person reads it, with the grant when the context gives one. */
 function settingOf(config: Pick<HostConfigLines, 'setting' | 'grant'>, context: HostConfigContext): string {
-  return config.grant === undefined || context.writeRoot === undefined ? config.setting : `${config.setting}; and ${config.grant} (${context.writeRoot})`;
+  return config.grant === undefined || context.writeRoots.length === 0 ? config.setting : `${config.setting}; and ${config.grant} (${context.writeRoots.join(', ')})`;
 }
 
 async function configPlans(runtime: CliRuntime, lines: readonly HostConfigLines[], context: HostConfigContext): Promise<ConfigPlansAnswer> {

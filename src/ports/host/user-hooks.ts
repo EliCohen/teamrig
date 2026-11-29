@@ -29,11 +29,12 @@ export type ConfigLinesAnswer = { readonly ok: true; readonly text: string | und
 /** What a config edit is given beside the file's text. */
 export interface HostConfigContext {
   /**
-   * The folder the host's sandbox must let the model's own shell write, so a teamrig command the model runs can
-   * write the team's state: the kit home's teams folder (T5982). Undefined when the run leaves the grant out
-   * (`setup hooks --no-sandbox-grant`), or for a check that holds the file only to the settings the guards need.
+   * The folders the host's sandbox must let the model's own shell write, so a teamrig command the model runs can
+   * write its team's state: the folder of each team whose `hosts` lists the host, never the whole teams folder
+   * (T5982, security T5983 C1). Empty when the run leaves the grant out (`setup hooks --no-sandbox-grant`), when no
+   * team lists the host, or for a check that holds the file only to the settings the guards need.
    */
-  readonly writeRoot: string | undefined;
+  readonly writeRoots: readonly string[];
 }
 
 /**
@@ -46,7 +47,7 @@ export interface HostConfigLines {
   /** The setting as the person reads it in the file, such as `[features] unified_exec_tty = false`. */
   readonly setting: string;
   /**
-   * The sandbox grant of `HostConfigContext.writeRoot` as the person reads it in the file, for a host whose sandbox
+   * The sandbox grant of `HostConfigContext.writeRoots` as the person reads it in the file, for a host whose sandbox
    * needs one; left out when the merge writes none.
    */
   readonly grant?: string;

@@ -1,3 +1,5 @@
+import { resolveKitHome, teamsFolder } from '../core/home.ts';
+import { ID_PATTERN } from '../core/ids.ts';
 import { resolveTeam } from '../core/team.ts';
 import { openKit, teamFolders } from './kit.ts';
 import type { CliRuntime } from './runtime.ts';
@@ -16,4 +18,21 @@ export async function teamHostsOf(runtime: CliRuntime, named: string | undefined
   }
   const { load } = await openKit(runtime, team);
   return load.status === 'loaded' ? load.config.hosts : undefined;
+}
+
+/**
+ * The teams of the kit home whose config loads and whose `hosts` lists `hostId`, sorted: the teams a host's sessions
+ * can belong to, whose folders `setup hooks` grants that host's sandbox (T5982, security T5983 C1). A folder whose
+ * name is no team id, or whose config does not load, is left out, so a broken team is never granted.
+ */
+export async function teamsOnHost(runtime: CliRuntime, hostId: string): Promise<readonly string[]> {
+  const folders = await runtime.files.list(teamsFolder(resolveKitHome(runtime.env, runtime.userHome)));
+  const listed: string[] = [];
+  for (const team of folders.filter((folder) => ID_PATTERN.test(folder)).sort()) {
+    const { load } = await openKit(runtime, team);
+    if (load.status === 'loaded' && load.config.hosts.includes(hostId)) {
+      listed.push(team);
+    }
+  }
+  return listed;
 }

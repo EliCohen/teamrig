@@ -24,11 +24,17 @@ const CODEX_PROFILE = '/srv/codex/fast.config.toml';
 const QUIET_PROFILE = '/srv/codex/quiet.config.toml';
 /** An absolute kit home on every OS, as the launcher path a Codex line names must be. */
 const KIT_HOME = resolve('/', 'kit-home');
-/** The folder `setup hooks` grants Codex's sandbox write access to (T5982). */
-const TEAMS = join(KIT_HOME, 'teams');
+/** The Codex team `kitWithPlugin` seeds, whose folder `setup hooks` grants Codex's sandbox write access to (T5982). */
+const TEAMS = join(KIT_HOME, 'teams', 'app');
 const TTY_SETTING = '[features] unified_exec_tty = false, and the same in each [profiles.<name>.features] that turns it on';
-const CONFIG_SETTING = `${TTY_SETTING}; and the kit home's teams folder in [sandbox_workspace_write] writable_roots, and as "write" in [permissions.<name>.filesystem] of the default_permissions profile the file picks (${TEAMS})`;
-const PROFILE_SETTING = `[features] unified_exec_tty = false where the profile sets it; and the kit home's teams folder in [sandbox_workspace_write] writable_roots where the profile sets it, and as "write" in [permissions.<name>.filesystem] of the default_permissions profile it picks (${TEAMS})`;
+const GRANT_WORDS = 'the folder of each team whose hosts lists codex-cli in [sandbox_workspace_write] writable_roots';
+const CONFIG_SETTING = `${TTY_SETTING}; and ${GRANT_WORDS}, and as "write" in [permissions.<name>.filesystem] of the default_permissions profile the file picks (${TEAMS})`;
+const PROFILE_SETTING = `[features] unified_exec_tty = false where the profile sets it; and ${GRANT_WORDS} where the profile sets it, and as "write" in [permissions.<name>.filesystem] of the default_permissions profile it picks (${TEAMS})`;
+
+/** Writes a team config under the test kit home listing `hosts`. */
+async function teamOn(kit: CliHarness, team: string, hosts: readonly string[]): Promise<void> {
+  await kit.files.write(join(KIT_HOME, 'teams', team, 'config.json'), JSON.stringify({ configVersion: CONFIG_VERSION, sessions: ['lead'], roles: { lead: 'lead' }, hosts }));
+}
 const KIT_VERSION = '0.510.0';
 const PERSONS: unknown = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done', timeout: 5 }] }] } };
 
@@ -47,6 +53,7 @@ async function kitWithPlugin(): Promise<CliHarness> {
   const kit = new CliHarness();
   await kit.files.write(PLUGIN_HOOKS, PLUGIN_HOOKS_TEXT);
   await seedKitHome(kit.files, KIT_HOME, KIT_VERSION);
+  await teamOn(kit, 'app', ['codex-cli']);
   return kit;
 }
 
@@ -130,7 +137,29 @@ describe('teamrig setup hooks --host codex', () => {
     assert.equal(kit.files.get(CODEX_CONFIG), undefined);
   });
 
-  it("writes a new config.toml with --yes, the teams folder granted, and finds it unchanged on a second run", async () => {
+  it("grants only the folder of each team whose hosts lists codex-cli, never another team's or the whole teams folder", async () => {
+    const kit = await kitWithPlugin();
+    await teamOn(kit, 'web', ['codex-cli']);
+    await teamOn(kit, 'docs', ['claude-code']);
+    await kit.files.write(join(KIT_HOME, 'teams', 'broken', 'config.json'), '{ not json');
+    const result = await kit.run(['setup', 'hooks', '--host', 'codex', '--yes'], options());
+    assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));
+    const web = join(KIT_HOME, 'teams', 'web');
+    assert.ok((kit.files.get(CODEX_CONFIG) ?? '').includes(`writable_roots = ['${TEAMS}', '${web}']\n`), kit.files.get(CODEX_CONFIG));
+    assert.ok(result.stdout[1]?.endsWith(`(${TEAMS}, ${web})`), result.stdout[1]);
+  });
+
+  it('grants no folder and says why when no team lists codex-cli', async () => {
+    const kit = await kitWithPlugin();
+    await teamOn(kit, 'app', ['claude-code']);
+    // A preview: --yes is refused for the run's own team, which does not list the host either (T5354).
+    const result = await kit.run(['setup', 'hooks', '--host', 'codex'], options({ shippedHosts: await loadShippedHosts(hostDeps().run) }));
+    assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));
+    assert.equal(result.stdout[1], `PREVIEW nothing written (add --yes to write) ${CODEX_CONFIG}: sets ${TTY_SETTING}`);
+    assert.ok(result.stdout.includes("  NOTE no team's hosts lists codex-cli, so no team folder is granted to its sandbox: add codex-cli to a team's hosts, then run setup hooks again"), result.stdout.join('\n'));
+  });
+
+  it("writes a new config.toml with --yes, the team's folder granted, and finds it unchanged on a second run", async () => {
     const kit = await kitWithPlugin();
     const result = await kit.run(['setup', 'hooks', '--host', 'codex', '--yes'], options());
     assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));

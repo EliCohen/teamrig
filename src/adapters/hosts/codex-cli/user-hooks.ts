@@ -242,8 +242,8 @@ const DEFAULT_PERMISSIONS = 'default_permissions';
 const BUILT_IN_PROFILE = ':';
 const WRITE = 'write';
 
-const GRANT = `the kit home's teams folder in [${SANDBOX.table}] ${SANDBOX.key}, and as "write" in [permissions.<name>.filesystem] of the ${DEFAULT_PERMISSIONS} profile the file picks`;
-const PROFILE_GRANT = `the kit home's teams folder in [${SANDBOX.table}] ${SANDBOX.key} where the profile sets it, and as "write" in [permissions.<name>.filesystem] of the ${DEFAULT_PERMISSIONS} profile it picks`;
+const GRANT = `the folder of each team whose hosts lists codex-cli in [${SANDBOX.table}] ${SANDBOX.key}, and as "write" in [permissions.<name>.filesystem] of the ${DEFAULT_PERMISSIONS} profile the file picks`;
+const PROFILE_GRANT = `the folder of each team whose hosts lists codex-cli in [${SANDBOX.table}] ${SANDBOX.key} where the profile sets it, and as "write" in [permissions.<name>.filesystem] of the ${DEFAULT_PERMISSIONS} profile it picks`;
 
 type Grant = { readonly ok: true; readonly text: string | undefined; readonly notes: readonly string[] } | { readonly ok: false; readonly problem: string };
 
@@ -274,12 +274,17 @@ function sameWindowsPath(left: string, right: string): boolean {
   return win32.normalize(left).toLowerCase() === win32.normalize(right).toLowerCase();
 }
 
-/** The NO_TTY edit's answer, then the grant on its text when the context gives a root. */
+/** The NO_TTY edit's answer, then each of the context's roots granted on its text in turn. */
 function withGrant(edit: { readonly text: string | undefined }, current: string, context: HostConfigContext, addList: boolean, same: (left: string, right: string) => boolean): ConfigLinesAnswer {
-  if (context.writeRoot === undefined) return { ok: true, text: edit.text };
-  const grant = granted(edit.text ?? current, context.writeRoot, addList, same);
-  if (!grant.ok) return grant;
-  return { ok: true, text: grant.text ?? edit.text, notes: grant.notes };
+  let text = edit.text;
+  const notes: string[] = [];
+  for (const root of context.writeRoots) {
+    const grant = granted(text ?? current, root, addList, same);
+    if (!grant.ok) return grant;
+    text = grant.text ?? text;
+    notes.push(...grant.notes);
+  }
+  return context.writeRoots.length === 0 ? { ok: true, text } : { ok: true, text, notes };
 }
 
 /** The Codex CLI port of the person's hooks file. */
@@ -300,7 +305,7 @@ export function codexUserHooks(env: HostDeps['env'], platform: HostDeps['platfor
           const edit = root.ok ? withBooleanKeyInEach(root.text ?? current, PROFILES, `${NO_TTY.table}.${NO_TTY.key}`, false) : root;
           if (!edit.ok) return { ok: false, problem: `the Codex config is not one teamrig can set ${NO_TTY.key} in: ${edit.problem}` };
           const answer = withGrant({ text: edit.text ?? (root.ok ? root.text : undefined) }, current, context, true, same);
-          return answer.ok ? answer : { ok: false, problem: `the Codex config is not one teamrig can grant the teams folder in: ${answer.problem}` };
+          return answer.ok ? answer : { ok: false, problem: `the Codex config is not one teamrig can grant the team folders in: ${answer.problem}` };
         },
       },
     ],
@@ -315,7 +320,7 @@ export function codexUserHooks(env: HostDeps['env'], platform: HostDeps['platfor
           const edit = withBooleanKeyWhereSet(current, NO_TTY.table, NO_TTY.key, false);
           if (!edit.ok) return { ok: false, problem: `the Codex profile is not one teamrig can set ${NO_TTY.key} in: ${edit.problem}` };
           const answer = withGrant(edit, current, context, false, same);
-          return answer.ok ? answer : { ok: false, problem: `the Codex profile is not one teamrig can grant the teams folder in: ${answer.problem}` };
+          return answer.ok ? answer : { ok: false, problem: `the Codex profile is not one teamrig can grant the team folders in: ${answer.problem}` };
         },
       },
     ],
