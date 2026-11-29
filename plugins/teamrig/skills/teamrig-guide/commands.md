@@ -6295,9 +6295,11 @@ Flags:
 - `--yes`: write the file, keeping the old one in the kit's `backups` folder first; without it, only count.
 - `--no-sandbox-grant`: leave out the sandbox grant. Where the host's sandbox keeps the model's own shell from writing
   outside the project, a teamrig command the model runs could not write the team's state, so by default the same
-  config files grant the kit home's teams folder, `~/.teamrig/teams`, and no other folder, in the keys the host reads
+  config files grant the folder of each team whose `hosts` lists the host, `~/.teamrig/teams/<team>`, and no other
+  folder, never the whole teams folder, in the keys the host reads
   for the sandbox the file picks. Where the file picks a sandbox no key can widen, a `NOTE` line says how to grant
-  the folder by hand. The drift check does not warn of a config without the grant.
+  the folder by hand; where no team lists the host, a `NOTE` line says nothing is granted. Run it again after adding
+  the host to a team's `hosts`. The drift check does not warn of a config without the grant.
 
 Example:
 

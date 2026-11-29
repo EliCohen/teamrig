@@ -1176,7 +1176,7 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       the hooks need in the host's config file (such as interactive shells off) is set the same way; it never
       trusts the hooks for you: trust them in the host's own hooks review after each write
       (where the host's sandbox keeps the model's shell from the team's state, as Codex's does, the
-      same files grant it the kit home's teams folder; --no-sandbox-grant leaves that out)
+      same files grant it the folder of each team on that host; --no-sandbox-grant leaves that out)
   setup skills --host <name> [--yes]   copies teamrig's skills into your own skills folder of a host that
       loads no plugin's skills (an unknown name lists those that do), a folder teamrig alone writes, so run
       it again after every teamrig update; without --yes it counts the files it would insert, keep, change
