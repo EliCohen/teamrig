@@ -1,4 +1,4 @@
-export { HOOK_EVENTS, isHookEventName } from "./hook-bridge.js";
+export { HOOK_EVENTS, isHookEventName, refusalOf } from "./hook-bridge.js";
 export { SHELL_DIALECTS, TOOL_KINDS, isToolKind, } from "./tool-call.js";
 export { isUnsupported, unsupported } from "./unsupported.js";
 export { OBSERVED_FROM, UNKNOWN_WHY, hostCannotTell, knownFrom } from "./known.js";

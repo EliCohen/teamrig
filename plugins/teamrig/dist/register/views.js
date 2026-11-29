@@ -3,6 +3,7 @@ import { cardLines } from "./card.js";
 import { isTaskPrep } from "./events.js";
 import { shortSha256 } from "./hand-step.js";
 import { itemTypeOf } from "./item-types.js";
+import { isFeature } from "./feature.js";
 import { ACTIVE_STATUSES, GITHUB_SOURCE, priorityText } from "./model.js";
 import { isUntriaged } from "./park.js";
 import { reviewLines, reviewPartNames } from "./review.js";
@@ -73,7 +74,8 @@ function rowHead(task, team, tree) {
     const type = itemTypeOf(task);
     const typed = type === 'task' ? [] : [task.critical ? `critical ${type}` : type];
     const pinned = task.pin === null ? [] : ['pinned'];
-    const parts = [`${taskLabel(task, team)} ${task.status}`, ...rankParts(task, tree), priorityText(task.priority), ...pinned, ...typed, `owner ${task.owner}`];
+    const level = task.level === null ? [] : [task.level];
+    const parts = [`${taskLabel(task, team)} ${task.status}`, ...rankParts(task, tree), priorityText(task.priority), ...pinned, ...level, ...typed, `owner ${task.owner}`];
     const inherited = tree.effectiveDue(task.id);
     if (inherited !== undefined && inherited.from !== null) {
         parts.push(`due ${showStored(inherited.due, tree.zone)} (from ${inherited.from})`);
@@ -288,7 +290,7 @@ function changeText(name, value, zone) {
     if (name === 'size') {
         return typeof value === 'number' ? sizeText(value) : 'none';
     }
-    if (name === 'workClass') {
+    if (name === 'workClass' || name === 'level') {
         return typeof value === 'string' ? value : 'none';
     }
     if (name === 'prepares') {
@@ -330,6 +332,7 @@ export function formatEvent(event, zone) {
                 task.exempt === null ? undefined : `exempt=${task.exempt}`,
                 task.workClass === null ? undefined : `workClass=${task.workClass}`,
                 task.prepares === null ? undefined : `prepares=${prepText(task.prepares)}`,
+                task.level === null ? undefined : `level=${task.level}`,
             ]
                 .filter((part) => part !== undefined)
                 .join(' ');
@@ -374,8 +377,22 @@ function historyLines(events, zone, all) {
     return [header, ...shown.map((event) => `  ${formatEvent(event, zone)}`)];
 }
 /**
- * `show`: the task line, its description (what and why, its later lines indented two spaces), its status details,
- * its files, then its history; `tree` reads the task line as {@link formatTask} does, and `extras.sizeCost` words its
+ * `parts: 1 of 3 finished: T2 done, T3 open, T4 in-progress`: a feature's parts, the tasks it is planned after, in
+ * that order, each with its status, read from this register or another of the tree; one no register holds is
+ * `finished`, as only a compaction retires a task, and only a finished one. `parts: none yet` before the first.
+ */
+export function featurePartsText(task, tree) {
+    if (task.after.length === 0) {
+        return 'parts: none yet';
+    }
+    const statuses = task.after.map((id) => ({ id, status: (tree.task(id) ?? tree.elsewhereOf(id)?.task)?.status }));
+    const finished = statuses.filter(({ status }) => status === undefined || !ACTIVE_STATUSES.includes(status)).length;
+    const each = statuses.map(({ id, status }) => `${id} ${status ?? 'finished'}`);
+    return `parts: ${finished} of ${statuses.length} finished: ${each.join(', ')}`;
+}
+/**
+ * `show`: the task line, its description (what and why, its later lines indented two spaces), a feature's parts
+ * ({@link featurePartsText}), its status details, its files, then its history; `tree` reads the task line as {@link formatTask} does, and `extras.sizeCost` words its
  * size's cost beside the percent.
  */
 export function formatTaskDetail(task, events, tree, extras) {
@@ -386,6 +403,9 @@ export function formatTaskDetail(task, events, tree, extras) {
     }
     if (task.ref !== null) {
         lines.push(`ref: ${task.ref}`);
+    }
+    if (isFeature(task)) {
+        lines.push(featurePartsText(task, tree));
     }
     if (task.pin !== null) {
         lines.push(`pinned by ${task.pin}: above every other task of ${task.owner}`);

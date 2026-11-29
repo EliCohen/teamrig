@@ -233,6 +233,7 @@ async function installUnderLock(install, wanted) {
     if ('hash' in verified && verified.hash !== running && kept === undefined) {
         return otherBuild;
     }
+    let repaired;
     if ('hash' in verified && verified.hash === running) {
         if (kept === undefined) {
             await writeKeptSource(files, kitHome, version, { source, listHash: verified.hash });
@@ -240,6 +241,7 @@ async function installUnderLock(install, wanted) {
     }
     else {
         const partial = `${folder}.partial`;
+        const damage = 'why' in verified ? verified.why : `its ${CLIENT_MANIFEST} is not the one it was kept with`;
         try {
             await tree.removeFolder(partial);
             await tree.copyFolder(install.from, partial);
@@ -252,7 +254,8 @@ async function installUnderLock(install, wanted) {
                 await tree.removeFolder(partial);
                 return { kind: 'refused', why: `the release of ${version} changed while it was copied` };
             }
-            await replacedFolder(install, partial, folder);
+            // A missing folder or a leftover .partial is a first copy; only a folder that was there is a repair.
+            repaired = (await replacedFolder(install, partial, folder)) ? damage : undefined;
             await writeKeptSource(files, kitHome, version, { source, listHash: verified.hash });
         }
         catch (error) {
@@ -263,13 +266,13 @@ async function installUnderLock(install, wanted) {
     const before = state.kind === 'current' ? state.current : undefined;
     const outcome = await movedCurrent(files, kitHome, before, { version, listHash: verified.hash, source, pinned: false }, wanted);
     await prunedUnderLock(install);
-    return outcome;
+    return repaired === undefined ? outcome : { ...outcome, repaired };
 }
 /**
  * Puts the whole copy in `partial` at `folder` by moves only, so a launcher reading `folder` finds the old copy or the
  * new one, never a half-removed tree: the old folder moves aside to `<v>.replaced`, the copy moves in, and the old one
  * is removed after. A failed move-in puts the old folder back; a `.replaced` a running process holds is left for a
- * prune.
+ * prune. True when a folder was there and so was replaced.
  */
 async function replacedFolder(ports, partial, folder) {
     const { files, tree } = ports;
@@ -288,6 +291,7 @@ async function replacedFolder(ports, partial, folder) {
     if (hadFolder) {
         await tree.removeFolder(replaced).catch(() => undefined);
     }
+    return hadFolder;
 }
 async function movedCurrent(files, kitHome, before, next, wanted) {
     const version = next.version;

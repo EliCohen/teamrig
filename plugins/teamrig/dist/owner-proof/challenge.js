@@ -27,3 +27,11 @@ export function challengeDigest(challenge) {
 export function challengeHex(challenge) {
     return challengeDigest(challenge).toString('hex');
 }
+/**
+ * The challenge's short code (T4758 C6): its digest's first 8 hex digits as two groups of 4. teamrig shows it with the
+ * act just before the key's prompt, so the owner can tell one proof request from another.
+ */
+export function challengeCode(challenge) {
+    const hex = challengeHex(challenge);
+    return `${hex.slice(0, 4)}-${hex.slice(4, 8)}`;
+}

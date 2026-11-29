@@ -15,7 +15,9 @@ import { InboxDir, JsonlMarkLog } from "../../inbox/store.js";
 import { unreadOf } from "../../inbox/unread.js";
 import { sessionsBody } from "../../interface/index.js";
 import { JsonlRenameLog } from "../../names/log.js";
+import { rolesHeldBy } from "../../permissions/service-roles.js";
 import { SessionRecordStore } from "../../sessions/record.js";
+import { githubWatcher } from "../../sync/watcher.js";
 import { TabNeedStore } from "../../tabs/need.js";
 import { teamsFolderOf } from "../tree.js";
 import { servedPathOf, skippedOf, stampsOf } from "./read-source.js";
@@ -120,6 +122,8 @@ async function teamInputOf(runtime, tree, own, { kit, config }) {
     const members = [];
     // Resolved as the session starts: the lead's unset keys show the host's lead default, so a reader hard-codes none.
     const leadDefault = leadLaunchOf(runtime);
+    // Served resolved, so a reader never repeats githubWatcher's fallbacks; a team reading no repository has no watcher.
+    const watcher = config.github.repos.length === 0 ? undefined : githubWatcher(config);
     for (const id of config.sessions) {
         const mark = marks.get(id);
         const launch = launchOf(config, id, leadDefault);
@@ -128,6 +132,8 @@ async function teamInputOf(runtime, tree, own, { kit, config }) {
             name: roster.nameOf(id) ?? id,
             formerNames: roster.formerNamesOf(id),
             roles: roster.rolesOf(id),
+            serviceRoles: rolesHeldBy(config.serviceRoles, id),
+            githubWatcher: watcher === id,
             leader: namedLeader(leads.leaderOf(id)) ?? null,
             ledBy: leads.chainOf(id).filter((leader) => namedLeader(leader) !== undefined),
             leads: leads.membersOf(id).length,

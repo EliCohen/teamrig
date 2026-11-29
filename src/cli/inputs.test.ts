@@ -257,7 +257,7 @@ describe('statusInputOf', () => {
     assert.deepEqual(waitsOf('time:2030-01-09', TIMES), [{ kind: 'time', at: '2030-01-09' }]);
   });
 
-  it('reads none as no waits, to clear them (GeneralA6/teamrig#682)', () => {
+  it('reads none as no waits, to clear them (teamrig/teamrig#682)', () => {
     assert.deepEqual(waitsOf('none', TIMES), []);
     assert.deepEqual(waitsOf(' none ', TIMES), []);
     assert.throws(() => waitsOf('none,time:2030-01-09', TIMES), /--waits "none" is not one of/);
@@ -361,6 +361,15 @@ describe('statusInputOf: the decision card', () => {
     assert.deepEqual(statusInputOf(flags({ status: 'waiting', waits: 'approval:owner', 'why-ask': ' only the owner sees it ' }), TIMES).card, { whyAsk: 'only the owner sees it' });
     assert.deepEqual(statusInputOf(flags({ status: 'waiting', waits: 'approval:owner', affects: ' buys 400 dollars of data ' }), TIMES).card, { affects: 'buys 400 dollars of data' }, 'T2623');
     assert.equal('card' in statusInputOf(flags({ status: 'waiting', waits: 'decision:owner' }), TIMES), false);
+  });
+
+  it('reads --commit as a full sha, lower-cased, and refuses a short one (T5900)', () => {
+    const sha = 'd136ce3d905545095d7e30dcba6454ad6e5038a8';
+    assert.deepEqual(statusInputOf(flags({ status: 'waiting', waits: 'approval:owner', commit: sha.toUpperCase() }), TIMES).card, { commit: sha });
+    assert.throws(
+      () => statusInputOf(flags({ status: 'waiting', waits: 'approval:owner', commit: 'd136ce3d9' }), TIMES),
+      (thrown: unknown) => thrown instanceof UsageError && thrown.message === '--commit <the full 40-hex sha the approval covers>, not "d136ce3d9": a short sha could name another commit',
+    );
   });
 
   it('refuses a blank part or an empty choice', () => {

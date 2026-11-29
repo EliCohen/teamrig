@@ -100,7 +100,7 @@ const EVERY_KEY = {
   // A preset, not a map: the map is an anyOf branch whose level keys the levelName def describes.
   levels: { names: 'jira' },
   alerts: { pageWebhookEnv: 'PAGE_WEBHOOK_URL', pageWebhookFile: 'C:/chat/.page-webhook' },
-  ui: { path: 'C:/pane/out/ui/main.js' },
+  ui: { mode: 'window' },
 };
 
 async function loadSchema(): Promise<JsonRecord> {
@@ -148,6 +148,8 @@ const LIMIT_PATHS: { readonly [Name in keyof typeof CONFIG_LIMITS]: string } = {
   protectedBranches: 'pushGuard.protectedBranches',
   reviewPaths: 'pushGuard.reviewPaths',
   areaPaths: 'github.areaPaths.*',
+  sensitivePaths: 'pushGuard.sensitivePaths',
+  lowRiskPaths: 'pushGuard.lowRiskPaths',
   commitMaxLines: 'commits.maxLines',
   commitMaxFiles: 'commits.maxFiles',
   testPatterns: 'commits.testPatterns',
@@ -187,6 +189,7 @@ const LIMIT_PATHS: { readonly [Name in keyof typeof CONFIG_LIMITS]: string } = {
   searchNudgeAt: 'leadBoundary.searchNudgeAt',
   turnLogKeepHours: 'turnLog.keepHours',
   rushPokeAfterMinutes: 'rush.pokeAfterMinutes',
+  repliesTargetHours: 'replies.targetHours.security',
   meetingBeforeMinutes: 'meetingNotices.beforeMinutes',
   meetingMissedMinutes: 'meetingNotices.missedAfterMinutes',
   wakePriority: 'wake.priority',

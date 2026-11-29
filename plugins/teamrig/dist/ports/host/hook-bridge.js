@@ -22,3 +22,7 @@ export const HOOK_EVENTS = [
 export function isHookEventName(value) {
     return HOOK_EVENTS.some((name) => name === value);
 }
+/** The refusal in a verdict; undefined for an allow, a rewrite and no verdict. */
+export function refusalOf(verdict) {
+    return verdict?.kind === 'deny' || verdict?.kind === 'block' ? verdict : undefined;
+}

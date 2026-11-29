@@ -93,11 +93,59 @@ export const DEFAULT_CONTEXT_FILES = {
 export const DEFAULT_LOCK = { ttlMs: 300_000, pollMs: 50, waitMs: 20_000 };
 /** No change sources named: `teamrig changes` reads every one that applies to the project. */
 export const DEFAULT_CHANGES = { sources: [] };
-/** `auto`: the team's tracker connector's level names when it declares them, else Goal / Feature / Task / Subtask. */
+/** `auto`: the level names of the one tracker in use that declares them, else Goal / Feature / Task / Subtask. */
 export const DEFAULT_LEVELS = { names: AUTO_LEVEL_NAMES };
 /** No exec PATH: a privileged command names its program by absolute path until the team lists its tool folders. */
 export const DEFAULT_EXEC = { path: [] };
-export const DEFAULT_PUSH_GUARD = { protectedBranches: ['main', 'master'], pushToProtected: 'ask', reviewPaths: [] };
+/**
+ * `pushGuard.lowRiskPaths` (owner order, T3448, security verdict): the only paths an outside pull request may touch and
+ * merge on the answerer's approval alone, so a path added tomorrow is sensitive until a team lists it. Docs text and
+ * pictures only, which nothing runs: not `docs/**`, which would take a script placed there too, and no test code, as
+ * the ship gate and every session's test runs execute tests on the host as the user. A team may add its own paths,
+ * knowing a code path's merged code runs there; `pushGuard.sensitivePaths` wins over every entry.
+ */
+export const DEFAULT_LOW_RISK_PATHS = ['docs/**/*.md', 'docs/**/*.png', 'docs/**/*.svg', 'docs/**/*.jpg'];
+/**
+ * `pushGuard.sensitivePaths` (owner order, T3448): what stays sensitive inside `pushGuard.lowRiskPaths`, so a team's
+ * broad low-risk folder never clears these. The repo's own tooling and CI (`tools/`, `.github/`, git hooks), whatever
+ * guards, hooks, merges or grants permissions, the code that writes to GitHub, the package file that chooses what
+ * installs (the lock files are generic review paths already), config and the code that reads it (these lists among
+ * it), secrets and approvals, and the instructions agents follow (`AGENTS.md` at any depth and skills). Each host's
+ * own instruction files and folders are not listed here: the answerer clearance adds every shipped host's
+ * declared `repoGlobs` whatever this list says (`mergeStandingOf`). A glob with no slash names a file at any
+ * depth, so `*hook*` covers a `hook-*.ts` command beside the others, and `**\/hooks/**` a hooks folder anywhere.
+ */
+export const DEFAULT_SENSITIVE_PATHS = [
+    'tools/**',
+    '.github/**',
+    '**/.githooks/**',
+    '**/*guard*/**',
+    '*guard*',
+    '**/hooks/**',
+    '*hook*',
+    '**/merge/**',
+    '*merge*',
+    '**/permissions/**',
+    '*permission*',
+    '**/github/**',
+    '*github*',
+    '**/issues/**',
+    'issue*',
+    'package.json',
+    '**/config/**',
+    '*config*',
+    '*secret*',
+    '*approval*',
+    'AGENTS.md',
+    '**/skills/**',
+];
+export const DEFAULT_PUSH_GUARD = {
+    protectedBranches: ['main', 'master'],
+    pushToProtected: 'ask',
+    reviewPaths: [],
+    lowRiskPaths: DEFAULT_LOW_RISK_PATHS,
+    sensitivePaths: DEFAULT_SENSITIVE_PATHS,
+};
 /**
  * Refused by default: a helper's `npx eslint` once fetched and ran an unvetted package (T450, 10-16), and an install
  * lands a version as unvetted unless its exact version is old enough and has no advisory (T681). Two weeks is the
@@ -200,6 +248,8 @@ export const DEFAULT_UI = { mode: 'terminal' };
 export const DEFAULT_OWNER = { proof: { adapter: 'none', ttlSeconds: 300, pins: [] } };
 /** The remote a repository's merge command merges into when `merge.remote` is unset. */
 export const DEFAULT_MERGE_REMOTE = 'origin';
+/** A merge command runs the whole suite unless `merge.checks` says the forge's required checks do (T3421). */
+export const DEFAULT_MERGE_CHECKS = 'full';
 /** A repository's docs folder when `docsFolder` is unset: `docs` at its root, where most projects keep theirs. */
 export const DEFAULT_DOCS_FOLDER = 'docs';
 export const DEFAULT_DECISIONS = { batchTimesUtc: [], batchAt: 5, dedicatedOwners: [], ownMeetingTeams: [] };
@@ -265,7 +315,23 @@ export const DEFAULT_ISSUE_FIELDS = {
  * per further hundred open, or recently changed closed, issues). An outsider's issue waits for the `teamrig` label,
  * named after the tool so it does not clash with a repository's own triage labels.
  */
-export const DEFAULT_GITHUB = { repos: [], owners: {}, areaOwners: {}, areaPaths: {}, sessions: {}, closedDays: 14, probeSeconds: 60, statusPush: false, acceptLabel: 'teamrig', designAssignees: [], similarThreshold: 0.35, activity: true, followMax: 20, stamp: true, fields: DEFAULT_ISSUE_FIELDS };
+export const DEFAULT_GITHUB = {
+    repos: [],
+    owners: {},
+    areaOwners: {},
+    areaPaths: {},
+    sessions: {},
+    closedDays: 14,
+    probeSeconds: 60,
+    statusPush: false,
+    acceptLabel: 'teamrig',
+    designAssignees: [],
+    similarThreshold: 0.35,
+    activity: true,
+    followMax: 20,
+    stamp: true,
+    fields: DEFAULT_ISSUE_FIELDS,
+};
 /**
  * The import a team gets with no setup (T5013): its people's issues and those labelled `teamrig`, at most 200 open
  * tasks per tracker and 50 new ones a run, so a large project never floods the register.
@@ -406,6 +472,11 @@ export const DEFAULT_BRANCHES = { pattern: '{type}/{id}-{slug}', typePatterns: {
 export const DEFAULT_BURST = { policy: 'owner', surplusHours: 48, minSparePct: 5, maxHelpers: 3, maxHires: 2 };
 /** The owner's bar for a rush: a tab with work left that sits idle 5 minutes is poked. */
 export const DEFAULT_RUSH = { pokeAfterMinutes: 5 };
+/**
+ * How long a thread may wait for an answer of ours: a security report 4 h; a bug from outside, a contributor's pull
+ * request and a comment on a thread we hold 24 h; a feature ask or a question 72 h.
+ */
+export const DEFAULT_REPLIES = { targetHours: { security: 4, bug: 24, pull: 24, comment: 24, feature: 72 } };
 /**
  * An area's pace is the tasks it finished over the last week, counted once it finished at least 3; the dated
  * tasks of the top two priorities are the work it must finish in time.

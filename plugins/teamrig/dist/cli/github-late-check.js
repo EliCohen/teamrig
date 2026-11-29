@@ -1,4 +1,5 @@
-import { dueAt, isLate, lateGroupText, newestLate, parseClocks } from "../sync/clock.js";
+import { dueAt, isLate, lateGroupText, newestLate } from "../sync/clock.js";
+import { readReplies } from "./replies-state.js";
 import { parseUnownedNotices, UNOWNED_SEEN_REFRESH_MS } from "./unowned-notices.js";
 const KEY_WORD = 'gh-late';
 /**
@@ -37,13 +38,14 @@ function toldHighWater(told, now) {
  * answered while others stay late), whose key it keeps. So the lead is told once, and again only when a newer wait
  * goes late (a fresh wait after our answer included), not when any one is answered.
  */
-export async function githubLateWarnings(files, paths, zone, now) {
-    const late = [...parseClocks((await files.read(paths.clocks)) ?? '').values()].filter((clock) => isLate(clock, now));
-    const newest = newestLate(late);
+export async function githubLateWarnings(files, paths, zone, now, targets) {
+    const late = [...(await readReplies(files, paths)).values()].filter((clock) => isLate(clock, now, targets));
+    const newest = newestLate(late, targets);
     if (newest === undefined) {
         return [];
     }
-    const told = toldHighWater(parseUnownedNotices((await files.read(paths.notices)) ?? '') ?? new Map(), now);
-    const key = told !== undefined && told.due >= dueAt(newest) ? told.key : lateKey(dueAt(newest), newest.ref);
-    return [{ key, source: 'the response clock [github]', text: lateGroupText(late, now, zone) }];
+    const due = dueAt(newest, targets);
+    const told = toldHighWater(parseUnownedNotices((await files.read(paths.unownedNotices)) ?? '') ?? new Map(), now);
+    const key = told !== undefined && told.due >= due ? told.key : lateKey(due, newest.ref);
+    return [{ key, source: 'the response clock [replies.targetHours]', text: lateGroupText(late, now, zone, targets) }];
 }

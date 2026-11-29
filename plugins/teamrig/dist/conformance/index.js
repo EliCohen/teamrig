@@ -6,6 +6,7 @@
 import { LAUNCHER_CONTRACT } from "./host/launcher.js";
 import { PERMISSION_MODE_CONTRACT } from "./host/permission-mode.js";
 import { PERMISSIONS_CONTRACT } from "./host/permissions.js";
+import { SANDBOX_WRITER_CONTRACT } from "./host/sandbox-writer.js";
 import { MODELS_CONTRACT } from "./host/models.js";
 import { STEPS_CONTRACT } from "./host/steps.js";
 import { PLUGIN_CONTRACT } from "./host/plugin.js";
@@ -27,6 +28,7 @@ export { nothingStatusLine, STATUS_LINE_CONTRACT, yesStatusLine } from "./host/s
 export { nothingPermissions, PERMISSIONS_CONTRACT, yesPermissions } from "./host/permissions.js";
 export { nothingPlugin, PLUGIN_CONTRACT, yesPlugin } from "./host/plugin.js";
 export { PERMISSION_MODE_CONTRACT, nothingPermissionMode, yesPermissionMode } from "./host/permission-mode.js";
+export { SANDBOX_WRITER_CONTRACT, nothingSandboxWriter, yesSandboxWriter } from "./host/sandbox-writer.js";
 export { MODELS_CONTRACT, nothingModels, yesModels } from "./host/models.js";
 export { STEPS_CONTRACT, nothingSteps, yesSteps } from "./host/steps.js";
 export { TRACKER_CONTRACT } from "./connector/tracker.js";
@@ -52,4 +54,5 @@ export const CONTRACTS = [
     entryOf(TRACKER_CONTRACT),
     entryOf(PERMISSION_MODE_CONTRACT),
     entryOf(TRACKER_READS_CONTRACT),
+    entryOf(SANDBOX_WRITER_CONTRACT),
 ];

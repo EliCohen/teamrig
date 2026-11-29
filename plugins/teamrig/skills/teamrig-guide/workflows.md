@@ -430,6 +430,7 @@ each flag (full table: [tasks.md](tasks.md#check-flags)):
   (`teamrig hire <id> --review <YYYY-MM-DD> --reason "<why>" --session lead --yes`), else retire it.
 - `OVERDUE` or `STALE`: ask the owner what blocks it, then re-date it (`--due`), have it split a `STALE` task at a proof point, or tell the human.
 - `READY`: a waiting task can go on: one inbox line to its owner, if it has not set the next status.
+- `FEATURE-READY`: every part of a feature is finished: one inbox line to its owner to close it.
 - `ROADMAP-WAITS-ON-LEAD`: Roadmap work has waited on a leader past `focus.leaderWaitMinutes`: answer it before
   anything else (`teamrig approve <id>`, or the decision it asks for); it leads that leader's `WAITING ON YOU`. One
   held on a sub-lead is that sub-lead's to answer: one inbox line to it.
@@ -497,7 +498,7 @@ once, where it stops coming back:
    No number, no change.
 2. Sort it: would a team building any other product hit it? If not (your domain, data or stack), it is your
    team's. If so, it is teamrig's: report it with its evidence as an
-   [issue on teamrig](https://github.com/GeneralA6/teamrig/issues) (a team that builds teamrig adds a task for
+   [issue on teamrig](https://github.com/teamrig/teamrig/issues) (a team that builds teamrig adds a task for
    the session that does), and make no local fix.
 3. Pick its form, the first that fits: a mechanism that catches it by itself (a check flag, a hook, a warning);
    else a skill, for a procedure (rule 13); else a rule line in the team's `rules.md`. A number in it is a
@@ -506,7 +507,7 @@ once, where it stops coming back:
    alone, tagged `stopgap T<id>` with the task that replaces it (rule 10); `teamrig check` flags it
    `STOPGAP-DONE` once that task is done.
 5. Confirm: once the fix is installed
-   ([updating the plugin](https://github.com/GeneralA6/teamrig/blob/main/docs/how-it-works.md#updating-the-plugin)),
+   ([updating the plugin](https://github.com/teamrig/teamrig/blob/main/docs/how-it-works.md#updating-the-plugin)),
    measure the same number the same way. If it did not fall, the lesson goes back to step 2 with the new numbers.
 
 The lead routes each lesson a session reports: it sorts it, sees that its task exists, and reads the confirming

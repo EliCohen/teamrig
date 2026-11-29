@@ -3,6 +3,7 @@ import { isRightNow, topPriority } from "../config/priorities.js";
 import { approvalCleared, waitAnswerersOf } from "./approval.js";
 import { AFFECTS_USAGE, CARD_FLAGS, GATE_FLAG, proofWordOf, RUN_FLAG, whyAskUsage } from "./card.js";
 import { taskNumber, timeInProgress } from "./fold.js";
+import { isFeatureDoneReady, isFeature } from "./feature.js";
 import { auditOf, runFileDrift } from "./hand-step.js";
 import { leaderHolds, waitedMinutes } from "./leader-wait.js";
 import { ACTIVE_STATUSES, BLOCKER_PRIORITY_ID, hasIssueOrReason, priorityText } from "./model.js";
@@ -22,6 +23,7 @@ export const FLAG_KINDS = [
     'LOOP',
     'VERIFY-BLOCKS',
     'READY',
+    'FEATURE-READY',
     'ROADMAP-WAITS-ON-LEAD',
     'NO-REASON',
     'PEER-WAIT',
@@ -81,6 +83,9 @@ const IN_HAND = 1;
  *   reason its proof waited for is ready, so the proof should exist: its owner verifies it now; or decided (a leader
  *   recorded the owner's answer to its card, `update --decided`, T1366) with every wait left ready, none counting:
  *   its owner acts on the decision;
+ * - FEATURE-READY: a feature (feature.ts, T5201) whose every part is done or dropped: its owner closes it. A feature
+ *   is no work of its own, so it never raises URGENT, PRIORITY-SKIP (neither as the task skipped nor the one in hand),
+ *   OVER-PACE (neither held nor counted in the pace) or STALE: its parts do;
  * - NO-REASON: waiting with no reason and not decided, as a line from an older teamrig reads: nothing says what it
  *   waits for;
  * - NO-CARD: waiting on the owner's decision or approval with no card to decide from (card.ts), as one set before
@@ -152,6 +157,7 @@ export function checkTasks(tasks, now, zone, week, config, elsewhere = NO_TASKS_
         ...selfMadeFlags(task, runs, config.check.maxSelfMadePerDay),
         ...overPaceFlags(task, paces),
         ...readyFlags(task, tree.context, config.ownerSource),
+        ...(isFeatureDoneReady(task, tree.context) ? [{ kind: 'FEATURE-READY', task, detail: `every part (${task.after.join(', ')}) is finished: close it` }] : []),
         ...(task.status === 'waiting' && task.waits.length === 0 && task.decided === null ? [{ kind: 'NO-REASON', task, detail: 'set what it waits for (--waits) or its next status' }] : []),
         ...noCardFlags(task, config),
         ...ownerOrderedFlags(task, config.ownerSource),
@@ -364,7 +370,7 @@ function readyFlags(task, context, ownerSource) {
 }
 /** URGENT, with the lead's deadline burst on the effective due, typed on the team's clock, when the task has one. */
 function urgentFlags(task, tree) {
-    if (!isRightNow(task.priority) || task.status !== 'open' || unfinishedAfter(task.after, tree.context).length > 0) {
+    if (!isRightNow(task.priority) || task.status !== 'open' || isFeature(task) || unfinishedAfter(task.after, tree.context).length > 0) {
         return [];
     }
     const due = tree.effectiveDue(task.id);
@@ -394,7 +400,7 @@ function timeFlags(task, at, check, tree) {
     if (task.ownerSeenAt === null && at - Date.parse(task.assignedAt) > check.notPickedUpAfterHours * MS_PER_HOUR) {
         flags.push({ kind: 'NOT-PICKED-UP', task, detail: `assigned ${minute(task.assignedAt, tree.zone)}, no event from ${task.owner} since` });
     }
-    else if (task.status === 'in-progress' && timeInProgress(task, at) > check.staleAfterHours * MS_PER_HOUR) {
+    else if (task.status === 'in-progress' && !isFeature(task) && timeInProgress(task, at) > check.staleAfterHours * MS_PER_HOUR) {
         const hours = Math.floor(timeInProgress(task, at) / MS_PER_HOUR);
         const detail = `${hours} h in progress, this stretch since ${minute(task.statusAt, tree.zone)}, past ${check.staleAfterHours} h: split it at a proof point or say what blocks it`;
         flags.push({ kind: 'STALE', task, detail });
@@ -470,12 +476,12 @@ function overPaces(all, active, top, at) {
         const assigned = Date.parse(task.assignedAt);
         firstAssigned.set(task.owner, Math.min(assigned, firstAssigned.get(task.owner) ?? assigned));
         const status = Date.parse(task.statusAt);
-        if (task.priority <= top && FINISHED_STATUSES.includes(task.status) && status > since && status <= at) {
+        if (task.priority <= top && FINISHED_STATUSES.includes(task.status) && !isFeature(task) && status > since && status <= at) {
             finished.set(task.owner, (finished.get(task.owner) ?? 0) + 1);
         }
     }
     const held = new Map();
-    for (const task of active.filter((candidate) => candidate.priority <= top && HELD_STATUSES.includes(candidate.status))) {
+    for (const task of active.filter((candidate) => candidate.priority <= top && HELD_STATUSES.includes(candidate.status) && !isFeature(candidate))) {
         held.set(task.owner, [...(held.get(task.owner) ?? []), task]);
     }
     const paces = new Map();
@@ -554,7 +560,7 @@ function bestOpenTasks(active, tree) {
     for (const task of active) {
         const place = tree.rankedOf(task);
         const held = best.get(task.owner);
-        const free = task.status === 'open' && unfinishedAfter(task.after, tree.context).length === 0;
+        const free = task.status === 'open' && !isFeature(task) && unfinishedAfter(task.after, tree.context).length === 0;
         if (place !== undefined && free && (held === undefined || outranks(place, held.place) || (!outranks(held.place, place) && standingSince(task) < standingSince(held.task)))) {
             best.set(task.owner, { task, place });
         }
@@ -565,7 +571,7 @@ function bestOpenTasks(active, tree) {
 function prioritySkip(task, best, tree, at, check) {
     const skipped = best.get(task.owner);
     const place = tree.rankedOf(task);
-    if (task.status !== 'in-progress' || skipped === undefined || place === undefined || place.prep || !outranks(skipped.place, place)) {
+    if (task.status !== 'in-progress' || isFeature(task) || skipped === undefined || place === undefined || place.prep || !outranks(skipped.place, place)) {
         return [];
     }
     const since = Math.max(standingSince(task), standingSince(skipped.task));

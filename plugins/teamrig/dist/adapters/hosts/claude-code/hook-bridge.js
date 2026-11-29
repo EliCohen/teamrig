@@ -1,4 +1,4 @@
-import { HOOK_EVENTS, isRecord, observedPermission, recordField, stringField, } from "../../../plugin-api/index.js";
+import { HOOK_EVENTS, isRecord, observedPermission, recordField, refusalOf, stringField, } from "../../../plugin-api/index.js";
 import { TITLE_SWITCH } from "./title-switch.js";
 /** Claude Code's name for each moment teamrig knows: the `hook_event_name` of its hook input and of a reply. */
 const HOST_NAMES = {
@@ -136,13 +136,22 @@ function permissionOf(on, verdict) {
     if (verdict === undefined) {
         return {};
     }
+    const refusal = refusalOf(verdict);
     if (on === 'tool-start') {
-        return verdict.kind === 'allow'
-            ? { permissionDecision: 'allow', ...(verdict.reason === undefined ? {} : { permissionDecisionReason: verdict.reason }) }
-            : { permissionDecision: 'deny', permissionDecisionReason: verdict.reason };
+        if (refusal !== undefined) {
+            return { permissionDecision: 'deny', permissionDecisionReason: refusal.reason };
+        }
+        return {
+            permissionDecision: 'allow',
+            ...(verdict.reason === undefined ? {} : { permissionDecisionReason: verdict.reason }),
+            ...(verdict.kind === 'rewrite' ? { updatedInput: verdict.input } : {}),
+        };
     }
     if (on === 'permission-prompt') {
-        return { decision: verdict.kind === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: verdict.reason } };
+        if (refusal !== undefined) {
+            return { decision: { behavior: 'deny', message: refusal.reason } };
+        }
+        return { decision: verdict.kind === 'rewrite' ? { behavior: 'allow', updatedInput: verdict.input } : { behavior: 'allow' } };
     }
     return {};
 }
@@ -161,9 +170,9 @@ function specificOf(on, reply) {
 }
 /** The top-level fields of a reply: a block where the event takes one, the human's notice, the tab's title. */
 function topOf(on, reply) {
-    const { verdict } = reply;
+    const refusal = refusalOf(reply.verdict);
     return {
-        ...(verdict !== undefined && verdict.kind !== 'allow' && BLOCKED_AT_TOP.has(on) ? { decision: 'block', reason: verdict.reason } : {}),
+        ...(refusal !== undefined && BLOCKED_AT_TOP.has(on) ? { decision: 'block', reason: refusal.reason } : {}),
         ...(reply.notice === undefined ? {} : { systemMessage: reply.notice }),
         ...(reply.tabTitle === undefined ? {} : { terminalSequence: tabTitleSequence(reply.tabTitle) }),
     };
@@ -193,5 +202,7 @@ export function hookBridge(shape) {
         },
         reply: replyText,
         titleSwitch: TITLE_SWITCH,
+        // PreToolUse and PermissionRequest both take `updatedInput`, and run the call with it.
+        inputRewrite: true,
     };
 }

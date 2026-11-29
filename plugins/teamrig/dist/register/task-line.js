@@ -1,6 +1,7 @@
 import { isNonNegativeInteger, isRecord } from "../core/guards.js";
 import { parseOwnerProofRecord } from "../owner-proof/record.js";
 import { parseCard } from "./card.js";
+import { parseOwnerAnswer } from "./owner-answer.js";
 import { parseDescriptionCut } from "./description-cut.js";
 import { diskPriority, isApprovalVerdict, parseCompleteTaskFields, parseFollowups, parseSizeBase } from "./events.js";
 import { parseAuditPin } from "./hand-step.js";
@@ -86,12 +87,18 @@ function parseDecided(value) {
     if (by === undefined || note === undefined) {
         return `bad decision ${JSON.stringify(value)}`;
     }
+    const storedAnswer = isRecord(value) ? value['answer'] : undefined;
+    const answer = storedAnswer === undefined ? undefined : parseOwnerAnswer(storedAnswer);
+    if (typeof answer === 'string') {
+        return `bad decision: ${answer}`;
+    }
+    const answered = answer === undefined ? {} : { answer };
     const stored = isRecord(value) ? value['ownerProof'] : undefined;
     if (stored === undefined) {
-        return { ...by, note };
+        return { ...by, note, ...answered };
     }
     const ownerProof = parseOwnerProofRecord(stored);
-    return typeof ownerProof === 'string' ? `bad decision: ${ownerProof}` : { ...by, note, ownerProof };
+    return typeof ownerProof === 'string' ? `bad decision: ${ownerProof}` : { ...by, note, ownerProof, ...answered };
 }
 function parseCardOrNull(value) {
     const card = parseCard(value);

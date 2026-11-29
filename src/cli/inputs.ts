@@ -2,8 +2,9 @@ import { ENV, type Env } from '../core/home.ts';
 import { ID_PATTERN, NAME_PATTERN, NAME_RULE } from '../core/ids.ts';
 import { parseTypedInstant, parseUtcDay, storedDeadline, typedDeadline, typedTimeHint } from '../core/time.ts';
 import type { TimeZone } from '../core/zone.ts';
-import { OPTION_SEPARATOR, optionsSplitText, splitOptions, type DecisionCard } from '../register/card.ts';
-import { isItemType, ITEM_TYPES, MAX_SIZE_PCT, sizeProblem, type ItemType, type TaskFields, type TaskPrep } from '../register/events.ts';
+import { isFullCommitSha } from '../register/approval.ts';
+import { COMMIT_USAGE, OPTION_SEPARATOR, optionsSplitText, splitOptions, type DecisionCard } from '../register/card.ts';
+import { isItemType, isTaskLevel, ITEM_TYPES, MAX_SIZE_PCT, sizeProblem, TASK_LEVELS, type ItemType, type TaskFields, type TaskLevel, type TaskPrep } from '../register/events.ts';
 import { FIRST_SLICE, GOAL_TAG, isSlice } from '../register/goals.ts';
 import { BLOCKER_PRIORITY_ID, BLOCKER_PRIORITY_TEXT, isTaskStatus, LEGACY_WAITING_HINT, LEGACY_WAITING_STATUS, priorityText, TASK_ID, TASK_STATUSES, type TaskStatus } from '../register/model.ts';
 import { WAITS_USAGE, type AddInput, type AskInput, type StatusInput } from '../register/policy.ts';
@@ -188,6 +189,14 @@ export function typeOf(text: string): ItemType {
   return text;
 }
 
+/** `--level feature`: the level a task sits at (T5201), a feature grouping the tasks it is planned after. */
+export function levelOf(text: string): TaskLevel {
+  if (!isTaskLevel(text)) {
+    throw new UsageError(`--level "${text}" is not ${TASK_LEVELS.join('|')}`);
+  }
+  return text;
+}
+
 /** `--critical` (a bug in a critical area) or, on update, `--not-critical`, as a change; none with neither. */
 export function criticalOf(switches: ReadonlySet<string>): { readonly critical?: boolean } {
   if (switches.has('critical') && switches.has('not-critical')) {
@@ -289,6 +298,10 @@ export function addInputOf(flags: Flags, caller: string, times: TypedTimes): Add
   if (workClass !== undefined) {
     input.workClass = workClass;
   }
+  const level = flags.get('level');
+  if (level !== undefined) {
+    input.level = levelOf(level);
+  }
   return input;
 }
 
@@ -303,7 +316,7 @@ const NO_WAITS = 'none';
 /**
  * `--waits decision:owner,task:T5,time:2030-01-09 12:00`: what a waiting task waits for, each `kind:value`, the
  * value after the first colon, so a time keeps its own. Who gives a decision or an approval is resolved by the command.
- * `none` clears them, so a verifying task can drop a wait without naming another (GeneralA6/teamrig#682).
+ * `none` clears them, so a verifying task can drop a wait without naming another (teamrig/teamrig#682).
  */
 export function waitsOf(text: string, times: TypedTimes): WaitReason[] {
   if (text.trim() === NO_WAITS) {
@@ -385,6 +398,10 @@ export function changesOf(flags: Flags, times: TypedTimes): Partial<TaskFields> 
   const prepares = flags.get('prepares');
   if (prepares !== undefined) {
     changes.prepares = prepares === NONE ? null : prepOf(prepares);
+  }
+  const level = flags.get('level');
+  if (level !== undefined) {
+    changes.level = level === NONE ? null : levelOf(level);
   }
   return changes;
 }
@@ -505,6 +522,13 @@ function cardInputOf(flags: Flags): Partial<DecisionCard> | undefined {
   const affects = flagText(flags, 'affects');
   if (affects !== undefined) {
     card.affects = affects;
+  }
+  const commit = flagText(flags, 'commit');
+  if (commit !== undefined) {
+    if (!isFullCommitSha(commit.toLowerCase())) {
+      throw new UsageError(`${COMMIT_USAGE}, not "${commit}": a short sha could name another commit`);
+    }
+    card.commit = commit.toLowerCase();
   }
   return Object.keys(card).length === 0 ? undefined : card;
 }

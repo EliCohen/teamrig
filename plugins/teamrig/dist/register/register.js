@@ -231,9 +231,12 @@ export class Register {
     }
     /**
      * The owner's answer to a card from the pane (T4078): a Decided naming the option chosen, or yes or no, written as in
-     * ownerNote; `signed`, the owner's proof of it, kept only for this team's exact act (RegisterPolicy.ownerDecide).
+     * ownerNote; `proof`, the owner's signed proof of it, kept only for this team's exact act (RegisterPolicy.ownerDecide).
+     * The team it is judged against is this register's own, never one the caller names, so a proof signed on another
+     * team cannot be carried here by naming that team.
      */
-    ownerDecide(id, answer, read, signed) {
+    ownerDecide(id, answer, read, proof) {
+        const signed = proof === undefined ? undefined : { team: this.deps.team, record: proof };
         return this.write((snapshot, elsewhere) => onTask(snapshot, elsewhere, id, (task) => single(this.ownerEvent(task, this.deps.policy.ownerDecide(task, answer, read, signed)))));
     }
     /** The owner's Later from the pane (T4078): the card put off to `until` (stored form), written as in ownerNote. */
@@ -286,14 +289,15 @@ export class Register {
     }
     /**
      * `update <id> --decided`: the owner's answer to a card (T1366), an update that changes no field, drops the task's
-     * wait on the owner and marks it decided for its session to act on.
+     * wait on the owner and marks it decided for its session to act on; refused while `proof`, the team's owner proof
+     * state, is not off (RegisterPolicy.decideFrom).
      */
-    decide(caller, id, note) {
-        return this.commit(caller, (snapshot, elsewhere) => onTask(snapshot, elsewhere, id, (task) => single(this.noFieldEvent(task, caller, this.deps.policy.decide(task, caller, note)))));
+    decide(caller, id, note, proof) {
+        return this.commit(caller, (snapshot, elsewhere) => onTask(snapshot, elsewhere, id, (task) => single(this.noFieldEvent(task, caller, this.deps.policy.decide(task, caller, note, proof)))));
     }
     /** A Decided from the lead above who asks the owner this team's decisions, `asker` being its `<team>/<id>`, as in deferFrom. */
-    decideFrom(asker, id, note) {
-        return this.write((snapshot, elsewhere) => onTask(snapshot, elsewhere, id, (task) => single(this.noFieldEvent(task, asker, this.deps.policy.decideFrom(task, note)))));
+    decideFrom(asker, id, note, proof) {
+        return this.write((snapshot, elsewhere) => onTask(snapshot, elsewhere, id, (task) => single(this.noFieldEvent(task, asker, this.deps.policy.decideFrom(task, note, proof)))));
     }
     /**
      * `audit <id> --file <path>` or `--verdict "<text>"`: a session of this team pins a hand step file for the task at

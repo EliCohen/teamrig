@@ -1,16 +1,19 @@
 import { chmod, lstat, readdir } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { powerShellRequest } from "../core/powershell.js";
+import { cliLauncherPath } from "../restore/cli-launcher.js";
 import { kitCurrentPath, kitCurrentRecordPath, kitVersionsFolder } from "./kit-versions.js";
 /**
- * What the mark covers: `versions/` with every kept version, `current` and `current.json`. The launcher
- * `bin/teamrig.mjs` is left out until its writers run under the install lock (T5842).
+ * What the mark covers: `versions/` with every kept version, `current`, `current.json` and the kit launcher
+ * `bin/teamrig.mjs` every hook line runs, whose one writer copies it under the install lock (hook-launcher.ts
+ * syncKitLauncher). The shims beside the launcher stay unmarked: a session start rewrites them outside that lock.
  */
 export function kitMarkedPaths(kitHome) {
     return [
         { path: kitVersionsFolder(kitHome), tree: true },
         { path: kitCurrentPath(kitHome), tree: false },
         { path: kitCurrentRecordPath(kitHome), tree: false },
+        { path: cliLauncherPath(kitHome), tree: false },
     ];
 }
 /**

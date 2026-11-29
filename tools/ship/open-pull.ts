@@ -3,7 +3,8 @@ import { homedir } from 'node:os';
 import { nodeFiles } from '../../src/core/files.ts';
 import { realSleep, systemClock } from '../../src/core/lock.ts';
 import { gitSyncIn } from '../lib/git.ts';
-import { type ClearMerge, clearMergeFrom } from './approval.ts';
+import { type ClearMerge, clearMergeFrom, originRepoChanges } from './approval.ts';
+import { shippedHostGlobs } from './host-globs.ts';
 import { type Gh, ghWithToken } from './github.ts';
 import { type Credential, SHIP_TOKEN_TARGET, readCredential, windowsPowerShell } from './keychain.ts';
 import { changedFiles, lackingSections, missingSections, pullBody } from './merge.ts';
@@ -130,12 +131,13 @@ export async function runOpenPull(args: OpenPullArgs, deps: OpenPullDeps): Promi
 export function realOpenPullDeps(dir: string): OpenPullDeps {
   const runGit = gitSyncIn(dir);
   const kitReader = { env: process.env, userHome: homedir(), files: nodeFiles(realSleep), clock: systemClock };
+  const profiles = readProfiles();
   return {
     git: (...gitArgs) => runGit(gitArgs).trim(),
-    profiles: readProfiles(),
+    profiles,
     credential: () => readCredential(SHIP_TOKEN_TARGET, windowsPowerShell),
     ghFor: ghWithToken,
-    clearMerge: clearMergeFrom(process.env, kitReader),
+    clearMerge: clearMergeFrom(process.env, kitReader, originRepoChanges(runGit, profiles), shippedHostGlobs()),
     pullTask: pullTaskFrom(process.env, kitReader),
     readText: path => (existsSync(path) ? readFileSync(path, 'utf8') : null),
     out: line => console.log(line),

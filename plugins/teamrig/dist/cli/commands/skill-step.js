@@ -1,4 +1,5 @@
 import { readConnectorSteps, readHostSteps } from "../../composition/loader.js";
+import { teamConnectors } from "../../composition/team-connectors.js";
 import { STEPS, isStepId } from "../../features/steps.js";
 import { UsageError } from "../args.js";
 import { hostIdOf } from "../host.js";
@@ -14,10 +15,6 @@ function serversOf(loads, step, runtime) {
         const { declaration, texts } = load.value;
         return [{ id: load.id, name: declaration.name, text: texts.get(step), declaration }];
     });
-}
-/** The connector ids a team works with: GitHub while it imports any repository, and each section under `connectors`. */
-function teamConnectors(config) {
-    return new Set([...(config.github.repos.length > 0 ? ['github'] : []), ...Object.keys(config.connectors)]);
 }
 /** The connector a ref names by its prefix (`gh:owner/name#12`); a ref no connector's prefix starts is a usage error. */
 function connectorOfRef(servers, ref) {

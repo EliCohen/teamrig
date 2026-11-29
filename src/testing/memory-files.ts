@@ -14,6 +14,7 @@ export class MemoryFiles implements Files {
   private readonly links = new Map<string, string>();
   private readonly changedBy = new Map<string, number>();
   private readonly changedAt = new Map<string, number>();
+  private readonly denied = new Set<string>();
   private readonly clock: Clock;
   private changes = 0;
 
@@ -34,7 +35,15 @@ export class MemoryFiles implements Files {
   }
 
   async read(path: string): Promise<string | undefined> {
+    if (this.denied.has(normalisePath(path))) {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: 'EACCES' });
+    }
     return this.get(path);
+  }
+
+  /** Makes `read` of a path fail as a file the process may not open does on disk; the file stays listed and sized. */
+  denyRead(path: string): void {
+    this.denied.add(normalisePath(path));
   }
 
   async readTail(path: string, maxBytes: number): Promise<string | undefined> {
@@ -161,6 +170,12 @@ export class MemoryFiles implements Files {
    */
   link(path: string, target: string): void {
     this.links.set(normalisePath(path), normalisePath(target));
+  }
+
+  /** Each link `link` put anywhere below the folder `dir`, as its path from `dir` with `/` between names. */
+  linksUnder(dir: string): string[] {
+    const prefix = `${normalisePath(dir).replace(/\/$/, '')}/`;
+    return [...this.links.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
   }
 
   async realPath(path: string): Promise<string | undefined> {

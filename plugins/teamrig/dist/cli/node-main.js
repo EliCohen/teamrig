@@ -15,6 +15,7 @@ import { launchingShellsOf, nodeEvery, starterWatch } from "../delivery/starter-
 import { nodeStepRunner } from "../delivery/steps.js";
 import { idleSleep, realSleep, systemClock } from "../core/lock.js";
 import { NODE_PATH_PROBE } from "../core/path-probe.js";
+import { NODE_FOLDER_LISTING } from "../core/folder-walk.js";
 import { storeWriter } from "../core/store-program.js";
 import { NODE_STORE_FOLDERS } from "../plugin-store/node-folders.js";
 import { nodeKitTree } from "../kit/kit-tree.js";
@@ -32,6 +33,7 @@ import { GIT_MERGE } from "../merge/git.js";
 import { nodeProcesses } from "../open/processes.js";
 import { unprovedOwnerProof } from "../owner-proof/port.js";
 import { nodeSessionProcesses } from "../open/session-processes.js";
+import { nodeStepHandoff } from "../open/step-handoff.js";
 import { httpPackageRegistry } from "../package-guard/registry.js";
 import { GIT_CLI, GIT_COMMIT_LOG } from "../push-guard/git.js";
 import { GIT_CHANGES } from "../changes/git.js";
@@ -114,6 +116,7 @@ export async function runWithNode(argv, entry) {
         host,
         shippedHosts,
         processes: nodeProcesses(),
+        stepHandoff: nodeStepHandoff(process.env),
         sessionProcesses,
         starters: starterWatch(sessionProcesses, { pid: process.pid, shells: launchingShellsOf(process.env, process.ppid) }, isSessionProcess, nodeEvery),
         folderSignals: nodeFolderSignals,
@@ -130,6 +133,7 @@ export async function runWithNode(argv, entry) {
         },
         http: nodeHttpClient(),
         probe: NODE_PATH_PROBE,
+        folders: NODE_FOLDER_LISTING,
         pluginStore: NODE_STORE_FOLDERS,
         transcripts: nodeTranscriptSource,
         self: { node: process.execPath, script: entry.script, execArgv: process.execArgv },

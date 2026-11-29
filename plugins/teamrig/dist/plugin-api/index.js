@@ -4,6 +4,7 @@
  */
 export { API_VERSION, apiVersionNotice, isApiVersion } from "./version.js";
 export { OSES, isManifest, isOs, isProofRef, isSupport, manifestProblems, provedOn, supportProblem } from "./support.js";
+export { MAX_LEVEL_LABEL, NAMED_LEVELS, isLevelNames } from "../register/level-names.js";
 export { ADAPTER_ID, adapterEntry, declarationProblems } from "./declaration.js";
 export { defineHost, hostAdapterProblems, hostDeclarationProblems, isHostAdapter, isHostDeclaration } from "./host.js";
 export { HOST_PORT_FEATURES, isHostPortName, portFeatureProblems } from "./port-features.js";
@@ -11,7 +12,7 @@ export { CONNECTOR_RUN_MAX_BYTES, CONNECTOR_RUN_TIMEOUT_MS, connectorAdapterProb
 export { PANE_STATES, TERMINAL_REQUESTS, isPaneState, isTerminalRequest, KIT_MODE_ENV, KIT_REQUESTS, isKitRequest, } from "./terminal.js";
 export { defineTerminal, isTerminalAdapter, isTerminalDeclaration, terminalAdapterProblems, terminalDeclarationProblems, } from "./terminal-adapter.js";
 export { CONNECTOR_FEATURES, CONNECTOR_KINDS, HOST_FEATURES, TERMINAL_FEATURES, featuresOf, isConnectorFeatureId, isConnectorKind, isHostFeatureId, isTerminalFeatureId, } from "../features/registry.js";
-export { HOOK_EVENTS, INPUT_ORIGINS, SHELL_DIALECTS, TOOL_KINDS, isHookEventName, isToolKind, isUnsupported, unsupported, skippedUserHookLine, userHooksCounts, OBSERVED_FROM, PERMISSION_MODES, UNKNOWN_WHY, effectiveOf, hostCannotTell, knownFrom, observedPermission, } from "../ports/host/index.js";
+export { HOOK_EVENTS, INPUT_ORIGINS, SHELL_DIALECTS, TOOL_KINDS, isHookEventName, refusalOf, isToolKind, isUnsupported, unsupported, skippedUserHookLine, userHooksCounts, OBSERVED_FROM, PERMISSION_MODES, UNKNOWN_WHY, effectiveOf, hostCannotTell, knownFrom, observedPermission, } from "../ports/host/index.js";
 // What an adapter reads outside JSON with, an API's answer or a host's own line: it is narrowed, never cast. And a
 // thrown value's code and text.
 export { errorCode, errorMessage, instantField, isNonNegativeInteger, isRecord, isStringArray, numberField, recordField, stringField, } from "../core/guards.js";
@@ -34,6 +35,8 @@ export { issuePage, targetText, SEARCH_PAGE, } from "../issues/host.js";
 // A tracker's trust rule: whose issues become tasks as written, judged the same for every connector (sync/trust-rule.ts).
 export { judgeTrust, resolveTrust } from "../sync/trust-rule.js";
 export { NO_TRUST_RULE, parseTrustRule } from "../sync/trust-config.js";
+// GitHub's author ties: who is inside a repository, and who of them the team named, for a tracker's post marks.
+export { isInsideAuthor, isOurAuthor } from "../sync/trust.js";
 // A repository's label file, and the labels teamrig keeps: the only labels a tracker may make.
 export { LABEL_FILE, parseLabelFile } from "../issues/label-file.js";
 export { areaLabelSpec, MANAGED_LABEL_SPECS } from "../issues/managed-labels.js";

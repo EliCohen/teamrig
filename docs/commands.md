@@ -20,6 +20,16 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       writes the team config, ties the project folder to the team (the lead defaults to lead) and
       starts a root team's lead on its first task, setting the team up; --parent hangs it under
       that team's lead in a tree of teams
+  team export <team[,team]> --out <dir> [--subtree] [--include-private] [--skip <paths>]
+      the lead's dry run of a team move's bundle: walks each team's folder, never into a link, keeps
+      the team's files, rewrites machine paths to tokens and prints what the bundle would hold;
+      exit 2 on a file holding a secret, one it cannot read (--skip leaves it out) or a path under
+      no root; it writes nothing
+  team import <dir> [--layout <team>=root|<parent>,...] [--map <token>=<path>,...]
+      the lead's dry run of a team move's import: checks every entry of the bundle against its
+      manifest, places each team (one whose parent stayed behind becomes a root, planned as team
+      detach plans it) and each token, reads each config as this teamrig does and lists what does
+      not cross; exit 2 on any refusal; it writes nothing
   team split <team> --lead <id> --sessions <id,id> [--dry-run]
       moves sessions of the lead's team, with the tasks they own, into a new child team under it:
       the child's config and register, their files and renames, the parent's config trimmed; refused
@@ -61,7 +71,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       to an approval, a --read the card no longer matches, a security card without its current
       verdict, and where Claude Code sets $CLAUDECODE; once the owner enrolled a key (owner.proof), the
       answer needs --read and the key's signature after the owner's gesture, kept on the decision, and a
-      proof not made, declined or not verified refuses it, the card staying in the decision queue
+      proof not made, declined or not verified refuses it, the card staying in the decision queue; before
+      the key's prompt, teamrig prints the act and the challenge's short code on stderr, and a key prompt
+      not started there is to be declined
   owner later <[team/]T<id>> --until in-<n>h|tomorrow|monday|<time>   the owner puts a card off from
       the pane: to n hours from now, 09:00 on the team's clock tomorrow or next Monday, or a time; kept
       in the task's history as the owner's, the session told with no wake; refused on a task that
@@ -142,8 +154,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   start [--session <id|name>] [--all]   the start of a work block in one call: the team's time, how far
       the checkout is behind origin's main as last fetched (only when it is), today's scheduled meetings
       it is in (the lead: all), the unread inbox lines (marked read), the session's tasks, the other
-      sessions' tasks waiting on it, the check flags it acts on (the lead: all) and the week's use;
-      --all: the tasks and flags in full, and every task waiting on it
+      sessions' tasks waiting on it, the check flags it acts on (the lead: all) and the week's use
+      (not measured on a host whose transcripts it cannot read); --all: the tasks and flags in full,
+      and every task waiting on it
   meeting start | meeting agenda | meeting end [--session <id|name>]   the lead's daily meeting with
       the owner: start holds messages to the lead until its end (one starting CRITICAL goes; the hook
       tells each sender, so no session is told) and prints the agenda: the stats' Health, flow and
@@ -186,6 +199,7 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   add --title "<one line>" --description "<what and why>" --priority p<n>|blocker [--ref <where it was asked>]
       [--owner <session>] [--source <session>|<owner source>] [--due <date>] [--goals a,b|none]
       [--week <date>] [--after T5,T6] [--size <pct>] [--type task|bug] [--critical] [--class <name>]
+      [--level feature]
       --priority: p0 (urgent, right now), a level of register.priorities, or blocker, above p0: its owner
       drops everything and fixes it now; a blocker says why in its description and comes after no task
       --description: what the task is and why, in plain words for a person (newlines kept, at most 2,000
@@ -199,6 +213,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       to mark it, here and when it starts
       --class: the work class, one of focus.classes in any case, stored as configured (Roadmap, Maintenance,
       Improvements by default); a task without one counts as focus.defaultClass
+      --level feature: a feature, the whole its parts make: its parts are the tasks it is planned after
+      (--after); it is never next work nor STALE for itself, and is ready to close once its parts are done;
+      list prints its listed parts under it, show each part's status
       [--issue "<public title>" --issue-body "<public text>" [--issue-repo <owner/repo>] | --local "<why>" | --issue-later "<why>"]
       --issue: opens the task's GitHub issue with this public wording, labelled by --type and --priority, in
       --issue-repo, else github.issueAtAdd, else the one repo of github.repos, and points the task's ref at it
@@ -214,7 +231,7 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       --source owner: the lead of a team above <team> relays the owner's order, sourced owner there
   set <id> --status open|in-progress|verifying|waiting|done|dropped [--note "<what/why>"] [--evidence <proof>]
       [--skill <name>|none] [--followups T<id>,...|none] [--waits decision:<who>,approval:<who>,task:T<id>,time:<date>|none]
-      [--question ".." --options "<a> | <b>" --recommend ".." --default ".." --why-ask ".." --gate ".." --affects ".."]
+      [--question ".." --options "<a> | <b>" --recommend ".." --default ".." --why-ask ".." --gate ".." --affects ".." --commit <sha>]
       [--proof "<what proves it>"] [--watch "<what a sighting shows>"] [--met "<what shows it>"] [--due <date>]
       [--ask <session> --text "<the work>"] [--one-commit] [--run <path>] [--security] [--drop-approval]
       [--cause ".." --how ".." --prevent ".." --harden ".." --missed-test ".." --missed-monitor ".." --missed-log ".."]
@@ -253,6 +270,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       only with --affects "<the approved number it changes, the money it spends or the data it writes>":
       one of approved work that does none of those goes ahead, and you tell your leader; check flags it
       OWNER-PROOF without one
+      --commit <sha> (with a wait on the owner's approval only): the full 40-hex commit the approval covers,
+      lower-cased; the card prints it, and drops it once no wait is on the owner's approval
       --run <path> (with a wait on the owner's decision or approval): the hand step file the owner runs,
       refused unless an audit (teamrig audit) pins it at its sha256 now; the card prints its run line
       a card on a gate in securityGates (permissions by default), or marked --security, reaches the owner
@@ -268,9 +287,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   update <id> [--title ..] [--description ..|none] [--owner ..] [--priority p<n>|blocker] [--ref ..|none]
       [--due <date>|none] [--goals a,b|none] [--week <date>|none] [--after T5,T6|none] [--size <pct>|none]
       [--type task|bug] [--class <name>|none] [--critical|--not-critical] [--pin|--unpin]
-      [--exempt|--not-exempt] [--prepares <goal>:<slice>|none] [--note ..]
-      the lead may change owner, priority, due, week, after, size, type, class, critical, pin and exempt on any
-      task
+      [--exempt|--not-exempt] [--prepares <goal>:<slice>|none] [--level feature|none] [--note ..]
+      the lead may change owner, priority, due, week, after, size, type, class, critical, pin, exempt and
+      level on any task; --level none makes a feature a plain task again
       --exempt: a held owner still wakes for the task past the daily cap or a plain budget cut, never a stop;
       set only by a leader above the owner (the lead on its own tasks too)
       --pin: puts the task above every other task on its owner's list, set by the owner's leaders (the lead
@@ -283,7 +302,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       meeting's DECISIONS and the batches until then (its owner or a leader above it); none brings it back
   update <id> --decided --note "<owner> decided: .."   records the owner's answer to a card: drops its wait on
       the owner, so it leaves the agenda, and marks it decided (READY) for its owner to act on and set its next
-      status (its owner or a leader above it)
+      status (its owner or a leader above it); refused once an owner key is enrolled: the owner answers with
+      owner decide
   update <team>/<id> --note .. [--later <date>|none|--decided]   the lead at a team tree's root, who asks the
       owner the decisions of the teams under it, notes their tasks, puts a card off or records the owner's answer,
       named as its batch prints them: web/T12
@@ -356,6 +376,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   files <id> | files --notes [--session <id|name>]   prints the folder for a task's files (design.md,
       build.md, plan.md, review.md, evidence/, scripts/, out/) in the team that holds it, or for your notes
       that belong to no task; makes it when missing
+  result <id> [--session <id|name>]   prints what a teamrig call the sandbox writer ran outside your AI CLI's
+      sandbox printed, and ends with its exit code; your own results only, kept 24 hours
   inbox read [--session <area>]     prints the unread lines and marks them read
   inbox status [--session <area>]   unread lines per area
   inbox add --to <id|name|team/id|all|leads|group:<leader>|team:<team>|tree:leads|task:T<n>>[,...] --text "<one line>" [--wake now | --wake-by <time>]
@@ -389,7 +411,7 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   who [<id|name|role|team/id>] the name to message a session by (no argument: every session of yours)
   read <document>... --json [--session <id|name>] [--conversation <id>] [--team <id>] [--owner <id|name>]
       [--task T<id>] [--range 7d|30d|90d|180d|1y|all] [--since <hours>]
-      [--unless <document>=<revision>[,...]] [--max-bytes <n> [--after T<id>]]
+      [--unless <document>=<revision>[,...]] [--max-bytes <n> [--after T<id>]] [--finished-within <days>]
       [--interface <major.minor>]   the public interface's read side, for a program: each document
       asked is one JSON line on stdout, in the order asked, with its revision and what could not be
       served (problems); a refusal goes to stderr, so stdout holds answers only.
@@ -421,16 +443,25 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       time, as many tasks as fit in that many bytes of their JSON and at least one; next names the
       last task served while more remain, null on the last page. --after: the next a page gave, the
       task the next page starts after; every page carries the same revision while nothing changed.
+      --finished-within: serve tasks with only the done and dropped tasks of the last that many whole
+      days, counted from the start of today's UTC day; finishedSince names that moment.
       --interface: the version you speak, refused when this teamrig does not serve it. It writes nothing
   events --json [--documents <document>[,...]] [--session <id|name>] [--conversation <id>] [--team <id>]
-      [--owner <id|name>] [--since <hours>] [--task <id>] [--range <days>]   the public interface's
+      [--owner <id|name>] [--since <hours>] [--task <id>] [--range <days>] [--finished-within <days>]
+      [--publish]   the public interface's
       events side, for a program that starts it and reads its stdout: one JSON line a frame, first
       hello with every followed document's revision, then a changed frame naming the documents whose
       revision moved, at most one a second. A frame holds documents and revisions only: read --unless
       serves what changed. --documents: the documents to follow (every one unless given, history
       only with --task); the other flags are read's, and so are its refusals, on stderr before the
       first frame. It ends with exit 0 once the
-      program that started it is gone or reads its stdout no more. It writes nothing
+      program that started it is gone or reads its stdout no more. It writes nothing, but with
+      --publish: it then also writes tasks, sessions, config, plan and steps, team-wide, to the
+      team's state/documents folder with an index.json of their revisions and every session's inbox
+      revision, rewritten at least every 30 s; tasks with the last 7 days' finished ones unless
+      --finished-within says otherwise. It holds state/publisher.lock while it runs: a second one
+      ends with an ENDED line and exit 0. --publish refuses --documents, --team, --owner,
+      --conversation, --task and --range
   sessions [--pass] [--project <dir>]   each session: running (and the MB its Claude Code's processes
       hold), closed or never recorded; then the host's free memory and commit charge. --pass: what an
       idle pass would close and reopen (one reopen a pass, with room on the host) and why it keeps or
@@ -487,11 +518,10 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       open.terminal says (teamrig-ui in Windows Terminal), or in both; run with no terminal of its
       own (a session's shell), the terminal half shows in a split of the session's tmux pane or a
       new tab of its Windows Terminal window, else in a window; one that cannot open falls back
-      and says so; OPENED only once
-      the UI in it starts, else FAILED after 20 s; it runs the entry script ui.path names, else
-      the released UI this teamrig pins, fetched once into the kit home's ui folder, held to its sha256
-      at each start and given only a few variables; refused while neither is there, ui.path names no
-      file or the release speaks an interface version this teamrig does not serve
+      and says so; OPENED only once the UI in it starts, else FAILED after 20 s; it runs only the
+      released UI this teamrig pins, fetched once into the kit home's ui folder, held to its sha256
+      at each start and given only a few variables; refused while no UI is pinned or the release
+      speaks an interface version this teamrig does not serve
   page test                    posts one page marked TEST through the team's page webhook, as an expired login's
       page goes; prints which team's alerts key paged, or why none went and fails, never the URL
   compact [--dry-run] [--from-history]   archives the task list's log and rewrites its snapshot, so reads
@@ -985,8 +1015,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       (run by the plugin's mod: asks for the handover within a long turn, and holds a compaction while it is due)
   hook slash-command
       (run by the plugin's mod: /teamrig <command> typed in a Claude Code tab; /teamrig alone tells what it runs)
-  launch <id> --team <team> --project <dir> [--home <dir>] [--encoded-prompt <text> | --no-prompt] [--resume <session>] [--effort <level>]
-      (run by the tab that open starts: sets the session and starts Claude Code)
+  launch <id> --team <team> --project <dir> [--home <dir>] [--encoded-prompt <text> | --no-prompt] [--resume <session>] [--effort <level>] [--step [--ended <how> --started-at <ms>]]
+      (run by the tab that open starts: sets the session and starts Claude Code; --step hands one start to the session launcher)
   restore resume <claude-session> --project <dir> [--home <dir>] [--effort <level>] [--encoded-prompt <text>]
       (run by the tab restore run starts for a session outside any team: resumes it in Claude Code)
   restart <id> --team <team> --at <time> --project <dir>

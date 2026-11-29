@@ -1,12 +1,13 @@
 import type { CliRuntime } from '../cli/runtime.ts';
 import { DEFAULT_HOST } from '../composition/adapters.ts';
 import { NO_INSTALL_MARK } from '../kit/install-mark.ts';
-import { SHIPPED_HOST, shippedHost } from './host.ts';
+import { SHIPPED_HOST, SHIPPED_REPO_GLOBS, shippedHost } from './host.ts';
 import { FakeFolderSignals } from './fake-folder-signals.ts';
 import { FakePluginStore } from './fake-plugin-store.ts';
 import { quietRestore } from './fake-restore.ts';
 import { FakeSessionProcesses } from './fake-session-processes.ts';
 import { FakeShell } from './fake-shell.ts';
+import { FakeStepHandoff } from './fake-step-handoff.ts';
 import { MemoryTranscripts } from './memory-transcripts.ts';
 
 /** The machine a run works on: the AI CLI host and its sessions, the operating system, its programs and stdin. */
@@ -18,6 +19,7 @@ export type HostWorld = Pick<
   | 'host'
   | 'shippedHosts'
   | 'processes'
+  | 'stepHandoff'
   | 'sessionProcesses'
   | 'shell'
   | 'probe'
@@ -44,12 +46,13 @@ export function quietHost(stdin: string): HostWorld {
     interactive: true,
     platform: 'linux',
     host: SHIPPED_HOST,
-    shippedHosts: { [DEFAULT_HOST]: shippedHost(SHIPPED_HOST) },
+    shippedHosts: { [DEFAULT_HOST]: shippedHost(SHIPPED_HOST, SHIPPED_REPO_GLOBS) },
     processes: {
       start: async () => ({ kind: 'missing' }),
       run: async () => ({ kind: 'missing' }),
       startHidden: async () => ({ kind: 'missing' }),
     },
+    stepHandoff: new FakeStepHandoff({ kind: 'none' }),
     sessionProcesses: new FakeSessionProcesses(),
     shell: new FakeShell(),
     probe: { kind: async () => 'none' },

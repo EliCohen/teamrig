@@ -2,6 +2,7 @@ import { KIT_NAME } from "../core/home.js";
 import { checkDecisionLines } from "../decisions/lines.js";
 import { formatHireFlag } from "../hiring/due.js";
 import { FLAG_KINDS, formatFlag } from "../register/check.js";
+import { groupUnderFeatures } from "../register/feature.js";
 import { planOrder } from "../register/tree.js";
 import { aheadText, formatShortTask, formatTask, formatWaitingOnYou } from "../register/views.js";
 import { formatSkillFlag } from "../skills/lint.js";
@@ -97,7 +98,9 @@ function ownerLine(owner, rows) {
 /**
  * The short `list`: `LIST 12 task(s) of 3 owners (short rows; --all for every field)`; when several owners have tasks,
  * a line per owner with its status counts, the busiest first; then the short rows in plan order across every team, each
- * with why it sorts ahead of the next (`· ahead: due`), cut to SHORT_FORM_CHARS with a `+N more` line.
+ * with why it sorts ahead of the next (`· ahead: due`), cut to SHORT_FORM_CHARS with a `+N more` line. A listed
+ * feature's listed parts follow it, two spaces deeper ({@link groupUnderFeatures}); a part's place is its feature's,
+ * so only the top rows say why they sort ahead, each of the next top row.
  */
 function shortList(rows) {
     const owners = new Map();
@@ -109,8 +112,14 @@ function shortList(rows) {
     const summary = owners.size > 1
         ? [...owners].sort(([a, x], [b, y]) => y.length - x.length || a.localeCompare(b)).map(([owner, owned]) => ownerLine(owner, owned))
         : [];
-    const sorted = [...rows].sort(byRowPlanOrder);
-    return fitBudget([`LIST ${rows.length} task(s)${ownerCount}${hint}`, ...summary, ...sorted.map((row, index) => `${formatShortTask(row.task, SHORT_TITLE_CHARS, row.team, row.tree)}${aheadText(row, sorted[index + 1])}`)], SHORT_FORM_CHARS, (left) => `+${left} more (--all lists every task in full)`);
+    const grouped = groupUnderFeatures([...rows].sort(byRowPlanOrder));
+    const tops = grouped.filter(({ depth }) => depth === 0).map(({ row }) => row);
+    const nextTop = new Map(tops.map((row, index) => [row, tops[index + 1]]));
+    const line = ({ row, depth }) => {
+        const ahead = depth === 0 ? aheadText(row, nextTop.get(row)) : '';
+        return `${'  '.repeat(depth)}${formatShortTask(row.task, SHORT_TITLE_CHARS, row.team, row.tree)}${ahead}`;
+    };
+    return fitBudget([`LIST ${rows.length} task(s)${ownerCount}${hint}`, ...summary, ...grouped.map(line)], SHORT_FORM_CHARS, (left) => `+${left} more (--all lists every task in full)`);
 }
 /** `check`: every flag in full with `all`, else the short form. */
 export function checkLines(report, all) {

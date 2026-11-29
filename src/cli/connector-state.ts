@@ -5,6 +5,11 @@ import { ADAPTER_ID } from '../plugin-api/index.ts';
 /** The folder under the team's state that holds one folder per connector. */
 const CONNECTORS_FOLDER = 'connectors';
 
+/** The folder of every connector's state, which the team file inventory (team-move/inventory.ts) declares team data. */
+export function connectorsFolder(paths: Pick<TeamPaths, 'state'>): string {
+  return join(paths.state, CONNECTORS_FOLDER);
+}
+
 /**
  * Where one connector keeps what it remembers of a team between runs, all under its own folder so two connectors of
  * a team never share a file. The files are those an issue tracker's sync, watch and claims need.
@@ -20,8 +25,6 @@ export interface ConnectorState {
   readonly ci: string;
   /** The automatic status push's writes per minute over the last hour. */
   readonly pushHour: string;
-  /** The response clock of each thread waiting on an answer of ours. */
-  readonly clocks: string;
   /** The lease of the team's one watch of this connector: its pid and last beat. */
   readonly watch: string;
   /** Held while a hook claims the watch or the watch claims, renews or drops its lease. */
@@ -45,14 +48,13 @@ export function connectorState(paths: TeamPaths, id: string): ConnectorState {
   if (!ADAPTER_ID.test(id)) {
     throw new Error(`no connector state for ${JSON.stringify(id)}: a connector id is lower-case words joined by -`);
   }
-  const dir = join(paths.state, CONNECTORS_FOLDER, id);
+  const dir = join(connectorsFolder(paths), id);
   return {
     dir,
     sync: join(dir, 'sync.json'),
     syncLock: join(dir, 'sync.lock'),
     ci: join(dir, 'ci'),
     pushHour: join(dir, 'push-hour.json'),
-    clocks: join(dir, 'clocks.json'),
     watch: join(dir, 'watch.json'),
     watchLock: join(dir, 'watch.lock'),
     follows: join(dir, 'follows.json'),

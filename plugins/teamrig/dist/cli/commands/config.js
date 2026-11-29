@@ -150,7 +150,7 @@ export async function set(args, runtime) {
             return EXIT.ok;
         }
         const next = withSetting(file, key, value);
-        checkedNextConfig(next);
+        checkedNextConfig(next, runtime.userHome);
         const what = `${key} ${shownSetting(old, row)} -> ${shownSetting(value, row)}`;
         if (!args.switches.has('yes')) {
             runtime.out.stdout(`PREVIEW set ${what}; nothing written (add --yes to write)`);

@@ -21,13 +21,20 @@ function unsupported(notice) {
 /** An assign names an account by its id, and Jira keeps one per issue. */
 const ONE_ASSIGNEE = partial('a second assignee', 'a Jira issue holds one assignee, named by its account id, so an assign replaces who held it');
 export const declaration = {
-    apiVersion: '0.3.0',
+    apiVersion: '0.11.0',
     id: 'jira',
     name: 'Jira',
     kinds: ['tracker'],
     refPrefix: 'jira:',
     terms: ['Jira', 'JQL'],
     configKeys: CONFIG_KEYS,
+    // The words Jira's own docs give each level (11-25): the same as the `jira` preset of levels.names.
+    levelNames: {
+        goal: { singular: 'Initiative', plural: 'Initiatives' },
+        feature: { singular: 'Epic', plural: 'Epics' },
+        task: { singular: 'Story', plural: 'Stories' },
+        subtask: { singular: 'Sub-task', plural: 'Sub-tasks' },
+    },
     manifest: {
         'tracker.issue-import': partial("a description's formatting, and the reporter's tie to the project", 'a Jira description is read as plain text, and Jira names no tie between a reporter and the project: every issue is read as an outsider\'s'),
         'tracker.issue-read': partial("a description's formatting", 'a Jira description is read as plain text, and a Jira issue is never a pull request'),

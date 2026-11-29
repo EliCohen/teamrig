@@ -1,6 +1,14 @@
 import { JsonlEventLog } from "../register/store.js";
 import { NO_TASKS_ELSEWHERE } from "../register/tree.js";
 import { loadTree } from "./tree.js";
+/** The tasks of the tree's other registers, with the ids of a tree the team left (`team.detached.away`, T5469). */
+class AwayTasks extends Map {
+    away;
+    constructor(tasks, away) {
+        super(tasks);
+        this.away = new Set(away);
+    }
+}
 /**
  * The tasks a team tree's other registers hold, as one team of it reads them (T1139): each register's working set,
  * in the tree's walk order from its root, the first to hold an id winning. Nothing when the team hangs in no tree,
@@ -32,7 +40,7 @@ export class TreeTasks {
         }
         const away = this.kitTree.teams.get(team)?.config.team?.detached?.away ?? [];
         if (away.length > 0) {
-            return Object.assign(tasks, { away: new Set(away) });
+            return new AwayTasks(tasks, away);
         }
         return tasks.size === 0 ? NO_TASKS_ELSEWHERE : tasks;
     }

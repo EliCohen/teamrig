@@ -6,6 +6,7 @@ import { readFields } from "./fields.js";
 import { searchIn } from "./search.js";
 import { failedLogExcerpt } from "./job-log.js";
 import { listLinks } from "./links.js";
+import { githubPostMarks } from "./post-marks.js";
 import { readPosts } from "./posts.js";
 import { pullStandIn } from "./pull-stand.js";
 import { COMMIT_FILES_MAX, COMPARE_COMMITS_MAX, commitIn, compareIn } from "./pull-work.js";
@@ -338,6 +339,8 @@ export class GitHubIssueHost {
         const comments = readCommentsIn(read.stdout);
         return comments === undefined ? { kind: 'failed', reason: `gh printed no comment list for ${shown}` } : { kind: 'read', comments };
     }
+    /** Its posts marked for the response clock (tracker.clocks): the team's by its logins or the tie to the repository. */
+    clocks = githubPostMarks;
     /** The changed files of a pull request (codehost.pull-files), read as pullFiles reads them. */
     changedFiles = { pullFiles: (target) => this.pullFiles(target) };
     /**

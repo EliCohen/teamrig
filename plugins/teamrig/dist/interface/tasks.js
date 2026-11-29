@@ -2,6 +2,8 @@ import { servedCard } from "./card.js";
 import { refOf } from "./ref.js";
 import { sourceOf } from "./source.js";
 import { ServedText } from "./text.js";
+/** The statuses `finishedSince` reaches: a verifying task still waits on its proof, so it is always served. */
+const FINISHED = new Set(['done', 'dropped']);
 /** Measures a page's JSON with the web's encoder: the interface imports no Node built-in, so any reader can run it. */
 const UTF8 = new TextEncoder();
 /** A page asked after a task the document does not serve: the set changed under the reader, or the id is wrong. */
@@ -15,14 +17,16 @@ export class UnknownCursorError extends Error {
 }
 /**
  * The `tasks` document's body. Each task is scanned with its own `ServedText`, so `cuts` lists the cuts of the
- * tasks served and no other's: a task left out by `owner`, or outside the page asked, adds no cut. A page is
+ * tasks served and no other's: a task left out by `owner` or `finishedSince`, or outside the page asked, adds no
+ * cut, and a page's `after` must name a task those two serve. A page is
  * measured in the UTF-8 bytes of its tasks' JSON with the commas between them, so a reader whose run output is
  * capped asks for pages that fit under its cap with room for the rest of the answer.
  * @throws UnknownCursorError when the page's `after` names no task served.
  */
 export function tasksBody(input) {
-    const owned = [...input.tasks].filter((task) => input.owner === null || task.owner === input.owner);
+    const owned = [...input.tasks].filter((task) => (input.owner === null || task.owner === input.owner) && recentEnough(task, input.finishedSince));
     const from = firstServedIndex(owned, input.page?.after ?? null);
+    const finishedSince = input.finishedSince;
     const tasks = [];
     const cuts = [];
     let bytes = 0;
@@ -36,13 +40,20 @@ export function tasksBody(input) {
         if (input.page !== null) {
             bytes += UTF8.encode(JSON.stringify(built)).byteLength + (last === undefined ? 0 : 1);
             if (last !== undefined && bytes > input.page.maxBytes) {
-                return { tasks, retired: input.retired, next: last.id, cuts };
+                return { tasks, retired: input.retired, next: last.id, finishedSince, cuts };
             }
         }
         tasks.push(built);
         cuts.push(...served.cuts);
     }
-    return { tasks, retired: input.retired, next: null, cuts };
+    return { tasks, retired: input.retired, next: null, finishedSince, cuts };
+}
+/**
+ * Whether a task is served under `finishedSince`: every unfinished one is, and a finished one whose status moved at
+ * or after it. Both are ISO instants in UTC as the register writes them, so they compare as text.
+ */
+function recentEnough(task, finishedSince) {
+    return finishedSince === null || !FINISHED.has(task.status) || task.statusAt >= finishedSince;
 }
 /** Where a page starts among the tasks served: just past `after`, or the first when null. */
 function firstServedIndex(owned, after) {

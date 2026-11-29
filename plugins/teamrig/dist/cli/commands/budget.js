@@ -22,7 +22,7 @@ import { resetStockLines } from "../../budget/resets.js";
 import { budgetSplitOf, crossLiftPlaceOf, dailyBudgetOf, groupPartsOf, liftPlaceOf, liftWeekPctOf, teamPartOf } from "../../budget/parts.js";
 import { fundForDay, isPaused, pausableOf } from "../../budget/pause.js";
 import { nextPeriod, sightOf } from "../../budget/period.js";
-import { burnLines, loopLines, missLines, missMatrixLines, recountLines, sessionLines, sumDays, sumUsage, taskLines, todayLines, weekLine, } from "../../budget/report.js";
+import { burnLines, loopLines, missLines, missMatrixLines, recountLines, sessionLines, sumDays, sumUsage, taskLines, todayLines, unmeasuredWeekLine, weekLine, } from "../../budget/report.js";
 import { effortOfStatus, snapshotDirOf, snapshotOfStatus, statusLineText, } from "../../budget/snapshot.js";
 import { readFolderFiveHour } from "../../budget/five-hour-summary.js";
 import { CURSOR_DAYS_KEPT, DAYS_KEPT, EMPTY_USAGE, MemoryUsageStore, UsageStore } from "../../budget/store.js";
@@ -107,8 +107,16 @@ export async function usageReadingOf(runtime, kit, config, roster) {
     const { week, measured } = await readBudget(runtime, kit, config, roster, { recountDay: undefined });
     return { week, bySession: measured.bySession };
 }
-/** The week's use line, measured up to now as `budget` measures it, for `start`. */
+/**
+ * The week's use line, measured up to now as `budget` measures it, for `start` and the meeting's agenda. On a host whose
+ * transcripts teamrig cannot read it says the week is unmeasured: the line closes a start whose every other line was
+ * shown, and a refusal there reads as the whole start refused (T6018).
+ */
 export async function weekLineOf(runtime, kit, config, roster) {
+    const { transcripts } = hostOf(runtime);
+    if (isUnsupported(transcripts)) {
+        return unmeasuredWeekLine(transcripts.notice);
+    }
     return weekLine((await usageReadingOf(runtime, kit, config, roster)).week, teamZone(config, runtime));
 }
 /** How the team's part of the day is split among its sessions: down its lead tree, by their queued work (`work`), the lifts in force and the sessions a short day may pause. */

@@ -10,6 +10,18 @@ function holds(role, command, holder) {
     }
     return role.holders === 'team' ? TEAM_HELD_COMMANDS.has(command) : role.holders.includes(holder);
 }
+/**
+ * The roles, by name in name order, that name `holder` among their holders: what a reader shows as the session's own
+ * roles. A role held by `team` is every session's alike, so it names no one and is left out.
+ */
+export function rolesHeldBy(roles, holder) {
+    return Object.keys(roles)
+        .sort()
+        .filter((name) => {
+        const held = roles[name]?.holders;
+        return held !== undefined && held !== 'team' && held.includes(holder);
+    });
+}
 /** The role, by name, that gives `holder` the command; the first by name when two do, so the cap counts one; else undefined. */
 export function roleHolding(roles, command, holder) {
     return Object.keys(roles)

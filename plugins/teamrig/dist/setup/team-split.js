@@ -75,6 +75,7 @@ const CHILD_TAKES = {
     hiring: 'copy',
     burst: 'copy',
     rush: 'copy',
+    replies: 'copy',
     statusLine: 'copy',
     focus: 'copy',
     levels: 'copy',

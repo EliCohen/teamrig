@@ -5,6 +5,7 @@ import { CHANGE_SOURCE_IDS, isChangeSourceId } from "../changes/ids.js";
 import { deployTargetsOf } from "../delivery/targets.js";
 import { ADDRESS_PATTERN, splitAddress } from "../core/address.js";
 import { isRecord } from "../core/guards.js";
+import { isHomePath } from "./home-path.js";
 import { isReservedName, NAME_PATTERN, NAME_RULE, RESERVED_NAMES } from "../core/ids.js";
 import { isMinuteInSpan, parseUtcDeadline, utcMinuteOf } from "../core/time.js";
 import { TimeZone } from "../core/zone.js";
@@ -17,7 +18,7 @@ import { isServiceCommand, SERVICE_COMMANDS, TEAM_HELD_COMMANDS } from "../permi
 import { PREFIX_PATTERN } from "../readonly-shell/rules.js";
 import { CORE_RULE_KEYS, isCoreRuleKey } from "../rules/keys.js";
 import { isNeedKind, NEED_KINDS } from "../tabs/need-kind.js";
-import { DEFAULT_ALERTS, DEFAULT_BUDGET, DEFAULT_BURST, DEFAULT_RUSH, DEFAULT_COMMITS, DEFAULT_CONTEXT_FILES, DEFAULT_FREEZES, DEFAULT_DECISIONS, DEFAULT_DELIVERY_WAIT, DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_PASS_ENV, DEFAULT_GITHUB, DEFAULT_SYNC, DEFAULT_ISSUE_FIELDS, DEFAULT_QUEUE, DEFAULT_HIRING, DEFAULT_EXEC, DEFAULT_CHANGES, DEFAULT_LEVELS, DEFAULT_LOCK, DEFAULT_LEAD_BOUNDARY, DEFAULT_TURN_LOG, DEFAULT_NEEDS_YOU, DEFAULT_MEETING_NOTICES, DEFAULT_LOOPS, DEFAULT_MERGE_REMOTE, DEFAULT_MESSAGES, DEFAULT_HEADROOM, DEFAULT_IDLE, DEFAULT_OPEN, DEFAULT_OWNER_GATES, DEFAULT_SECURITY_GATES, DEFAULT_HOSTS, DEFAULT_COMMIT_GUARD, DEFAULT_DB_WRITE_GUARD, DEFAULT_SECRET_GUARD, DEFAULT_PACKAGE_GUARD, DEFAULT_PERMISSIONS, DEFAULT_PROMPTS, DEFAULT_PUSH_GUARD, DEFAULT_READONLY_SHELL, DEFAULT_REFRESH, DEFAULT_REGISTER, DEFAULT_SCALE_OUT, DEFAULT_SESSION_SHARE, DEFAULT_SKILLS, DEFAULT_STATUS_LINE, DEFAULT_FOCUS, DEFAULT_STEPS, DEFAULT_TESTS, DEFAULT_WAKE, DEFAULT_STABLE_PERIODS, DEFAULT_BRANCHES, DEFAULT_MEETING, QUEUE_TTL_MARGIN_MINUTES, DEFAULT_UI, DEFAULT_OWNER, } from "./defaults.js";
+import { DEFAULT_ALERTS, DEFAULT_BUDGET, DEFAULT_BURST, DEFAULT_RUSH, DEFAULT_REPLIES, DEFAULT_COMMITS, DEFAULT_CONTEXT_FILES, DEFAULT_FREEZES, DEFAULT_DECISIONS, DEFAULT_DELIVERY_WAIT, DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_PASS_ENV, DEFAULT_GITHUB, DEFAULT_SYNC, DEFAULT_ISSUE_FIELDS, DEFAULT_QUEUE, DEFAULT_HIRING, DEFAULT_EXEC, DEFAULT_CHANGES, DEFAULT_LEVELS, DEFAULT_LOCK, DEFAULT_LEAD_BOUNDARY, DEFAULT_TURN_LOG, DEFAULT_NEEDS_YOU, DEFAULT_MEETING_NOTICES, DEFAULT_LOOPS, DEFAULT_MERGE_REMOTE, DEFAULT_MERGE_CHECKS, DEFAULT_MESSAGES, DEFAULT_HEADROOM, DEFAULT_IDLE, DEFAULT_OPEN, DEFAULT_OWNER_GATES, DEFAULT_SECURITY_GATES, DEFAULT_HOSTS, DEFAULT_COMMIT_GUARD, DEFAULT_DB_WRITE_GUARD, DEFAULT_SECRET_GUARD, DEFAULT_PACKAGE_GUARD, DEFAULT_PERMISSIONS, DEFAULT_PROMPTS, DEFAULT_PUSH_GUARD, DEFAULT_READONLY_SHELL, DEFAULT_REFRESH, DEFAULT_REGISTER, DEFAULT_SCALE_OUT, DEFAULT_SESSION_SHARE, DEFAULT_SKILLS, DEFAULT_STATUS_LINE, DEFAULT_FOCUS, DEFAULT_STEPS, DEFAULT_TESTS, DEFAULT_WAKE, DEFAULT_STABLE_PERIODS, DEFAULT_BRANCHES, DEFAULT_MEETING, QUEUE_TTL_MARGIN_MINUTES, DEFAULT_UI, DEFAULT_OWNER, } from "./defaults.js";
 import { OWNER_PROOF_ADAPTERS, isOwnerProofAdapterId } from "../owner-proof/port.js";
 import { SIGNATURE_ALGORITHMS, isSignatureAlgorithm, pinKeyProblem } from "../owner-proof/pin.js";
 import { isEffort, isModel, isTerminalName } from "./launch.js";
@@ -160,10 +161,14 @@ function readLeads(read, raw, sessions, lead) {
     }
     return Object.fromEntries(leads);
 }
+/** Whether `text` is one line naming a path in full: absolute, or from the home folder (`~/…`, `expandConfigHomePaths`). */
+function isFullPathLine(text) {
+    return !/[\r\n]/.test(text) && (ABSOLUTE_PATH.test(text) || isHomePath(text));
+}
 /** A folder named in full, on one line: a relative one would turn on whichever folder a command runs in. */
-const isAbsoluteFolder = (text) => (/[\r\n]/.test(text) || !ABSOLUTE_PATH.test(text) ? 'expected an absolute folder path on one line' : undefined);
+const isAbsoluteFolder = (text) => (isFullPathLine(text) ? undefined : 'expected an absolute folder path, or one from ~/, on one line');
 /** A file named in full, on one line: a hook reads it from whichever folder its session runs in. */
-const isAbsoluteFile = (text) => (/[\r\n]/.test(text) || !ABSOLUTE_PATH.test(text) ? 'expected an absolute file path on one line' : undefined);
+const isAbsoluteFile = (text) => (isFullPathLine(text) ? undefined : 'expected an absolute file path, or one from ~/, on one line');
 /** The owner gate `typed` names, as `ownerGates` spells it, case aside; undefined when it names none. */
 function ownerGateNamed(typed, ownerGates) {
     const key = typed.trim().toLowerCase();
@@ -378,6 +383,8 @@ export function parseConfig(raw, above) {
             protectedBranches: read.stringList(pushGuard, 'protectedBranches', 'pushGuard', DEFAULT_PUSH_GUARD.protectedBranches, shortLine(CONFIG_LIMITS.protectedBranches.maxLength, BRANCH_NAME), CONFIG_LIMITS.protectedBranches.maxItems),
             pushToProtected: parsePushToProtected(read, pushGuard),
             reviewPaths: read.list(pushGuard, 'reviewPaths', 'pushGuard', DEFAULT_PUSH_GUARD.reviewPaths, (value, itemPath) => parseReviewPath(read, value, itemPath), CONFIG_LIMITS.reviewPaths.maxItems),
+            lowRiskPaths: read.stringList(pushGuard, 'lowRiskPaths', 'pushGuard', DEFAULT_PUSH_GUARD.lowRiskPaths, shortLine(CONFIG_LIMITS.lowRiskPaths.maxLength), CONFIG_LIMITS.lowRiskPaths.maxItems),
+            sensitivePaths: read.stringList(pushGuard, 'sensitivePaths', 'pushGuard', DEFAULT_PUSH_GUARD.sensitivePaths, shortLine(CONFIG_LIMITS.sensitivePaths.maxLength), CONFIG_LIMITS.sensitivePaths.maxItems),
         },
         packageGuard: parsePackageGuard(read, read.section(raw, 'packageGuard', '')),
         commitGuard: { skipHooks: parseSkipHooks(read, read.section(raw, 'commitGuard', '')) },
@@ -424,6 +431,7 @@ export function parseConfig(raw, above) {
         hiring: parseHiring(read, read.section(raw, 'hiring', '')),
         burst: parseBurst(read, read.section(raw, 'burst', '')),
         rush: parseRush(read, read.section(raw, 'rush', '')),
+        replies: parseReplies(read, read.section(raw, 'replies', '')),
         open: parseOpen(read, read.section(raw, 'open', ''), sessions),
         statusLine: parseStatusLine(read, read.section(raw, 'statusLine', '')),
         focus: parseFocus(read, read.section(raw, 'focus', '')),
@@ -1112,7 +1120,13 @@ function parseMerge(read, raw, path) {
     }
     const command = read.stringListItem(entry['command'], `${path}.command`, HOOK_ARGV_MAX_ITEMS);
     const remote = read.string(entry, 'remote', path, DEFAULT_MERGE_REMOTE, isRemoteName);
-    return command === undefined ? undefined : { command, remote };
+    const checks = read.string(entry, 'checks', path, DEFAULT_MERGE_CHECKS, oneOf(MERGE_CHECKS));
+    return command === undefined ? undefined : { command, remote, checks: isMergeChecks(checks) ? checks : DEFAULT_MERGE_CHECKS };
+}
+/** The values `merge.checks` takes. */
+const MERGE_CHECKS = ['full', 'changed'];
+function isMergeChecks(value) {
+    return MERGE_CHECKS.some((checks) => checks === value);
 }
 /** A git remote's name, as `git remote add` takes it; it never starts with `-`, so git cannot read it as an option. */
 const isRemoteName = (name) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.includes('..') ? undefined : 'expected a git remote name: letters, digits, ., _ or -, from a letter or digit, without ..';
@@ -1510,14 +1524,15 @@ function parseExec(read, raw) {
     };
 }
 /**
- * `ui`: a bad path is dropped, so `teamrig ui` starts the released UI rather than a file nobody named; a bad mode
- * keeps the default, the UI in the terminal it is run in.
+ * Why `ui.path` is no longer read (T5129): `teamrig ui` starts only the released UI, held to its pin, so no config key
+ * makes it run a script of its own; the configuration page says the same.
  */
+export const UI_PATH_DROPPED = 'teamrig ui starts only the released UI; run a UI build of your own with npm run ui:dev in teamrig-pane';
+/** `ui`: a bad mode keeps the default, the UI in the terminal it is run in; `path`, which it replaced, is reported until deleted. */
 function parseUi(read, raw) {
+    read.dropped(raw, 'path', 'ui', UI_PATH_DROPPED);
     const named = read.string(raw, 'mode', 'ui', DEFAULT_UI.mode, oneOf(UI_MODES));
-    const mode = isUiMode(named) ? named : DEFAULT_UI.mode;
-    const path = read.optionalString(raw, 'path', 'ui', isAbsoluteFile);
-    return path === undefined ? { mode } : { mode, path };
+    return { mode: isUiMode(named) ? named : DEFAULT_UI.mode };
 }
 /** A pin's key id: the name the adapter gives the key, one word, so a challenge names it plainly. */
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -2049,6 +2064,13 @@ function parseBurst(read, raw) {
 /** `rush`: when a rush pokes an idle tab. */
 function parseRush(read, raw) {
     return { pokeAfterMinutes: read.integer(raw, 'pokeAfterMinutes', 'rush', DEFAULT_RUSH.pokeAfterMinutes, CONFIG_LIMITS.rushPokeAfterMinutes) };
+}
+/** `replies`: how many hours each kind of thread may wait for an answer of ours. */
+function parseReplies(read, raw) {
+    const path = 'replies.targetHours';
+    const hours = read.section(raw, 'targetHours', 'replies');
+    const target = (kind) => read.integer(hours, kind, path, DEFAULT_REPLIES.targetHours[kind], CONFIG_LIMITS.repliesTargetHours);
+    return { targetHours: { security: target('security'), bug: target('bug'), pull: target('pull'), comment: target('comment'), feature: target('feature') } };
 }
 function parsePaths(read, raw) {
     const state = read.optionalString(raw, 'state', 'paths');

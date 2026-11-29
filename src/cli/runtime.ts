@@ -11,6 +11,7 @@ import type { StepRunner } from '../delivery/steps.ts';
 import type { FileBytes } from '../core/file-bytes.ts';
 import type { Files } from '../core/files.ts';
 import type { FolderSignals } from '../core/folder-signals.ts';
+import type { FolderListing } from '../core/folder-walk.ts';
 import type { Env } from '../core/home.ts';
 import type { HttpClient } from '../core/http.ts';
 import type { ChatWebhook } from '../core/webhook.ts';
@@ -32,6 +33,7 @@ import type { KitTree } from '../kit/kit-tree.ts';
 import type { InstallMark } from '../kit/install-mark.ts';
 import type { Processes } from '../open/processes.ts';
 import type { SessionProcesses } from '../open/session-processes.ts';
+import type { StepHandoff } from '../open/step-handoff.ts';
 import type { CommitLog } from '../push-guard/commit-size.ts';
 import type { ChangeGit } from '../changes/source.ts';
 import type { RepoState } from '../push-guard/push.ts';
@@ -107,6 +109,8 @@ export interface CliRuntime {
   readonly shippedHosts: ShippedHosts;
   /** Terminal launchers and Claude Code, for `teamrig open` and `teamrig launch`. */
   readonly processes: Processes;
+  /** The session launcher that started a `launch --step`, which runs the program the step hands it (T5757). */
+  readonly stepHandoff: StepHandoff;
   /** The running session's Claude Code process and its tab, which the automatic context refresh ends. */
   readonly sessionProcesses: SessionProcesses;
   /** The shell `teamrig test` runs its command line in. */
@@ -133,6 +137,8 @@ export interface CliRuntime {
   readonly http: HttpClient;
   /** Whether a folder or a program is there. */
   readonly probe: PathProbe;
+  /** A folder's entries as lstat sees them, a link never followed: the walk `team export` takes of a team's folder. */
+  readonly folders: FolderListing;
   /** The plugin store's file and folder times, which the idle pass reads before it reopens a session. */
   readonly pluginStore: StoreFolders;
   readonly self: SelfLocation;

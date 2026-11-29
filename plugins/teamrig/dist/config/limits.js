@@ -19,6 +19,10 @@ export const CONFIG_LIMITS = {
     ruleConflicts: { maxItems: 40 },
     protectedBranches: { maxItems: 8, maxLength: 64 },
     reviewPaths: { maxItems: 128 },
+    /** As long as a review gate glob (REVIEW_PATH_LIMITS), and as many as that gate's list holds. */
+    sensitivePaths: { maxItems: 128, maxLength: 200 },
+    /** As the sensitive paths: the two lists read the same globs. */
+    lowRiskPaths: { maxItems: 128, maxLength: 200 },
     commitMaxLines: { min: 50, max: 5000 },
     commitMaxFiles: { min: 2, max: 500 },
     testPatterns: { maxItems: 8, maxLength: 100 },
@@ -115,6 +119,7 @@ export const CONFIG_LIMITS = {
     burstMaxHelpers: { min: 0, max: 20 },
     burstMaxHires: { min: 0, max: 20 },
     rushPokeAfterMinutes: { min: 1, max: 120 },
+    repliesTargetHours: { min: 1, max: 720 },
     queueLockTtlMinutes: { min: 11, max: 1440 },
     queueMaxRunMinutes: { min: 1, max: 1430 },
     queueSmallMaxRunMinutes: { min: 1, max: 1430 },

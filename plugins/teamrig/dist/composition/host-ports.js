@@ -56,7 +56,8 @@ export function loadHostPorts(run, importer = importModule) {
 export async function loadShippedHosts(run, importer = importModule) {
     const entries = await Promise.all(Object.keys(HOST_ADAPTERS).map(async (id) => {
         const adapter = await adapterOf(id, importer);
-        return [id, { ports: sourceFrom(adapter, id, run), sessionVariables: adapter.declaration.sessionVariables }];
+        const { sessionVariables, repoGlobs } = adapter.declaration;
+        return [id, { ports: sourceFrom(adapter, id, run), sessionVariables, repoGlobs }];
     }));
     return Object.fromEntries(entries);
 }

@@ -1,5 +1,5 @@
 import { chmod } from 'node:fs/promises';
-import { cliLauncherFolder, cliLaunchers, shShimPath } from "./cli-launcher.js";
+import { cliLauncherFolder, cliShims, shShimPath } from "./cli-launcher.js";
 import { launcherStep } from "./install-plan.js";
 /** The real marker: the owner reads, writes and runs it, others read and run it (0755); nothing on Windows, which has no such mark. */
 export function nodeMarkExecutable(platform) {
@@ -23,19 +23,21 @@ export function cliOnPathNote(folder, where) {
     return `teamrig: this start added ${folder} to your user PATH (${where}), so terminals opened from now on run teamrig; a team turns this off with cliOnPath.enabled false`;
 }
 /**
- * The steps that make `teamrig` run from any terminal: write each launcher missing or out of date in the kit home's
- * bin folder (cli-launcher.ts), the sh shim marked a program, then add that folder to the user's PATH when it lacks
- * it, last, so the PATH never names a folder with no launcher in it. None when all are in place. Terminals open
- * already keep their PATH: only ones opened after the step find `teamrig`.
+ * The steps that make `teamrig` run from any terminal: write each shim missing or out of date in the kit home's bin
+ * folder (cli-launcher.ts), the sh shim marked a program, then add that folder to the user's PATH when it lacks it,
+ * last. None when all are in place. The shims run the kit launcher `teamrig.mjs` beside them, which only the kit
+ * install writes, under its lock (src/kit/hook-launcher.ts syncKitLauncher): a caller takes these steps only once it
+ * is there, so the PATH never names a folder with no launcher in it. Terminals open already keep their PATH: only
+ * ones opened after the step find `teamrig`.
  */
 export async function cliOnPathSteps(cli) {
-    const { files, kitHome, launcherText, platform, userPath, markExecutable } = cli;
+    const { files, kitHome, platform, userPath, markExecutable } = cli;
     const shim = shShimPath(kitHome);
-    const perLauncher = await Promise.all(cliLaunchers(kitHome, platform, launcherText).map(async (launcher) => {
+    const perShim = await Promise.all(cliShims(kitHome, platform).map(async (launcher) => {
         const written = await launcherStep(files, launcher, 'refresh');
         return launcher.path === shim ? written.map((step) => markedStep(step, shim, markExecutable)) : written;
     }));
-    const steps = perLauncher.flat();
+    const steps = perShim.flat();
     const folder = cliLauncherFolder(kitHome);
     if (!(await userPath.holds(folder))) {
         steps.push({

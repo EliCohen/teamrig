@@ -1,5 +1,6 @@
 import { isRecord, stringField } from "../core/guards.js";
 import { featuresOf, isConnectorKind } from "../features/registry.js";
+import { MAX_LEVEL_LABEL, NAMED_LEVELS, isLevelNames } from "../register/level-names.js";
 import { adapterEntry, declarationProblems } from "./declaration.js";
 import { isSupport } from "./support.js";
 /**
@@ -70,6 +71,9 @@ export function connectorDeclarationProblems(value) {
         ...(kinds === undefined ? ['its kinds must list tracker, codehost or both, each once'] : strayKindProblems(kinds, value['manifest'])),
         ...(refPrefix !== undefined && REF_PREFIX.test(refPrefix) ? [] : ['its refPrefix must be a lower-case word ending in a colon']),
         ...(isConfigKeys(value['configKeys']) ? [] : ['its configKeys must name each config key in camelCase beside one line on what it holds']),
+        ...(value['levelNames'] === undefined || isLevelNames(value['levelNames'])
+            ? []
+            : [`its levelNames must name each of ${NAMED_LEVELS.join(', ')} with a singular and a plural, each one line of at most ${MAX_LEVEL_LABEL} characters`]),
     ];
 }
 export function isConnectorDeclaration(value) {

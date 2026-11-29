@@ -261,6 +261,19 @@ describe('teamrig owner decide with the owner proof (T4758)', () => {
     assert.equal(event.ownerProof?.challenge.cardDigest, read);
   });
 
+  it("signs the commit an approval card names with the owner's yes, and none on a card that names none (T5900)", async () => {
+    const world = ownerProofWorld();
+    const { kit, options } = await provedCards(world);
+    const sha = 'a'.repeat(40);
+    ok(await kit.run(['set', 'T3', '--status', 'waiting', '--waits', 'approval:owner', '--note', 'the commit', ...TEST_CARD_FLAGS, '--commit', sha, '--session', 'lead']));
+    ok(await kit.run(['owner', 'decide', 'T3', '--approve', '--read', cardDigest(TEST_CARD)], options));
+    const approved = readEvents(kit.files.get(EVENTS_PATH) ?? '').events.at(-1);
+    assert.equal(approved?.type === 'update' ? approved.ownerProof?.challenge.commit : 'not an update', sha);
+    ok(await kit.run(['owner', 'decide', 'T1', '--option', '2', '--read', read], options));
+    const decided = readEvents(kit.files.get(EVENTS_PATH) ?? '').events.at(-1);
+    assert.equal(decided?.type === 'update' ? decided.ownerProof?.challenge.commit : 'not an update', null);
+  });
+
   it('takes an upper-case --read as the same digest, signing it in lower case with one gesture (T5911)', async () => {
     const world = ownerProofWorld();
     const { kit, options } = await provedCards(world);
@@ -300,6 +313,16 @@ describe('teamrig owner decide with the owner proof (T4758)', () => {
       /^REFUSED the owner proof is turned down: owner.proof.adapter's key cannot sign on this system now; T1 stays in the decision queue$/,
     );
     assert.equal(kit.files.get(EVENTS_PATH), before);
+  });
+
+  it("refuses a session's update --decided once a key was enrolled, on or turned down, so the owner's own answer clears the gate (T5908 G2)", async () => {
+    const { kit, options } = await provedCards();
+    const before = kit.files.get(EVENTS_PATH);
+    const refusal = /^REFUSED the owner proof is (on|turned down), so no session records a Decided on T1: the owner answers its card with owner decide/;
+    assertRefused(await kit.run(['update', 'T1', '--decided', '--note', 'owner decided: go', '--session', 'lead'], options), refusal);
+    assertRefused(await kit.run(['update', 'T1', '--decided', '--note', 'owner decided: go', '--session', 'lead']), refusal);
+    assert.equal(kit.files.get(EVENTS_PATH), before);
+    ok(await kit.run(['owner', 'decide', 'T1', '--option', '2', '--read', read], options));
   });
 
   it('asks nothing and keeps no proof on a team with no key enrolled', async () => {

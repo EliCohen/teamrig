@@ -1,6 +1,7 @@
 import { errorMessage } from "../../core/guards.js";
 import { combinedGuardReply } from "../../hooks/guard-set.js";
 import { passRecordGuardReply } from "../../hooks/pass-record-guard.js";
+import { refusalOf } from "../../ports/host/index.js";
 import { EXIT } from "../runtime.js";
 import { guardLoadOf } from "./hook-guard-load.js";
 import { membersNamed } from "./hook-set-names.js";
@@ -9,6 +10,7 @@ import { readHookInput, writeReply } from "./hook-input.js";
 import { pickerGuardReplyOf } from "./hook-picker-guard.js";
 import { readonlyAllowReplyOf } from "./hook-readonly-allow.js";
 import { routeAllowReplyOf } from "./hook-route-allow.js";
+import { sandboxWriterReplyOf } from "./hook-sandbox-writer.js";
 const guardMember = (reply) => ({ reply, onThrow: 'refuse' });
 const passMember = (reply) => ({ reply, onThrow: 'pass' });
 /**
@@ -28,6 +30,7 @@ export function setMembersOf(deps) {
         ['picker-guard', passMember((runtime, _guard, event) => pickerGuardReplyOf(runtime, event))],
         ['readonly-allow', passMember((runtime, _guard, event) => readonlyAllowReplyOf(runtime, event))],
         ['route-allow', passMember((runtime, _guard, event) => routeAllowReplyOf(runtime, event, deps))],
+        ['sandbox-writer', { reply: (runtime, guard, event) => sandboxWriterReplyOf(runtime, guard, event, deps), onThrow: 'refuse', stage: 'after' }],
     ]);
 }
 /**
@@ -61,8 +64,11 @@ export function guardSetOf(members) {
         if (guard === undefined || event === undefined) {
             return EXIT.ok;
         }
-        const answers = await Promise.all(named.map(([name, member]) => answerOf(name, member, runtime, guard, event)));
-        writeReply(runtime, 'tool-start', combinedGuardReply(answers));
+        const answersOf = (stage) => Promise.all(named.filter(([, member]) => member.stage === stage).map(([name, member]) => answerOf(name, member, runtime, guard, event)));
+        const first = await answersOf(undefined);
+        const refused = refusalOf(combinedGuardReply(first)?.verdict) !== undefined;
+        const after = refused ? [] : await answersOf('after');
+        writeReply(runtime, 'tool-start', combinedGuardReply([...first, ...after]));
         return EXIT.ok;
     };
 }

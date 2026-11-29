@@ -4,6 +4,7 @@ import { NOT_BUILT } from "./declaration.js";
 import { openableNames, openingType } from "./issue-type.js";
 import { stateReasonOf } from "./resolution.js";
 import { jqlString, scopeClause } from "./scope.js";
+import { CLASSIC_RUN_WARNING } from "./sign-in.js";
 import { browseUrl, credentialName, issueKey, issueNumber, parseProject, projectProblem } from "./site.js";
 import { closingStep, isDoneStatus } from "./transitions.js";
 import { exposureOf, insideKey, JIRA_TRUST_DEFAULTS, judgeIssue, openProjectLine, reporterOf } from "./trust.js";
@@ -38,6 +39,16 @@ const NEWEST = 'newest';
 const NO_ISSUE = 'none';
 /** What each use does with a sign-in, as its ACCESS line words it: the words every tracker's line uses. */
 const USE_VERB = { read: 'read with', open: 'opens issues with', write: 'writes with' };
+/** Each sign-in's words on the ACCESS line. */
+const METHOD_WORDS = { 'scoped-token': 'the scoped API token', 'classic-token': 'the classic API token' };
+/**
+ * The ACCESS line of a site: how it is signed in to. A classic token's line carries security's warning, on every run
+ * and preview that reaches the site, with nothing that hides it.
+ */
+export function accessLine(site, use, method) {
+    const line = `${site}: ${USE_VERB[use]} ${METHOD_WORDS[method]} saved as ${credentialName(site)}`;
+    return method === 'classic-token' ? `${line}. ${CLASSIC_RUN_WARNING}` : line;
+}
 const MS_PER_DAY = 86_400_000;
 /** A day as the port gives it. */
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -275,7 +286,7 @@ export class JiraTracker {
         const signIn = await this.client.signIn(project.site);
         return signIn.kind === 'failed'
             ? { kind: 'unreachable', reason: signIn.reason }
-            : { kind: 'reached', access: `${project.site}: ${USE_VERB[use]} the API token saved as ${credentialName(project.site)}`, scope: project.site };
+            : { kind: 'reached', access: accessLine(project.site, use, this.client.method), scope: project.site };
     }
     /**
      * A search of one project: one page of Jira's search for issues whose text holds the words, quoted as one JQL

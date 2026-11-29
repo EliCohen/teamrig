@@ -72,8 +72,8 @@ function sameTeam(spec, sessions, lead, parent) {
 function parentText(parent) {
     return parent === undefined ? 'no parent' : `parent ${parent}`;
 }
-async function configStep(files, format, spec, path) {
-    const load = await loadConfig(files, path, format.migrations, format.version);
+async function configStep(files, home, format, spec, path) {
+    const load = await loadConfig(files, path, home, format.migrations, format.version);
     switch (load.status) {
         case 'missing':
             return ok({ file: { kind: 'create', path, text: formatConfig(configRecordOf(spec)) }, tabStatus: NEW_TEAM_TAB_STATUS.enabled });
@@ -143,9 +143,12 @@ async function pointerStep(files, team, project, tree) {
             return fail(`${project} is already tied to team ${found.team} by ${found.from}; give another --project, or remove that pointer first`);
     }
 }
-/** Checks the config, the team's place in the tree of every team in the kit home, and the project's pointer; nothing is written. */
-export async function planTeamSetup(files, format, spec, configPath, project, tree) {
-    const config = await configStep(files, format, spec, configPath);
+/**
+ * Checks the config (its `~` paths read from `home`, the user's home folder), the team's place in the tree of every team
+ * in the kit home, and the project's pointer; nothing is written.
+ */
+export async function planTeamSetup(files, home, format, spec, configPath, project, tree) {
+    const config = await configStep(files, home, format, spec, configPath);
     if (!config.ok) {
         return config;
     }

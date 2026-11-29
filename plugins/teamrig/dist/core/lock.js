@@ -44,6 +44,40 @@ export class FileLock {
             await this.removeIf(this.path, (text) => holderOf(text)?.id === id);
         }
     }
+    /**
+     * Takes the lock once, never waiting: a hold kept until released, or undefined while a live holder keeps it (or
+     * another waiter is taking a stale one over). A stale lock is taken over as {@link run} takes it.
+     */
+    async hold() {
+        const id = this.deps.newId();
+        for (;;) {
+            if (await this.create(this.path, id)) {
+                return this.holdOf(id);
+            }
+            const seen = await this.deps.files.read(this.path);
+            if (seen === undefined) {
+                // Released between the create and the read: try to take it again.
+                continue;
+            }
+            if (!this.isStale(seen) || !(await this.takeOver(seen, id))) {
+                return undefined;
+            }
+        }
+    }
+    holdOf(id) {
+        const { files, clock, pid } = this.deps;
+        return {
+            refresh: async () => {
+                const text = await files.read(this.path);
+                if (text === undefined || holderOf(text)?.id !== id) {
+                    return false;
+                }
+                await files.write(this.path, JSON.stringify({ pid, at: clock.now(), id }));
+                return true;
+            },
+            release: () => this.removeIf(this.path, (text) => holderOf(text)?.id === id),
+        };
+    }
     /** Takes the lock, waiting while another holds it; the id of this taking. */
     async acquire() {
         const { files, clock, sleep } = this.deps;

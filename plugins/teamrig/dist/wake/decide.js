@@ -8,6 +8,7 @@ import { parseDeadline } from "../core/time.js";
 import { isCold } from "../hooks/cold-send.js";
 import { answerTo } from "../register/approval.js";
 import { waitsLetGoOn } from "../register/can-move.js";
+import { isFeature } from "../register/feature.js";
 import { taskNumber } from "../register/fold.js";
 import { BLOCKER_PRIORITY_ID, priorityText } from "../register/model.js";
 import { wouldPark } from "../register/park.js";
@@ -60,10 +61,12 @@ function goesOnByWaits(status) {
  * True when the task's owner can go on with it now: an open or in-progress task, or a waiting task (a verifying
  * task's proof waits) whose every reason cleared or was answered ({@link waitsLetGoOn}). A task never started also
  * waits for every task it comes after to finish: `after` gates its start, so a task already started is past it. A
- * finished task, or one waiting on a decision or an approval not yet answered, never.
+ * finished task, one waiting on a decision or an approval not yet answered, or a feature, never: a feature is the whole
+ * its parts make, no work of its own, so its parts are what its owner goes on with (`check` flags FEATURE-READY once
+ * they are finished).
  */
 export function canGoOn(task, context) {
-    if (task.status === 'done' || task.status === 'dropped') {
+    if (task.status === 'done' || task.status === 'dropped' || isFeature(task)) {
         return false;
     }
     if (goesOnByWaits(task.status) && !waitsLetGoOn(task, context)) {

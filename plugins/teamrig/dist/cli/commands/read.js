@@ -30,6 +30,11 @@ import { configProblemsOf, once, skippedOf, stampsOf, workingSetOf } from "./rea
 /** How far back `inbox` serves the lines already read, when `--since` names no other reach. */
 const READ_LINES_HOURS = 24;
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+/** The start of the UTC day `days` days before the one `now` falls in: where `--finished-within <days>` reaches back to. */
+function finishedSinceOf(now, days) {
+    return new Date(Math.floor(now / DAY_MS) * DAY_MS - days * DAY_MS).toISOString();
+}
 /** A revision as `read` serves one ({@link revisionOf}); `--unless` takes no other text. */
 const REVISION_PATTERN = /^[0-9a-f]{16}$/;
 const UNLESS_FORM = '--unless takes <document>=<revision>[,<document>=<revision>...], a revision being the 16 hex characters read answered';
@@ -106,7 +111,25 @@ export function documentFlagsOf(args, documents) {
         task: taskOf(args.flags.get('task'), documents),
         range: statsRangeOf(args.flags.get('range'), documents),
         page: pageOf(args.flags.get('max-bytes'), args.flags.get('after'), documents),
+        finishedWithinDays: finishedWithinOf(args.flags.get('finished-within'), documents),
     };
+}
+/**
+ * `--finished-within <days>`: serve `tasks` with only the done and dropped tasks of the last that many days, so a
+ * reader drawing what is in hand does not fold the team's whole past. Refused on a run that does not ask for `tasks`,
+ * as `--max-bytes` is.
+ */
+function finishedWithinOf(typed, documents) {
+    if (typed === undefined) {
+        return null;
+    }
+    if (!documents.includes('tasks')) {
+        throw new UsageError('--finished-within narrows tasks, and this run does not ask for tasks');
+    }
+    if (!/^[1-9]\d{0,4}$/.test(typed)) {
+        throw new UsageError(`--finished-within takes whole days, such as 7; got "${typed}"`);
+    }
+    return Number(typed);
 }
 /**
  * `--max-bytes` and `--after`: one page of `tasks`, for a reader whose run output is capped. `--max-bytes` asks for
@@ -275,6 +298,39 @@ export async function sourcesOf(request, runtime) {
     return { sources: new Map(request.documents.map((name) => [name, SOURCES[name](scope)])), warnings: scope.warnings };
 }
 /**
+ * The documents `events --publish` writes for the whole team (T5655), so each tab reads one built copy instead of
+ * spawning a `read` of its own. Each is the team-wide view: no owner, no conversation. `inbox` is one session's and
+ * `meetings`, `goals`, `history` and `stats` are read on demand, so none of them is published.
+ */
+export const PUBLISHED_DOCUMENTS = ['tasks', 'sessions', 'config', 'plan', 'steps'];
+/** How many days back the published `tasks` serves done and dropped tasks, when `--finished-within` names no other. */
+export const PUBLISHED_FINISHED_WITHIN_DAYS = 7;
+/** The sources `events --publish` builds from, always of the caller's own team and of no one session. */
+export async function publishedSourcesOf(flags, runtime) {
+    const own = foundTeamOf(await lookForTeam(runtime)).team;
+    const request = {
+        documents: PUBLISHED_DOCUMENTS,
+        team: undefined,
+        owner: undefined,
+        session: undefined,
+        conversation: undefined,
+        sinceHours: flags.sinceHours,
+        task: undefined,
+        range: rangeOf(undefined),
+        page: null,
+        finishedWithinDays: flags.finishedWithinDays ?? PUBLISHED_FINISHED_WITHIN_DAYS,
+        unless: new Map(),
+        speaks: undefined,
+    };
+    const scope = await scopeOf(request, runtime, own);
+    return {
+        paths: scope.kit.paths,
+        documents: new Map(PUBLISHED_DOCUMENTS.map((name) => [name, SOURCES[name](scope)])),
+        inboxes: new Map(scope.roster.ids.map((id) => [id, inboxSource({ ...scope, asker: id })])),
+        warnings: scope.warnings,
+    };
+}
+/**
  * The team a run reads: the caller's own, or with `--team` one above it in its tree, whose work the caller's team
  * is part of. Any other team is refused, a team below too: what a team shows the ones above it is its own call.
  * With `--conversation` and no session named, the asker is the session of the caller's team that conversation runs
@@ -306,6 +362,7 @@ async function scopeOf(request, runtime, own) {
         task: request.task ?? null,
         range: request.range,
         page: request.page,
+        finishedWithinDays: request.finishedWithinDays,
         warnings: configProblemsOf(kit.paths, load),
     };
 }
@@ -323,10 +380,13 @@ export function revisionOf(parts) {
  * name, so one that went missing and came back changes the revision as it changes the answer: a segment is written
  * once, and a folder's own stamp does not move with its entries on every file system. A page asked is no part of
  * the revision: every page carries the whole set's, so a reader paging through knows the set moved between pages.
+ * `--finished-within` is, by the moment it reaches back to: the start of a UTC day, so the answer and its revision
+ * move once a day as old tasks leave it, never on every read.
  */
 function tasksSource(scope) {
     const { runtime, kit, config, roster } = scope;
     const layout = layoutPaths(kit.paths.events);
+    const finishedSince = scope.finishedWithinDays === null ? null : finishedSinceOf(runtime.clock.now(), scope.finishedWithinDays);
     return {
         async parts() {
             return {
@@ -334,6 +394,7 @@ function tasksSource(scope) {
                 args: [
                     ['team', kit.paths.team],
                     ['owner', scope.owner],
+                    ['finishedSince', finishedSince],
                 ],
                 stamps: [
                     ...(await stampsOf(runtime, [kit.load.path, kit.paths.renames, layout.snapshot, layout.tail])),
@@ -352,6 +413,7 @@ function tasksSource(scope) {
                     connectors: DOCUMENT_CONNECTORS,
                     names: { owner: config.register.ownerSource, connectors: DOCUMENT_CONNECTORS, nameOf: (session) => roster.nameOf(session) },
                     page: scope.page,
+                    finishedSince,
                 });
                 return { body, problems: register.problems };
             }

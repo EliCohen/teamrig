@@ -14,6 +14,7 @@ import {
   cut,
   endedNotice,
   formatEvent,
+  featurePartsText,
   formatNextMove,
   formatShortTask,
   formatTask,
@@ -34,7 +35,7 @@ import {
 } from './views.ts';
 import type { Task } from './fold.ts';
 import { BLOCKER_PRIORITY_ID } from './model.ts';
-import { decidingKey, NO_TASKS_ELSEWHERE, TaskTree } from './tree.ts';
+import { decidingKey, NO_TASKS_ELSEWHERE, TaskTree, type TasksElsewhere } from './tree.ts';
 import { TEST_OWNER_SOURCE, testRanking, type TestRankingFacts } from '../testing/ranking.ts';
 import type { WatchedTask } from './verify.ts';
 import type { WaitReason } from './waits.ts';
@@ -487,9 +488,9 @@ describe('formatEvent and formatTaskDetail', () => {
       id: 'T1',
       at: AT,
       by: 'lead',
-      task: { title: 'x', description: 'Why x.', owner: 'alpha', source: 'owner', ref: 'inbox:3', priority: 1, due: '2030-01-08', goals: ['G1'], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null },
+      task: { title: 'x', description: 'Why x.', owner: 'alpha', source: 'owner', ref: 'inbox:3', priority: 1, due: '2030-01-08', goals: ['G1'], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null, level: null },
     },
-    { v: 1, type: 'create', id: 'T2', at: AT, by: 'lead', task: { title: 'y', description: null, owner: 'bravo', source: 'lead', ref: null, priority: 2, due: null, goals: [], noGoal: false, week: null, after: ['T1'], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null } },
+    { v: 1, type: 'create', id: 'T2', at: AT, by: 'lead', task: { title: 'y', description: null, owner: 'bravo', source: 'lead', ref: null, priority: 2, due: null, goals: [], noGoal: false, week: null, after: ['T1'], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null, level: null } },
     { v: 1, type: 'update', id: 'T1', at: '2030-01-07T10:00:00.000Z', by: 'lead', changes: { due: '2030-01-09', goals: ['G1', 'G2'] }, note: 'later' },
     { v: 1, type: 'status', id: 'T1', at: '2030-01-07T11:00:00.000Z', by: 'alpha', status: 'done', note: 'ok', evidence: 'abc1234', skill: 'none' },
     {
@@ -678,6 +679,15 @@ describe('formatEvent and formatTaskDetail', () => {
     assert.equal(formatEvent(retyped, TimeZone.UTC), '2030-01-07 09:00 UTC lead update type=task');
   });
 
+  it('names a feature on its row after the priority, and prints its level on create and its updates, a cleared one as none (T5201)', () => {
+    assert.equal(formatTask(testTask({ level: 'feature' }), undefined, TREE), 'T1 open, p2, feature, owner alpha, from lead | Add a health check');
+    const created: RegisterEvent = { v: 2, type: 'create', id: 'T1', at: AT, by: 'alpha', task: testTask({ id: 'T1', level: 'feature' }) };
+    assert.match(formatEvent(created, TimeZone.UTC), / level=feature$/);
+    const leveled = (level: 'feature' | null): RegisterEvent => ({ v: 2, type: 'update', id: 'T1', at: AT, by: 'lead', changes: { level }, note: null });
+    assert.equal(formatEvent(leveled('feature'), TimeZone.UTC), '2030-01-07 09:00 UTC lead update level=feature');
+    assert.equal(formatEvent(leveled(null), TimeZone.UTC), '2030-01-07 09:00 UTC lead update level=none');
+  });
+
   it('names a work class on its row after the goals, and prints it on create and its updates, a cleared one as none (T2076)', () => {
     assert.equal(formatTask(testTask({ workClass: 'Roadmap' }), undefined, TREE), 'T1 open, p2, owner alpha, from lead, class Roadmap | Add a health check');
     assert.equal(formatTask(testTask(), undefined, TREE), 'T1 open, p2, owner alpha, from lead | Add a health check', 'unset prints nothing');
@@ -819,5 +829,28 @@ describe("the owner's decision a leader recorded (T1366)", () => {
     const detail = formatTaskDetail(task, [event], TREE, EXTRAS);
     assert.match(detail, /^decided: lead at 2030-01-07 14:00 UTC: human decided: ship it$/m);
     assert.match(detail, / lead update decided note="human decided: ship it"$/m);
+  });
+});
+
+describe('a feature in show (T5201)', () => {
+  const parts = [testTask({ id: 'T2', status: 'done' }), testTask({ id: 'T3' }), testTask({ id: 'T4', status: 'in-progress' })];
+
+  it('lists its parts in planned order, each with its status, and how many are finished', () => {
+    const feature = testTask({ id: 'T9', level: 'feature', after: ['T2', 'T3', 'T4'] });
+    assert.equal(featurePartsText(feature, treeOf(feature, ...parts)), 'parts: 1 of 3 finished: T2 done, T3 open, T4 in-progress');
+  });
+
+  it('reads a part another register holds there, and one no register holds as finished', () => {
+    const feature = testTask({ id: 'T9', level: 'feature', after: ['T5', 'T6'] });
+    const elsewhere: TasksElsewhere = new Map([['T5', { team: 'web', task: testTask({ id: 'T5', status: 'waiting' }) }]]);
+    const tree = new TaskTree(new Map([['T9', feature]]), NOW, TimeZone.UTC, null, elsewhere);
+    assert.equal(featurePartsText(feature, tree), 'parts: 1 of 2 finished: T5 waiting, T6 finished');
+  });
+
+  it('says a feature has no part yet, and shows the line under the ref only for a feature', () => {
+    const feature = testTask({ id: 'T9', level: 'feature', ref: 'gh:acme/web#7' });
+    assert.equal(featurePartsText(feature, treeOf(feature)), 'parts: none yet');
+    assert.match(formatTaskDetail(feature, [], treeOf(feature), EXTRAS), /^ref: gh:acme\/web#7\nparts: none yet$/m);
+    assert.doesNotMatch(formatTaskDetail({ ...feature, level: null }, [], treeOf(feature), EXTRAS), /^parts:/m);
   });
 });

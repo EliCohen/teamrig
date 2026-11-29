@@ -106,7 +106,7 @@ describe('runCli: help, version and usage errors', () => {
     const setLines = [
       '  set <id> --status open|in-progress|verifying|waiting|done|dropped [--note "<what/why>"] [--evidence <proof>]',
       '      [--skill <name>|none] [--followups T<id>,...|none] [--waits decision:<who>,approval:<who>,task:T<id>,time:<date>|none]',
-      '      [--question ".." --options "<a> | <b>" --recommend ".." --default ".." --why-ask ".." --gate ".." --affects ".."]',
+      '      [--question ".." --options "<a> | <b>" --recommend ".." --default ".." --why-ask ".." --gate ".." --affects ".." --commit <sha>]',
       '      [--proof "<what proves it>"] [--watch "<what a sighting shows>"] [--met "<what shows it>"] [--due <date>]',
       '      [--ask <session> --text "<the work>"] [--one-commit] [--run <path>] [--security] [--drop-approval]',
       '      [--cause ".." --how ".." --prevent ".." --harden ".." --missed-test ".." --missed-monitor ".." --missed-log ".."]',
@@ -145,6 +145,8 @@ describe('runCli: help, version and usage errors', () => {
       '      only with --affects "<the approved number it changes, the money it spends or the data it writes>":',
       '      one of approved work that does none of those goes ahead, and you tell your leader; check flags it',
       '      OWNER-PROOF without one',
+      "      --commit <sha> (with a wait on the owner's approval only): the full 40-hex commit the approval covers,",
+      "      lower-cased; the card prints it, and drops it once no wait is on the owner's approval",
       "      --run <path> (with a wait on the owner's decision or approval): the hand step file the owner runs,",
       '      refused unless an audit (teamrig audit) pins it at its sha256 now; the card prints its run line',
       '      a card on a gate in securityGates (permissions by default), or marked --security, reaches the owner',
@@ -167,7 +169,7 @@ describe('runCli: help, version and usage errors', () => {
     const group = await kit.run(['inbox']);
     assert.deepEqual([group.code, group.stderr], [EXIT.usage, [`inbox read|status|add\n\n${COMMAND_HELP.forCommand('inbox')}`]]);
     const unknown = await kit.run(['frob']);
-    assert.match(unknown.stderr[0] ?? '', /^unknown command "frob"\n\nteamrig <command>.*\nCommands: add, set, update, refs, sweep, approve, audit, list, show, check, plan, verify, stats, report, goal, files, inbox, exec, team, /);
+    assert.match(unknown.stderr[0] ?? '', /^unknown command "frob"\n\nteamrig <command>.*\nCommands: add, set, update, refs, sweep, approve, audit, list, show, check, plan, verify, stats, report, goal, files, result, inbox, exec, team, /);
   });
 
   it("prints one command's help for <command> --help or -h, or a group's, and exits 0", async () => {
@@ -188,7 +190,7 @@ describe('runCli: help, version and usage errors', () => {
     assert.equal(kit.files.get(EVENTS_PATH), undefined);
   });
 
-  it("open's help names --terminal print and says open takes no --session (GeneralA6/teamrig#1307)", async () => {
+  it("open's help names --terminal print and says open takes no --session (teamrig/teamrig#1307)", async () => {
     const open = (await new CliHarness().run(['open', '--help'])).stdout.join('\n');
     assert.match(open, /it takes no --session/);
     assert.match(open, /--terminal print opens no tab\s+and prints the command to run/);
@@ -1201,8 +1203,8 @@ describe('runCli: which team', () => {
     // The default host tells no project folder, so only a run in the named host finds the team from APP's pointer.
     const emptyVariables = { marks: [], identity: [] };
     const shippedHosts = {
-      'claude-code': { ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables },
-      other: { ports: SHIPPED_HOST, sessionVariables: emptyVariables },
+      'claude-code': { ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables, repoGlobs: [] },
+      other: { ports: SHIPPED_HOST, sessionVariables: emptyVariables, repoGlobs: [] },
     };
     const options: RunOptions = { cwd: ELSEWHERE, host: NO_SESSION_HOST, shippedHosts };
     assert.deepEqual(await kit.run(['config', 'validate', '--host', 'claude-code'], options), VALID);
@@ -1217,8 +1219,8 @@ describe('runCli: which team', () => {
   describe('a hook line naming a host the team does not list, as a team made after the install has (T5735)', () => {
     const emptyVariables = { marks: [], identity: [] };
     const shippedHosts = {
-      'claude-code': { ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables },
-      other: { ports: SHIPPED_HOST, sessionVariables: emptyVariables },
+      'claude-code': { ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables, repoGlobs: [] },
+      other: { ports: SHIPPED_HOST, sessionVariables: emptyVariables, repoGlobs: [] },
     };
     const options: RunOptions = { cwd: ELSEWHERE, host: NO_SESSION_HOST, shippedHosts };
     const sessionStart = JSON.stringify({ hook_event_name: 'SessionStart', session_id: CLAUDE_SESSION, source: 'startup' });

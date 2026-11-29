@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/GeneralA6/teamrig/plugins/teamrig/config.schema.json",
+  "$id": "https://github.com/teamrig/teamrig/plugins/teamrig/config.schema.json",
   "title": "teamrig config",
   "description": "Team settings for the teamrig plugin. Only the roster (sessions, roles.lead) is required; every other key has a default. Unknown keys are kept as they are.",
   "type": "object",
@@ -27,7 +27,7 @@
           "$ref": "#/$defs/sessionName"
         },
         "project": {
-          "description": "The team's project folder, an absolute path: where its CLAUDE.md and rule files sit (teamrig check, doctor and rule-conflicts read them there), and where teamrig open starts its sessions unless a session's launch.<id>.project names another. Unset, the folder holding the team's .teamrig.json pointer; doctor flags a folder that does not exist.",
+          "description": "The team's project folder, an absolute path or one from ~/ (the user's home folder): where its CLAUDE.md and rule files sit (teamrig check, doctor and rule-conflicts read them there), and where teamrig open starts its sessions unless a session's launch.<id>.project names another. Unset, the folder holding the team's .teamrig.json pointer; doctor flags a folder that does not exist.",
           "type": "string"
         },
         "detached": {
@@ -423,6 +423,20 @@
             "required": ["glob"]
           },
           "default": []
+        },
+        "lowRiskPaths": {
+          "description": "The only paths an outside pull request may touch and still merge on the answerer's (watcher's) own approval of its head, as review globs: one with no slash names a file at any depth, one with a slash is read from the repository root, ** reaches any depth, and case is ignored. Every other path is sensitive, so a path added later is sensitive until it is listed here; sensitivePaths, the generic review paths and the reviewPaths entries win over these. The default holds docs text and pictures only, never code: tests run on the host as the user in the ship gate and every session's test runs. A team may add its own paths, knowing a code path's merged code runs there. A list given replaces the default.",
+          "type": "array",
+          "maxItems": 128,
+          "items": { "type": "string", "maxLength": 200 },
+          "default": ["docs/**/*.md", "docs/**/*.png", "docs/**/*.svg", "docs/**/*.jpg"]
+        },
+        "sensitivePaths": {
+          "description": "The paths that stay sensitive inside lowRiskPaths, as review globs read the same way. The ship tool's merge lets the answerer (watcher) approve a pull request at its head alone when its branch touches only low-risk paths, none of these, no generic review path, no reviewPaths entry and no file another session's open branch changes; one touching a sensitive path needs the security reviewer's approval of that head first, and the leaders approve one that needs a second session's too. Each supported host's own instruction files and project folders stay sensitive whatever this list says. A list given replaces the default.",
+          "type": "array",
+          "maxItems": 128,
+          "items": { "type": "string", "maxLength": 200 },
+          "default": ["tools/**", ".github/**", "**/.githooks/**", "**/*guard*/**", "*guard*", "**/hooks/**", "*hook*", "**/merge/**", "*merge*", "**/permissions/**", "*permission*", "**/github/**", "*github*", "**/issues/**", "issue*", "package.json", "**/config/**", "*config*", "*secret*", "*approval*", "AGENTS.md", "**/skills/**"]
         }
       }
     },
@@ -446,7 +460,7 @@
       "type": "object",
       "properties": {
         "names": {
-          "description": "auto: the team's tracker connector's names when it declares them, else the default set. A preset: default (Goal / Feature / Task / Subtask, teamrig's own), youtrack (Epic / User Story / Task / Subtask), jira (Initiative / Epic / Story / Sub-task), azure-devops (Epic / Feature / User Story / Task), linear (Initiative / Project / Issue / Sub-issue), github (Milestone / Feature / Issue / Sub-issue), asana (Goal / Project / Task / Subtask), clickup (Goal / List / Task / Subtask). Or a map naming each of goal, feature, task and subtask with a singular and a plural, each one line of at most 40 characters.",
+          "description": "auto: the names the team's tracker connector declares (GitHub and Jira do, as their presets below), when it is the one tracker in use that declares any; else the default set. A preset: default (Goal / Feature / Task / Subtask, teamrig's own), youtrack (Epic / User Story / Task / Subtask), jira (Initiative / Epic / Story / Sub-task), azure-devops (Epic / Feature / User Story / Task), linear (Initiative / Project / Issue / Sub-issue), github (Milestone / Feature / Issue / Sub-issue), asana (Goal / Project / Task / Subtask), clickup (Goal / List / Task / Subtask). Or a map naming each of goal, feature, task and subtask with a singular and a plural, each one line of at most 40 characters.",
           "anyOf": [
             { "enum": ["auto", "default", "youtrack", "jira", "azure-devops", "linear", "github", "asana", "clickup"] },
             {
@@ -723,7 +737,7 @@
       "type": "object",
       "properties": {
         "dir": {
-          "description": "The delivery folder, which holds its ledger (ledger.jsonl); a relative path is in the team's folder. Unset: deploys in the state folder.",
+          "description": "The delivery folder, which holds its ledger (ledger.jsonl); a relative path is in the team's folder. A path starting ~/ is read from the user's home folder. Unset: deploys in the state folder.",
           "type": "string",
           "minLength": 1
         },
@@ -736,7 +750,7 @@
             "required": ["mainCheckout"],
             "properties": {
               "mainCheckout": {
-                "description": "The repository's main checkout; a branch merges from any worktree of it. A relative path is in the team's folder.",
+                "description": "The repository's main checkout; a branch merges from any worktree of it. A relative path is in the team's folder. A path starting ~/ is read from the user's home folder.",
                 "type": "string",
                 "minLength": 1
               },
@@ -768,7 +782,7 @@
                 "items": { "type": "string", "minLength": 1 }
               },
               "docsFolder": {
-                "description": "The project's docs folder, where decisionRecordGate finds its decisions folder. A relative path is in the repository; an absolute one may be outside it, such as a separate docs repository.",
+                "description": "The project's docs folder, where decisionRecordGate finds its decisions folder. A relative path is in the repository; an absolute one may be outside it, such as a separate docs repository. A path starting ~/ is read from the user's home folder.",
                 "type": "string",
                 "minLength": 1,
                 "default": "docs"
@@ -782,7 +796,7 @@
                 "type": "boolean"
               },
               "worktreeFolder": {
-                "description": "The folder teamrig worktree add makes each new worktree in, one folder per branch named after it with each / as -. A relative path is in the main checkout.",
+                "description": "The folder teamrig worktree add makes each new worktree in, one folder per branch named after it with each / as -. A relative path is in the main checkout. A path starting ~/ is read from the user's home folder.",
                 "type": "string",
                 "minLength": 1,
                 "default": ".claude/worktrees"
@@ -816,6 +830,12 @@
                     "type": "string",
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
                     "default": "origin"
+                  },
+                  "checks": {
+                    "description": "What the command is told to check before it merges, in TEAMRIG_MERGE_CHECKS: full, the whole suite; changed, only the changed files' checks, for a repository whose forge runs the whole suite as required checks before the merge, so the suite never runs twice. A plain push to the default branch has no required checks before it lands, so only a merge command takes it.",
+                    "type": "string",
+                    "enum": ["full", "changed"],
+                    "default": "full"
                   }
                 }
               },
@@ -884,7 +904,7 @@
           "type": "object",
           "properties": {
             "lockPath": {
-              "description": "The host lock file every queued step takes; a relative path is in the team's folder. Unset: host.lock in the kit home, one lock for every team on the host.",
+              "description": "The host lock file every queued step takes; a relative path is in the team's folder. A path starting ~/ is read from the user's home folder. Unset: host.lock in the kit home, one lock for every team on the host.",
               "type": "string",
               "minLength": 1
             },
@@ -1353,7 +1373,7 @@
           }
         },
         "statusSnapshotDir": {
-          "description": "The folder of status line snapshots, <Claude session id>.json each. Unset: <kit home>/usage/live.",
+          "description": "The folder of status line snapshots, <Claude session id>.json each. A path starting ~/ is read from the user's home folder. Unset: <kit home>/usage/live.",
           "type": "string",
           "minLength": 1
         },
@@ -1800,7 +1820,7 @@
         },
         "pageWebhookFile": {
           "x-teamrig-served": "location",
-          "description": "The absolute path of a file holding that webhook URL as its first non-empty line, or as the value of pageWebhookKey's key, read at each page, so the URL never sits in an environment, a log or a session's read. Wins over pageWebhookEnv when both are set. A URL that is not https pages no one.",
+          "description": "The absolute path, or one from ~/ (the user's home folder), of a file holding that webhook URL as its first non-empty line, or as the value of pageWebhookKey's key, read at each page, so the URL never sits in an environment, a log or a session's read. Wins over pageWebhookEnv when both are set. A URL that is not https pages no one.",
           "type": "string",
           "pattern": "^(?:[A-Za-z]:)?[\\\\/][^\\r\\n]*$"
         },
@@ -1988,7 +2008,7 @@
       }
     },
     "ui": {
-      "description": "The dedicated UI that teamrig ui starts.",
+      "description": "The dedicated UI that teamrig ui starts: always the released UI this teamrig pins. path, which named a UI build of your own, is reported until deleted; work on the UI runs with npm run ui:dev in teamrig-pane.",
       "type": "object",
       "properties": {
         "mode": {
@@ -1996,11 +2016,6 @@
           "type": "string",
           "enum": ["terminal", "window", "both"],
           "default": "terminal"
-        },
-        "path": {
-          "description": "The absolute path of a UI entry script to start in place of the released UI: a build of your own, for work on the UI itself. Node.js runs it as you, outside every Claude Code guard, so name only a script you trust and never one in a working tree a session edits. The owner's key: the config guard refuses a session changing it. Unset: the released UI.",
-          "type": "string",
-          "pattern": "^(?:[A-Za-z]:)?[\\\\/][^\\r\\n]*$"
         }
       }
     },
@@ -2009,7 +2024,7 @@
       "type": "object",
       "properties": {
         "proof": {
-          "description": "How the owner proves an act is their own: teamrig asks for a challenge signed by a key behind the operating system's own gesture, and checks it against the keys pinned here.",
+          "description": "How the owner proves an act is their own: teamrig asks for a challenge signed by a key behind the operating system's own gesture, and checks it against the keys pinned here. Before the key's prompt, teamrig shows the act and the challenge's short code; decline a key prompt not started there.",
           "type": "object",
           "properties": {
             "adapter": {
@@ -2329,7 +2344,7 @@
             "enum": ["low", "medium", "high", "xhigh", "max"]
           },
           "project": {
-            "description": "The session's project folder, an absolute path: teamrig open starts it there, and close and hire look for its Claude Code sessions there. Unset, team.project, else the folder holding the team's .teamrig.json pointer; doctor flags a folder that does not exist.",
+            "description": "The session's project folder, an absolute path or one from ~/ (the user's home folder): teamrig open starts it there, and close and hire look for its Claude Code sessions there. Unset, team.project, else the folder holding the team's .teamrig.json pointer; doctor flags a folder that does not exist.",
             "type": "string"
           },
           "terminal": {
@@ -2424,7 +2439,7 @@
           "maxItems": 16,
           "default": []
         },
-        "handoverDir": { "description": "The folder of the sessions' handovers, <session>.md each; a relative path is in the team's folder. Unset: handover in the team's folder.", "type": "string", "minLength": 1 }
+        "handoverDir": { "description": "The folder of the sessions' handovers, <session>.md each; a relative path is in the team's folder. A path starting ~/ is read from the user's home folder. Unset: handover in the team's folder.", "type": "string", "minLength": 1 }
       }
     },
     "hiring": {
@@ -2481,6 +2496,23 @@
           "minimum": 1,
           "maximum": 120,
           "default": 5
+        }
+      }
+    },
+    "replies": {
+      "description": "The replies list: tracker threads (issues, pull requests, comments) waiting for an answer of ours in words. At 75% of its target a thread's owner gets one unwoken reminder; at the target the lead's check says it is late.",
+      "type": "object",
+      "properties": {
+        "targetHours": {
+          "description": "How many hours each kind of thread may wait for an answer of ours.",
+          "type": "object",
+          "properties": {
+            "security": { "description": "A thread labelled security.", "type": "integer", "minimum": 1, "maximum": 720, "default": 4 },
+            "bug": { "description": "A thread labelled bug.", "type": "integer", "minimum": 1, "maximum": 720, "default": 24 },
+            "pull": { "description": "A contributor's pull request, once it is marked ready.", "type": "integer", "minimum": 1, "maximum": 720, "default": 24 },
+            "comment": { "description": "A comment on a thread a task of ours tracks.", "type": "integer", "minimum": 1, "maximum": 720, "default": 24 },
+            "feature": { "description": "Any other thread: a feature ask or a question.", "type": "integer", "minimum": 1, "maximum": 720, "default": 72 }
+          }
         }
       }
     },

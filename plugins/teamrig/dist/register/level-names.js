@@ -31,13 +31,26 @@ export const LEVEL_PRESETS = {
 export const LEVEL_PRESET_NAMES = ['default', 'youtrack', 'jira', 'azure-devops', 'linear', 'github', 'asana', 'clickup'];
 /** The set shown when nothing names one: no key, `auto` with no tracker that names its levels. */
 export const DEFAULT_LEVEL_PRESET = 'default';
-/** `auto`: the team's tracker connector's names when it declares them, else the default set. */
+/** `auto`: the names of the one tracker in use that declares them (composition/team-connectors.ts), else the default set. */
 export const AUTO_LEVEL_NAMES = 'auto';
 /** The longest label printed; one line, so a name never breaks a row. */
 export const MAX_LEVEL_LABEL = 40;
 const isLabel = shortLine(MAX_LEVEL_LABEL);
 export function isLevelPreset(value) {
     return LEVEL_PRESET_NAMES.some((preset) => preset === value);
+}
+/** Whether `value` is a label a level may print: one line, not blank, of at most MAX_LEVEL_LABEL characters. */
+export function isLevelLabel(value) {
+    return typeof value === 'string' && value.trim() !== '' && isLabel(value) === undefined;
+}
+/** Whether `value` names every level and nothing else, each with a label for one item and one for several. */
+export function isLevelNames(value) {
+    if (!isRecord(value) || !Object.keys(value).every((key) => NAMED_LEVELS.some((level) => level === key)))
+        return false;
+    return NAMED_LEVELS.every((level) => {
+        const entry = value[level];
+        return isRecord(entry) && isLevelLabel(entry['singular']) && isLevelLabel(entry['plural']);
+    });
 }
 /**
  * Reads a `levels.names` value at `path`: `auto`, a preset, or a map naming each of NAMED_LEVELS with a `singular`

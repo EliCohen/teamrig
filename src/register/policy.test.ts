@@ -10,7 +10,8 @@ import type { DecisionCard } from './card.ts';
 import { cutTask } from './description-cut.ts';
 import { cardDigest } from './card-digest.ts';
 import { NO_SLICED_GOALS } from './focus.ts';
-import { BLOCKER_WHY, CARD_USAGE, DESCRIPTION_NEEDED, GITHUB_ACTOR, normaliseTitle, ownerDecideAct, PROOF_WAITS_USAGE, RegisterPolicy, type AddInput, type AskInput, type AuditSubject, type ImportInput, type OwnerAnswer, type SignedAnswer, type StatusContext, type StatusInput, type Verdict } from './policy.ts';
+import { BLOCKER_WHY, CARD_USAGE, DESCRIPTION_NEEDED, GITHUB_ACTOR, normaliseTitle, ownerDecideAct, PROOF_WAITS_USAGE, RegisterPolicy, type AddInput, type AskInput, type AuditSubject, type ImportInput, type SignedAnswer, type StatusContext, type StatusInput, type Verdict } from './policy.ts';
+import type { OwnerAnswer } from './owner-answer.ts';
 import type { ProblemReview } from './review.ts';
 import { NO_TASKS_ELSEWHERE, type TasksElsewhere } from './tree.ts';
 import type { WaitReason } from './waits.ts';
@@ -33,6 +34,7 @@ function elsewhereOf(...tasks: readonly Task[]): TasksElsewhere {
   return new Map(tasks.map((task) => [task.id, { team: 'web', task }]));
 }
 const OWNER_DECISION: readonly WaitReason[] = [{ kind: 'decision', who: 'owner' }];
+const OWNER_APPROVAL: readonly WaitReason[] = [{ kind: 'approval', who: 'owner' }];
 /** When a verifying task's proof runs: tonight, after NOW. */
 const RUN_TONIGHT: readonly WaitReason[] = [{ kind: 'time', at: '2030-01-08 22:00' }];
 /** The refusal of a verifying task that names no time or task its proof runs on. */
@@ -64,7 +66,7 @@ describe('RegisterPolicy.add', () => {
     const verdict = policy.add({ ...INPUT, title: '  Add a health check ' }, EMPTY);
     assert.deepEqual(verdict, {
       ok: true,
-      value: { title: 'Add a health check', description: 'what and why', owner: 'alpha', source: 'lead', ref: null, priority: 2, due: null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null },
+      value: { title: 'Add a health check', description: 'what and why', owner: 'alpha', source: 'lead', ref: null, priority: 2, due: null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null, level: null },
     });
   });
 
@@ -77,7 +79,7 @@ describe('RegisterPolicy.add', () => {
     assert.equal(error(own.add({ ...INPUT, workClass: 'Roadmap' }, EMPTY)), 'class Roadmap is not one of focus.classes (Product, Upkeep)');
   });
 
-  it('matches a class in any case and keeps the configured spelling (GeneralA6/teamrig#845)', () => {
+  it('matches a class in any case and keeps the configured spelling (teamrig/teamrig#845)', () => {
     const verdict = policy.add({ ...INPUT, workClass: 'maintenance' }, EMPTY);
     assert.equal(verdict.ok ? verdict.value.workClass : error(verdict), 'Maintenance');
     assert.equal(error(policy.add({ ...INPUT, workClass: 'chores' }, EMPTY)), 'class chores is not one of focus.classes (Roadmap, Maintenance, Improvements)');
@@ -134,7 +136,7 @@ describe('RegisterPolicy.add', () => {
     assert.match(error(policy.update(TASK, 'alpha', { title: 'Add two health checks' }, `see ${token}`, EMPTY)), /^note looks like it holds a secret/);
   });
 
-  it("takes a description that names a key word and a colon in plain prose (GeneralA6/teamrig#852)", () => {
+  it("takes a description that names a key word and a colon in plain prose (teamrig/teamrig#852)", () => {
     const description = `Move the ${['api', '_key'].join('')}: to the vault, then rotate it`;
     assert.equal(error(policy.add({ ...INPUT, description }, EMPTY)), 'allowed');
     assert.match(error(policy.add({ ...INPUT, description: `${['pass', 'word'].join('')}: hunter2` }, EMPTY)), /^description looks like it holds a secret/);
@@ -179,7 +181,7 @@ describe('RegisterPolicy.add', () => {
 
   it('refuses an active task with the same title, but not a closed one', () => {
     const open = foldEvents([
-      { v: 1, type: 'create', id: 'T4', at: TASK.createdAt, by: 'lead', task: { ...INPUT, description: null, ref: null, due: null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null } },
+      { v: 1, type: 'create', id: 'T4', at: TASK.createdAt, by: 'lead', task: { ...INPUT, description: null, ref: null, due: null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null, level: null } },
     ]);
     assert.match(error(policy.add({ ...INPUT, title: 'add a  HEALTH check' }, open)), /T4 already tracks this \(open, owner alpha\)/);
     const closed = foldEvents([
@@ -242,7 +244,7 @@ describe('RegisterPolicy: the description', () => {
   });
 
   it("leaves the description to the owner: the lead may not change it on another session's task", () => {
-    assert.equal(error(policy.update(TASK, 'lead', { description: 'Why it matters.' }, undefined, EMPTY)), 'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares on a task it does not own (asked: description)');
+    assert.equal(error(policy.update(TASK, 'lead', { description: 'Why it matters.' }, undefined, EMPTY)), 'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares, level on a task it does not own (asked: description)');
     assert.equal(error(policy.update(TASK, 'bravo', { description: 'Why it matters.' }, undefined, EMPTY)), 'only the owner (alpha) or the lead (lead) changes T1');
   });
 
@@ -741,7 +743,7 @@ describe('RegisterPolicy.setStatus to verifying', () => {
     assert.deepEqual(kept.ok ? kept.value.waits : undefined, passed.waits);
   });
 
-  it("clears a verifying task's waits on --waits none, unless its proof must name when it runs (GeneralA6/teamrig#682)", () => {
+  it("clears a verifying task's waits on --waits none, unless its proof must name when it runs (teamrig/teamrig#682)", () => {
     const held: Task = { ...VERIFYING, waits: [{ kind: 'approval', who: 'lead' }, ...RUN_TONIGHT] };
     const none = { status: 'verifying' as const, note: 'approval dropped', waits: [], followups: [] };
     const relaxed = new RegisterPolicy(testConfig({ register: { requireProofOnVerifying: false } }));
@@ -814,6 +816,19 @@ describe('RegisterPolicy.setStatus to waiting', () => {
     assert.match(error(waiting(TASK, [{ kind: 'task', id: 'T4' }, { kind: 'decision', who: 'alpha' }])), /^decision alpha: decision waits are for the lead/);
     const led = new RegisterPolicy(testConfig({ roles: { lead: 'bravo' } }));
     assert.equal(led.setStatus(TASK, 'alpha', { status: 'waiting', note: 'x', waits: [{ kind: 'approval', who: 'bravo' }] }, CTX).ok, true, 'the lead is whoever roles.lead names');
+  });
+
+  it("takes a wait on another session's approval on the answerer's own task, a decision still refused (T3448)", () => {
+    const answering = new RegisterPolicy(testConfig({ github: { watcher: 'alpha' } }));
+    assert.equal(answering.setStatus(TASK, 'alpha', { status: 'waiting', note: 'x', waits: [{ kind: 'approval', who: 'bravo' }] }, CTX).ok, true);
+    assert.match(
+      error(answering.setStatus(TASK, 'alpha', { status: 'waiting', note: 'x', waits: [{ kind: 'decision', who: 'bravo' }] }, CTX)),
+      /^decision bravo: decision waits are for the lead \(lead\) and owner;/,
+    );
+    assert.equal(
+      error(answering.setStatus(TASK, 'alpha', { status: 'waiting', note: 'x', waits: [{ kind: 'approval', who: 'zulu' }] }, CTX)),
+      "approval zulu: zulu is neither the lead (lead) or, on the answerer's own task, another session of the team nor owner",
+    );
   });
 
   it("takes a wait on a leader above the owner, refusing another group's sub-lead (T781)", () => {
@@ -962,6 +977,7 @@ describe('RegisterPolicy.ask', () => {
         exempt: null,
         workClass: null,
         prepares: null,
+        level: null,
       },
     });
     const undated = asking(PLANNED, 'alpha', { owner: 'alpha', title: 'Write the migration' });
@@ -1031,6 +1047,8 @@ describe('RegisterPolicy.update', () => {
     assert.equal(policy.update(TASK, 'lead', { size: null }, undefined, EMPTY).ok, true);
     assert.deepEqual(policy.update(TASK, 'lead', { type: 'bug', critical: true }, undefined, EMPTY), { ok: true, value: { changes: { type: 'bug', critical: true }, note: null } });
     assert.deepEqual(policy.update(TASK, 'lead', { pin: 'lead' }, undefined, EMPTY), { ok: true, value: { changes: { pin: 'lead' }, note: null } });
+    assert.deepEqual(policy.update(TASK, 'lead', { level: 'feature' }, undefined, EMPTY), { ok: true, value: { changes: { level: 'feature' }, note: null } }, 'a lead groups planned tasks under a feature (T5201)');
+    assert.equal(error(policy.update(TASK, 'bravo', { level: 'feature' }, undefined, EMPTY)), 'only the owner (alpha) or the lead (lead) changes T1');
     assert.equal(error(policy.update(TASK, 'bravo', { size: 2 }, undefined, EMPTY)), 'only the owner (alpha) or the lead (lead) changes T1');
     assert.equal(error(policy.update(TASK, 'bravo', { type: 'bug' }, undefined, EMPTY)), 'only the owner (alpha) or the lead (lead) changes T1');
     assert.match(error(policy.update(TASK, 'lead', { title: 'x', priority: 1 }, undefined, EMPTY)), /asked: title/);
@@ -1044,12 +1062,12 @@ describe('RegisterPolicy.update', () => {
     assert.equal(error(policy.update(left, 'lead', { owner: 'yankee' }, undefined, EMPTY)), 'owner yankee is not a session on this team', 'an owner a write sets is a session');
     assert.equal(
       error(policy.update(left, 'lead', { title: 'x' }, undefined, EMPTY)),
-      'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares, ref on a task it does not own (asked: title)',
+      'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares, level, ref on a task it does not own (asked: title)',
     );
     assert.equal(error(policy.update(left, 'alpha', { ref: 'notes/new.md' }, undefined, EMPTY)), 'only the owner (zulu) or the lead (lead) changes T1');
     assert.equal(
       error(policy.update(TASK, 'lead', { ref: 'notes/new.md' }, undefined, EMPTY)),
-      'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares on a task it does not own (asked: ref)',
+      'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares, level on a task it does not own (asked: ref)',
       'an owner on the team keeps its own ref',
     );
   });
@@ -1059,7 +1077,7 @@ describe('RegisterPolicy.update', () => {
     const bravos = testTask({ id: 'T9', owner: 'bravo' });
     assert.deepEqual(tree.update(bravos, 'lead', { ref: 'gh:acme/app#7' }, undefined, EMPTY), { ok: true, value: { changes: { ref: 'gh:acme/app#7' }, note: null } });
     assert.equal(tree.update(bravos, 'lead', { ref: 'gh:acme/app#7', priority: 1 }, undefined, EMPTY).ok, true, 'beside the work order');
-    const refused = 'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares on a task it does not own (asked: ref)';
+    const refused = 'a leader may change only owner, priority, due, week, after, size, type, critical, pin, exempt, workClass, prepares, level on a task it does not own (asked: ref)';
     assert.equal(error(tree.update(bravos, 'lead', { ref: 'notes/plan.md' }, undefined, EMPTY)), refused, 'a ref that is no issue');
     const noted = testTask({ id: 'T9', owner: 'bravo', ref: 'notes/plan.md' });
     assert.deepEqual(tree.update(noted, 'lead', { ref: 'gh:acme/app#7' }, 'ref was: notes/plan.md', EMPTY), { ok: true, value: { changes: { ref: 'gh:acme/app#7' }, note: 'ref was: notes/plan.md' } }, 'a note ref gives way');
@@ -1094,7 +1112,7 @@ describe('RegisterPolicy.update', () => {
     assert.equal(policy.update(stale, 'alpha', { workClass: 'Roadmap' }, undefined, EMPTY).ok, true, 'one of the classes');
   });
 
-  it('matches a class in any case on update and keeps the configured spelling (GeneralA6/teamrig#845)', () => {
+  it('matches a class in any case on update and keeps the configured spelling (teamrig/teamrig#845)', () => {
     const verdict = policy.update(TASK, 'alpha', { workClass: 'ROADMAP' }, undefined, EMPTY);
     assert.deepEqual(verdict.ok ? verdict.value.changes : error(verdict), { workClass: 'Roadmap' });
   });
@@ -1258,7 +1276,7 @@ describe('RegisterPolicy.triage (T2086)', () => {
     assert.deepEqual(policy.triage(TASK, 'alpha', ROW, EMPTY), { ok: true, value: { changes: ROW, note: null } });
   });
 
-  it('matches a row class in any case and keeps the configured spelling (GeneralA6/teamrig#845)', () => {
+  it('matches a row class in any case and keeps the configured spelling (teamrig/teamrig#845)', () => {
     assert.deepEqual(policy.triage(TASK, 'alpha', { ...ROW, workClass: 'roadmap' }, EMPTY), { ok: true, value: { changes: ROW, note: null } });
   });
 
@@ -1381,7 +1399,7 @@ describe('RegisterPolicy, the GitHub import', () => {
     const team = testTask({ title: 'Fix login', ref: 'gh:acme/web#8' });
     assert.deepEqual(policy.importAdd('github', ISSUE, stateOf(team)), {
       ok: true,
-      value: { title: 'Fix login', description: null, owner: 'bravo', source: 'github', ref: 'gh:acme/web#7', priority: 1, due: null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null },
+      value: { title: 'Fix login', description: null, owner: 'bravo', source: 'github', ref: 'gh:acme/web#7', priority: 1, due: null, goals: [], noGoal: false, week: null, after: [], size: null, type: null, critical: false, pin: null, exempt: null, workClass: null, prepares: null, level: null },
     });
     assert.equal(error(policy.importAdd('github', ISSUE, stateOf(team, IMPORTED))), 'T2 already has ref gh:acme/web#7');
     assert.equal(error(policy.importAdd('github', { ...ISSUE, owner: 'octocat' }, EMPTY)), 'owner octocat is not a session on this team');
@@ -1655,6 +1673,29 @@ describe('RegisterPolicy.setStatus: the decision card', () => {
     });
   });
 
+  describe('the commit an approval card covers (T5900)', () => {
+    const commit = 'd136ce3d905545095d7e30dcba6454ad6e5038a8';
+    const ownerApproval: readonly WaitReason[] = [{ kind: 'approval', who: 'owner' }];
+    const approvalCard = { ...TEST_CARD, options: [] };
+    const refusal = "--commit names the commit owner approves, which the owner's proof signs: it goes only with a wait on owner's approval";
+
+    it("writes it on a wait on the owner's approval, keeps it while that holds, and drops it once not", () => {
+      const asked = set(TASK, { waits: ownerApproval, card: { ...approvalCard, commit } });
+      assert.deepEqual(asked.ok ? asked.value.card : undefined, { ...approvalCard, commit });
+      const waiting = testTask({ status: 'waiting', startedAt: TASK.startedAt, waits: ownerApproval, card: { ...approvalCard, commit } });
+      const again = set(waiting, { waits: ownerApproval, note: 'asked again' });
+      assert.deepEqual(again.ok ? again.value.card : undefined, { ...approvalCard, commit });
+      const toLead = set(waiting, { waits: [{ kind: 'approval', who: 'lead' }] });
+      assert.deepEqual(toLead.ok ? toLead.value.card : undefined, approvalCard, "a wait moved to the lead's approval drops it");
+    });
+
+    it("refuses it on the owner's decision, and on a lead's approval or decision", () => {
+      assert.equal(error(set(TASK, { waits: OWNER_DECISION, card: { ...TEST_OWNER_CARD, commit } })), refusal, "the owner's decision");
+      assert.equal(error(set(TASK, { waits: [{ kind: 'approval', who: 'lead' }], card: { ...approvalCard, commit } })), refusal, "the lead's approval");
+      assert.equal(error(set(TASK, { waits: [{ kind: 'decision', who: 'lead' }], card: { ...TEST_CARD, commit } })), refusal, "the lead's decision");
+    });
+  });
+
   it('takes the same card again only with a new note', () => {
     const relaxed = new RegisterPolicy(testConfig({ register: { requireNoteOn: [] } }));
     const again = (card: Partial<DecisionCard>) => relaxed.setStatus(ASKED, 'alpha', { status: 'waiting', waits: OWNER_DECISION, card }, CTX);
@@ -1676,7 +1717,6 @@ describe('RegisterPolicy.setStatus: the decision card', () => {
     const run = { path: step, sha256 };
     const audits = [{ path: step, sha256, by: 'gamma', at: '2030-01-08T09:00:00.000Z' }];
     const audited: Task = { ...TASK, audits };
-    const OWNER_APPROVAL: readonly WaitReason[] = [{ kind: 'approval', who: 'owner' }];
     const notOwner = "--run hands owner a hand step to run: it goes only with a wait on owner's decision or approval";
 
     it("writes the file on a card asking the owner's decision or approval, while an audit pins it at the sha256 read now", () => {
@@ -1816,6 +1856,15 @@ describe('RegisterPolicy.approve (T684)', () => {
     assert.match(error(tree.approve(bravos('lead'), 'alpha', 'approved', 'ok')), /T1 does not wait on alpha's approval \(approval:alpha\)/);
     const alphas = testTask({ status: 'waiting', waits: [{ kind: 'approval', who: 'alpha' }] });
     assert.equal(error(tree.approve(alphas, 'alpha', 'approved', 'ok')), "only the lead (lead) answers an approval of alpha's");
+  });
+
+  it("lets another session answer an approval of the answerer's own task, and no other's (T3448)", () => {
+    const team = new RegisterPolicy(testConfig({ sessions: ['lead', 'alpha', 'bravo', 'charlie'], github: { watcher: 'bravo' } }));
+    const bravos = testTask({ owner: 'bravo', status: 'waiting', waits: [{ kind: 'approval', who: 'charlie' }] });
+    assert.equal(team.approve(bravos, 'charlie', 'approved', 'its files are mine, fine').ok, true);
+    assert.match(error(team.approve(bravos, 'alpha', 'approved', 'ok')), /T1 does not wait on alpha's approval \(approval:alpha\)/);
+    const charlies = testTask({ owner: 'charlie', status: 'waiting', waits: [{ kind: 'approval', who: 'bravo' }] });
+    assert.equal(error(team.approve(charlies, 'bravo', 'approved', 'ok')), "only the lead (lead) answers an approval of charlie's");
   });
 
   it("lets only the parent team's lead answer a child team's lead, and not a member's wait (T1140)", () => {
@@ -2035,35 +2084,43 @@ describe('RegisterPolicy.decide: a Decided (T1366)', () => {
   const asking = testTask({ status: 'waiting', waits: [...OWNER_DECISION, { kind: 'approval', who: 'owner' }, peer, later, after] });
 
   it("drops the owner's waits and a waiting task's time waits, keeps the rest, the note trimmed", () => {
-    assert.deepEqual(policy.decide(asking, 'alpha', ' human: ship it '), { ok: true, value: { changes: {}, note: 'human: ship it', waits: [peer, after], decided: true } });
+    assert.deepEqual(policy.decide(asking, 'alpha', ' human: ship it ', 'off'), { ok: true, value: { changes: {}, note: 'human: ship it', waits: [peer, after], decided: true } });
     const alone = testTask({ status: 'waiting', waits: OWNER_DECISION });
-    assert.deepEqual(policy.decide(alone, 'alpha', 'go'), { ok: true, value: { changes: {}, note: 'go', waits: [], decided: true } });
+    assert.deepEqual(policy.decide(alone, 'alpha', 'go', 'off'), { ok: true, value: { changes: {}, note: 'go', waits: [], decided: true } });
   });
 
   it("keeps a verifying task's time and task waits, which say when its proof runs", () => {
     const proof = testTask({ status: 'verifying', waits: [{ kind: 'approval', who: 'owner' }, later, after] });
-    assert.deepEqual(policy.decide(proof, 'alpha', 'approved'), { ok: true, value: { changes: {}, note: 'approved', waits: [later, after], decided: true } });
+    assert.deepEqual(policy.decide(proof, 'alpha', 'approved', 'off'), { ok: true, value: { changes: {}, note: 'approved', waits: [later, after], decided: true } });
   });
 
   it('lets the owner of the task or a leader above it record one, no peer', () => {
-    assert.equal(error(policy.decide(asking, 'lead', 'go')), 'allowed');
-    assert.equal(error(policy.decide(asking, 'bravo', 'go')), 'only the owner (alpha) or the lead (lead) records a decision on T1');
+    assert.equal(error(policy.decide(asking, 'lead', 'go', 'off')), 'allowed');
+    assert.equal(error(policy.decide(asking, 'bravo', 'go', 'off')), 'only the owner (alpha) or the lead (lead) records a decision on T1');
     const tree = new RegisterPolicy(testConfig({ sessions: ['lead', 'alpha', 'bravo', 'charlie', 'delta'], leads: { alpha: ['bravo'], charlie: ['delta'] } }));
     const bravos = testTask({ owner: 'bravo', status: 'waiting', waits: OWNER_DECISION });
-    assert.equal(error(tree.decide(bravos, 'alpha', 'go')), 'allowed', 'its sub-lead');
-    assert.equal(error(tree.decide(bravos, 'charlie', 'go')), 'only the owner (bravo) or a leader above bravo (alpha or lead) records a decision on T1');
+    assert.equal(error(tree.decide(bravos, 'alpha', 'go', 'off')), 'allowed', 'its sub-lead');
+    assert.equal(error(tree.decide(bravos, 'charlie', 'go', 'off')), 'only the owner (bravo) or a leader above bravo (alpha or lead) records a decision on T1');
   });
 
   it("refuses a task that waits on no decision or approval of the owner's", () => {
     const refusal = 'T1 waits on no decision or approval of owner: only such a card is decided';
-    assert.equal(error(policy.decide(TASK, 'alpha', 'go')), refusal);
-    assert.equal(error(policy.decide(testTask({ status: 'waiting', waits: [peer, later] }), 'alpha', 'go')), refusal, "the lead's decision is no owner card");
+    assert.equal(error(policy.decide(TASK, 'alpha', 'go', 'off')), refusal);
+    assert.equal(error(policy.decide(testTask({ status: 'waiting', waits: [peer, later] }), 'alpha', 'go', 'off')), refusal, "the lead's decision is no owner card");
   });
 
   it('needs a note, checked like any other', () => {
-    assert.equal(error(policy.decide(asking, 'alpha', undefined)), 'a Decided needs --note: what owner decided');
-    assert.equal(error(policy.decide(asking, 'alpha', '  ')), 'a Decided needs --note: what owner decided');
-    assert.notEqual(error(policy.decide(asking, 'alpha', credentialUrl())), 'allowed');
+    assert.equal(error(policy.decide(asking, 'alpha', undefined, 'off')), 'a Decided needs --note: what owner decided');
+    assert.equal(error(policy.decide(asking, 'alpha', '  ', 'off')), 'a Decided needs --note: what owner decided');
+    assert.notEqual(error(policy.decide(asking, 'alpha', credentialUrl(), 'off')), 'allowed');
+  });
+
+  it("refuses a session's Decided once a key was enrolled, so only the owner's signed answer clears the gate (T5908 G2)", () => {
+    const owners = "so no session records a Decided on T1: the owner answers its card with owner decide, signed by the owner's key";
+    assert.equal(error(policy.decide(asking, 'alpha', 'go', 'on')), `the owner proof is on, ${owners}`);
+    assert.equal(error(policy.decide(asking, 'lead', 'go', 'turned-down')), `the owner proof is turned down, ${owners}`);
+    assert.equal(error(policy.decideFrom(asking, 'go', 'on')), `the owner proof is on, ${owners}`, 'the lead above too');
+    assert.equal(error(policy.decideFrom(asking, 'go', 'off')), 'allowed');
   });
 });
 
@@ -2290,6 +2347,32 @@ describe("RegisterPolicy.ownerDecide: the owner's proof goes on the Decided only
     assert.equal(error(policy.ownerDecide(task, optionOne, read, signedWith(beta))), "the owner's proof was signed on team beta, not alpha");
     assert.equal(error(policy.ownerDecide(task, optionOne, read, signedWith(withAct(ownerDecideAct('beta', 'T1', optionOne))))), "the owner's proof was signed for beta/T1, not alpha/T1");
     assert.equal(error(policy.ownerDecide(task, optionOne, read, signedWith(proof, 'beta'))), "the owner's proof was signed on team alpha, not beta");
+  });
+
+  it("refuses a proof signed for another commit than the approval card's, as cardDigest leaves the commit out (T5900)", () => {
+    const sha = 'a'.repeat(40);
+    const approval: DecisionCard = { ...TEST_OWNER_CARD, options: [], commit: sha };
+    const onApproval = testTask({ status: 'waiting', waits: OWNER_APPROVAL, card: approval });
+    const approve: OwnerAnswer = { kind: 'approve' };
+    const signed = (commit: string | null): OwnerProofRecord => ({
+      ...proof,
+      challenge: { ...proof.challenge, act: ownerDecideAct('alpha', 'T1', approve), cardDigest: cardDigest(approval), commit },
+    });
+    const kept = policy.ownerDecide(onApproval, approve, cardDigest(approval), signedWith(signed(sha)));
+    assert.ok(kept.ok, JSON.stringify(kept));
+    assert.equal(
+      error(policy.ownerDecide(onApproval, approve, cardDigest(approval), signedWith(signed('b'.repeat(40))))),
+      `the owner's proof was signed for commit ${'b'.repeat(40)}, not the card's ${sha}: answer T1 again and prove it`,
+    );
+    assert.equal(error(policy.ownerDecide(onApproval, approve, cardDigest(approval), signedWith(signed(null)))), `the owner's proof was signed for commit none, not the card's ${sha}: answer T1 again and prove it`);
+    assert.equal(error(policy.ownerDecide(task, optionOne, read, signedWith({ ...proof, challenge: { ...proof.challenge, commit: sha } }))), `the owner's proof was signed for commit ${sha}, not the card's none: answer T1 again and prove it`);
+  });
+
+  it("writes the owner's answer on the Decided, signed or not (T5900)", () => {
+    const signed = policy.ownerDecide(task, optionOne, read, signedWith(proof));
+    assert.deepEqual(signed.ok ? signed.value.answer : signed.error, optionOne);
+    const unsigned = policy.ownerDecide(task, optionOne, read);
+    assert.deepEqual(unsigned.ok ? unsigned.value.answer : unsigned.error, optionOne);
   });
 
   it('writes no proof when none is given', () => {

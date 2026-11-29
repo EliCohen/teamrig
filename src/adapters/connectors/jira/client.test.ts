@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { connectorDeps } from '../../../testing/adapter-deps.ts';
 import { FakeCredentials } from '../../../testing/fake-credentials.ts';
 import { FakeHttp } from '../../../testing/fake-http.ts';
+import type { JiraSignInMethod } from './config.ts';
+import { CLASSIC_SAVE_WARNING, TOKEN_SCOPES } from './sign-in.ts';
 import { JiraClient, RATE_LIMIT_JITTER_MS, RATE_LIMIT_MAX_WAIT_MS, RATE_LIMIT_RETRIES, type JiraAnswer } from './client.ts';
 
 const API = 'https://acme.atlassian.net/rest/api/3';
@@ -11,7 +13,22 @@ const CREDENTIAL = 'teamrig-jira-acme';
 const PAIR = 'someone@example.com:the-token';
 const HEADER = 'Basic c29tZW9uZUBleGFtcGxlLmNvbTp0aGUtdG9rZW4=';
 const SIGNED = { authorization: HEADER, accept: 'application/json' };
-const SAVE_LINE = `save the account's e-mail, a colon and its API token with save ${CREDENTIAL}`;
+const SAVE_LINE = `${CLASSIC_SAVE_WARNING}. To keep it, save the account's e-mail, a colon and its classic API token with save ${CREDENTIAL}`;
+/** The site's cloud id, read unsigned from its tenant info, and the gateway root a scoped token signs in at. */
+const CLOUD_ID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+const TENANT_INFO = 'https://acme.atlassian.net/_edge/tenant_info';
+const GATEWAY = `https://api.atlassian.com/ex/jira/${CLOUD_ID}/rest/api/3`;
+/** The granular scopes Atlassian's Jira v3 spec lists for the calls the connector signs, sorted, spelled out apart from the code. */
+const SCOPES = [
+  'read:application-role:jira', 'read:avatar:jira', 'read:comment.property:jira', 'read:comment:jira',
+  'read:field-configuration:jira', 'read:field.default-value:jira', 'read:field.option:jira', 'read:field:jira',
+  'read:group:jira', 'read:issue-details:jira', 'read:issue-meta:jira', 'read:issue-security-level:jira',
+  'read:issue.changelog:jira', 'read:issue.transition:jira', 'read:issue.vote:jira', 'read:issue:jira',
+  'read:project-role:jira', 'read:project:jira', 'read:status:jira', 'read:user:jira', 'write:attachment:jira',
+  'write:comment.property:jira', 'write:comment:jira', 'write:issue.property:jira', 'write:issue:jira',
+];
+const SCOPED_SAVE_LINE = `save the account's e-mail, a colon and a scoped API token with the scopes ${SCOPES.join(', ')} with save ${CREDENTIAL}`;
+const UNSIGNED = { accept: 'application/json' };
 
 /** A text the scanner knows as a secret, joined here so this file holds none. */
 function join(...parts: readonly string[]): string {
@@ -26,8 +43,11 @@ interface Kit {
   readonly waits: number[];
 }
 
-/** A client of site `acme` whose credential is saved, with waits recorded instead of slept; `jitter` as Math.random would give it. */
-function kit(jitter: number = 0): Kit {
+/**
+ * A client of site `acme` whose credential is saved, with waits recorded instead of slept; `jitter` as Math.random
+ * would give it. Signed in with a classic token unless `method` names another, so the requests go to the site's host.
+ */
+function kit(jitter: number = 0, method: JiraSignInMethod = 'classic-token'): Kit {
   const http = new FakeHttp();
   const credentials = new FakeCredentials().saves(CREDENTIAL, PAIR);
   const waits: number[] = [];
@@ -35,7 +55,7 @@ function kit(jitter: number = 0): Kit {
     waits.push(ms);
     return Promise.resolve();
   };
-  return { client: new JiraClient(http, credentials, connectorDeps().scanner, wait, () => jitter), http, credentials, waits };
+  return { client: new JiraClient(http, credentials, connectorDeps().scanner, wait, () => jitter, method), http, credentials, waits };
 }
 
 /** What a GET of `/thing` comes to when Jira answers it with `status` and `body`. */
@@ -53,7 +73,7 @@ describe('signing in to a Jira site', () => {
   it('sends the saved pair as a basic header, in base64', async () => {
     const { client, http, credentials } = kit();
     http.answers('GET', `${API}/myself`, 200, '{"accountId":"a1"}');
-    assert.deepEqual(await client.signIn('acme'), { kind: 'found', header: HEADER });
+    assert.deepEqual(await client.signIn('acme'), { kind: 'found', header: HEADER, root: API });
     assert.deepEqual(await client.get('acme', '/myself'), { kind: 'ok', body: { accountId: 'a1' } });
     assert.deepEqual(http.requests, [{ method: 'GET', url: `${API}/myself`, headers: SIGNED }]);
     assert.deepEqual(credentials.reads, [CREDENTIAL]);
@@ -71,7 +91,7 @@ describe('signing in to a Jira site', () => {
 
   it('says how to save the credential when the store holds none, and sends nothing', async () => {
     const http = new FakeHttp();
-    const client = new JiraClient(http, new FakeCredentials(), connectorDeps().scanner, () => Promise.resolve(), () => 0);
+    const client = new JiraClient(http, new FakeCredentials(), connectorDeps().scanner, () => Promise.resolve(), () => 0, 'classic-token');
     const reason = `the test store holds no credential ${CREDENTIAL}: ${SAVE_LINE}`;
     assert.deepEqual(await client.signIn('acme'), failed(reason));
     assert.deepEqual(await client.get('acme', '/myself'), failed(reason));
@@ -227,5 +247,74 @@ describe('a request Jira turns away for its rate limit', () => {
     assert.deepEqual(await client.get('acme', '/thing'), failed('Jira answered 500: Internal error'));
     assert.deepEqual(waits, [1000]);
     assert.equal(http.requests.length, 2);
+  });
+});
+
+describe('signing in with a scoped API token (T5922)', () => {
+  /** A scoped client of `acme` whose tenant info answers `status` and `body`. */
+  function scoped(status: number = 200, body: string = JSON.stringify({ cloudId: CLOUD_ID })): Kit {
+    const made = kit(0, 'scoped-token');
+    made.http.answers('GET', TENANT_INFO, status, body);
+    return made;
+  }
+
+  const unread = (why: string): JiraAnswer => failed(`the site's cloud id, which a scoped token signs in by, could not be read from its _edge/tenant_info: ${why}`);
+
+  it("reads the site's cloud id unsigned, then sends every request to Atlassian's gateway by it", async () => {
+    const { client, http } = scoped();
+    http.answers('GET', `${GATEWAY}/myself`, 200, '{"accountId":"a1"}').answers('POST', `${GATEWAY}/search/jql`, 200, '{}');
+    assert.deepEqual(await client.signIn('acme'), { kind: 'found', header: HEADER, root: GATEWAY });
+    assert.deepEqual(await client.get('acme', '/myself'), { kind: 'ok', body: { accountId: 'a1' } });
+    assert.deepEqual(await client.post('acme', '/search/jql', {}), { kind: 'ok', body: {} });
+    assert.deepEqual(http.requests.map((request) => [request.url, request.headers]), [
+      [TENANT_INFO, UNSIGNED],
+      [`${GATEWAY}/myself`, SIGNED],
+      [`${GATEWAY}/search/jql`, { ...SIGNED, 'content-type': 'application/json' }],
+    ]);
+  });
+
+  it('asks for the cloud id before the token goes anywhere, and once a run', async () => {
+    const { client, http } = scoped();
+    http.answers('GET', `${GATEWAY}/a`, 200, '{}');
+    await Promise.all([client.get('acme', '/a'), client.get('acme', '/a')]);
+    assert.equal(http.requests.filter((request) => request.url === TENANT_INFO).length, 1);
+    assert.equal(http.requests[0]?.headers?.['authorization'], undefined);
+  });
+
+  it('sends nothing signed when the cloud id cannot be read, and says which part failed', async () => {
+    const cases: readonly [Kit, JiraAnswer][] = [
+      [scoped(404), unread('Jira answered 404: check that acme is the site\'s name')],
+      [scoped(503), unread('Jira answered 503')],
+      [scoped(302), unread('Jira answered 302')],
+      [scoped(200, '{}'), unread('the answer holds no cloud id')],
+      [scoped(200, '<html>'), unread('the answer holds no cloud id')],
+      [scoped(200, JSON.stringify({ cloudId: 'evil.example/x' })), unread('the answer holds no cloud id')],
+      [scoped(200, JSON.stringify({ cloudId: 7 })), unread('the answer holds no cloud id')],
+    ];
+    for (const [{ client, http }, reason] of cases) {
+      assert.deepEqual(await client.get('acme', '/myself'), reason);
+      assert.deepEqual(http.requests.map((request) => request.url), [TENANT_INFO]);
+    }
+    const down = kit(0, 'scoped-token');
+    down.http.failsOn('GET', TENANT_INFO, 'the server could not be reached (ECONNREFUSED)');
+    assert.deepEqual(await down.client.signIn('acme'), unread('Jira gave no answer: the server could not be reached (ECONNREFUSED)'));
+  });
+
+  it('says to save a scoped token, naming each scope it needs', async () => {
+    assert.deepEqual(TOKEN_SCOPES, SCOPES);
+    assert.ok(TOKEN_SCOPES.every((scope) => scope.endsWith(':jira')), 'a scoped token takes only granular scopes');
+    const http = new FakeHttp();
+    const client = new JiraClient(http, new FakeCredentials(), connectorDeps().scanner, () => Promise.resolve(), () => 0, 'scoped-token');
+    assert.deepEqual(await client.signIn('acme'), failed(`the test store holds no credential ${CREDENTIAL}: ${SCOPED_SAVE_LINE}`));
+    assert.deepEqual(http.requests, []);
+  });
+
+  it('names the classic setting on a refused sign-in, and the scopes on a 403', async () => {
+    const { client, http } = scoped();
+    http.answers('GET', `${GATEWAY}/a`, 401).answers('GET', `${GATEWAY}/b`, 403, '{"errorMessages":["scope does not match"]}').answers('GET', `${GATEWAY}/c`, 403);
+    assert.deepEqual(await client.get('acme', '/a'), failed(`Jira refused the sign-in (401): the API token saved as ${CREDENTIAL} may have expired, or be a classic token, which signs in only with connectors.jira.signIn classic-token; ${SCOPED_SAVE_LINE}`));
+    const lacks = 'Jira answered 403: the scoped token or its account may lack a right this needs (the token\'s scopes: ' + SCOPES.join(', ') + ')';
+    assert.deepEqual(await client.get('acme', '/b'), failed(`${lacks}: scope does not match`));
+    assert.deepEqual(await client.get('acme', '/c'), failed(lacks));
   });
 });

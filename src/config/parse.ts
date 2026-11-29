@@ -5,6 +5,7 @@ import { CHANGE_SOURCE_IDS, isChangeSourceId } from '../changes/ids.ts';
 import { deployTargetsOf } from '../delivery/targets.ts';
 import { ADDRESS_PATTERN, splitAddress } from '../core/address.ts';
 import { isRecord, type JsonRecord } from '../core/guards.ts';
+import { isHomePath } from './home-path.ts';
 import { isReservedName, NAME_PATTERN, NAME_RULE, RESERVED_NAMES } from '../core/ids.ts';
 import { isMinuteInSpan, parseUtcDeadline, utcMinuteOf } from '../core/time.ts';
 import { TimeZone } from '../core/zone.ts';
@@ -22,6 +23,7 @@ import {
   DEFAULT_BUDGET,
   DEFAULT_BURST,
   DEFAULT_RUSH,
+  DEFAULT_REPLIES,
   DEFAULT_COMMITS,
   DEFAULT_CONTEXT_FILES,
   DEFAULT_FREEZES,
@@ -44,6 +46,7 @@ import {
   DEFAULT_MEETING_NOTICES,
   DEFAULT_LOOPS,
   DEFAULT_MERGE_REMOTE,
+  DEFAULT_MERGE_CHECKS,
   DEFAULT_MESSAGES,
   DEFAULT_HEADROOM,
   DEFAULT_IDLE,
@@ -175,10 +178,12 @@ import {
   type BurstConfig,
   type BranchesConfig,
   type RushConfig,
+  type RepliesConfig,
   type DeliveryConfig,
   type DeliveryRepoConfig,
   type QueueConfig,
   type MergeConfig,
+  type MergeChecks,
   type DeployConfig,
   type DeployCheckConfig,
   type CommitsConfig,
@@ -398,11 +403,16 @@ function readLeads(read: ConfigReader, raw: JsonRecord, sessions: readonly strin
   return Object.fromEntries(leads);
 }
 
+/** Whether `text` is one line naming a path in full: absolute, or from the home folder (`~/…`, `expandConfigHomePaths`). */
+function isFullPathLine(text: string): boolean {
+  return !/[\r\n]/.test(text) && (ABSOLUTE_PATH.test(text) || isHomePath(text));
+}
+
 /** A folder named in full, on one line: a relative one would turn on whichever folder a command runs in. */
-const isAbsoluteFolder: Check<string> = (text) => (/[\r\n]/.test(text) || !ABSOLUTE_PATH.test(text) ? 'expected an absolute folder path on one line' : undefined);
+const isAbsoluteFolder: Check<string> = (text) => (isFullPathLine(text) ? undefined : 'expected an absolute folder path, or one from ~/, on one line');
 
 /** A file named in full, on one line: a hook reads it from whichever folder its session runs in. */
-const isAbsoluteFile: Check<string> = (text) => (/[\r\n]/.test(text) || !ABSOLUTE_PATH.test(text) ? 'expected an absolute file path on one line' : undefined);
+const isAbsoluteFile: Check<string> = (text) => (isFullPathLine(text) ? undefined : 'expected an absolute file path, or one from ~/, on one line');
 
 /** The owner gate `typed` names, as `ownerGates` spells it, case aside; undefined when it names none. */
 function ownerGateNamed(typed: string, ownerGates: readonly string[]): string | undefined {
@@ -667,6 +677,22 @@ export function parseConfig(raw: JsonRecord, above?: AccountBudget): ConfigParse
         (value, itemPath) => parseReviewPath(read, value, itemPath),
         CONFIG_LIMITS.reviewPaths.maxItems,
       ),
+      lowRiskPaths: read.stringList(
+        pushGuard,
+        'lowRiskPaths',
+        'pushGuard',
+        DEFAULT_PUSH_GUARD.lowRiskPaths,
+        shortLine(CONFIG_LIMITS.lowRiskPaths.maxLength),
+        CONFIG_LIMITS.lowRiskPaths.maxItems,
+      ),
+      sensitivePaths: read.stringList(
+        pushGuard,
+        'sensitivePaths',
+        'pushGuard',
+        DEFAULT_PUSH_GUARD.sensitivePaths,
+        shortLine(CONFIG_LIMITS.sensitivePaths.maxLength),
+        CONFIG_LIMITS.sensitivePaths.maxItems,
+      ),
     },
     packageGuard: parsePackageGuard(read, read.section(raw, 'packageGuard', '')),
     commitGuard: { skipHooks: parseSkipHooks(read, read.section(raw, 'commitGuard', '')) },
@@ -713,6 +739,7 @@ export function parseConfig(raw: JsonRecord, above?: AccountBudget): ConfigParse
     hiring: parseHiring(read, read.section(raw, 'hiring', '')),
     burst: parseBurst(read, read.section(raw, 'burst', '')),
     rush: parseRush(read, read.section(raw, 'rush', '')),
+    replies: parseReplies(read, read.section(raw, 'replies', '')),
     open: parseOpen(read, read.section(raw, 'open', ''), sessions),
     statusLine: parseStatusLine(read, read.section(raw, 'statusLine', '')),
     focus: parseFocus(read, read.section(raw, 'focus', '')),
@@ -1440,7 +1467,15 @@ function parseMerge(read: ConfigReader, raw: unknown, path: string): MergeConfig
   }
   const command = read.stringListItem(entry['command'], `${path}.command`, HOOK_ARGV_MAX_ITEMS);
   const remote = read.string(entry, 'remote', path, DEFAULT_MERGE_REMOTE, isRemoteName);
-  return command === undefined ? undefined : { command, remote };
+  const checks = read.string(entry, 'checks', path, DEFAULT_MERGE_CHECKS, oneOf(MERGE_CHECKS));
+  return command === undefined ? undefined : { command, remote, checks: isMergeChecks(checks) ? checks : DEFAULT_MERGE_CHECKS };
+}
+
+/** The values `merge.checks` takes. */
+const MERGE_CHECKS: readonly MergeChecks[] = ['full', 'changed'];
+
+function isMergeChecks(value: string): value is MergeChecks {
+  return MERGE_CHECKS.some((checks) => checks === value);
 }
 
 /** A git remote's name, as `git remote add` takes it; it never starts with `-`, so git cannot read it as an option. */
@@ -1903,14 +1938,16 @@ function parseExec(read: ConfigReader, raw: JsonRecord): ExecConfig {
 }
 
 /**
- * `ui`: a bad path is dropped, so `teamrig ui` starts the released UI rather than a file nobody named; a bad mode
- * keeps the default, the UI in the terminal it is run in.
+ * Why `ui.path` is no longer read (T5129): `teamrig ui` starts only the released UI, held to its pin, so no config key
+ * makes it run a script of its own; the configuration page says the same.
  */
+export const UI_PATH_DROPPED = 'teamrig ui starts only the released UI; run a UI build of your own with npm run ui:dev in teamrig-pane';
+
+/** `ui`: a bad mode keeps the default, the UI in the terminal it is run in; `path`, which it replaced, is reported until deleted. */
 function parseUi(read: ConfigReader, raw: JsonRecord): UiConfig {
+  read.dropped(raw, 'path', 'ui', UI_PATH_DROPPED);
   const named = read.string(raw, 'mode', 'ui', DEFAULT_UI.mode, oneOf(UI_MODES));
-  const mode = isUiMode(named) ? named : DEFAULT_UI.mode;
-  const path = read.optionalString(raw, 'path', 'ui', isAbsoluteFile);
-  return path === undefined ? { mode } : { mode, path };
+  return { mode: isUiMode(named) ? named : DEFAULT_UI.mode };
 }
 
 /** A pin's key id: the name the adapter gives the key, one word, so a challenge names it plainly. */
@@ -2517,6 +2554,15 @@ function parseBurst(read: ConfigReader, raw: JsonRecord): BurstConfig {
 /** `rush`: when a rush pokes an idle tab. */
 function parseRush(read: ConfigReader, raw: JsonRecord): RushConfig {
   return { pokeAfterMinutes: read.integer(raw, 'pokeAfterMinutes', 'rush', DEFAULT_RUSH.pokeAfterMinutes, CONFIG_LIMITS.rushPokeAfterMinutes) };
+}
+
+/** `replies`: how many hours each kind of thread may wait for an answer of ours. */
+function parseReplies(read: ConfigReader, raw: JsonRecord): RepliesConfig {
+  const path = 'replies.targetHours';
+  const hours = read.section(raw, 'targetHours', 'replies');
+  const target = (kind: keyof RepliesConfig['targetHours']): number =>
+    read.integer(hours, kind, path, DEFAULT_REPLIES.targetHours[kind], CONFIG_LIMITS.repliesTargetHours);
+  return { targetHours: { security: target('security'), bug: target('bug'), pull: target('pull'), comment: target('comment'), feature: target('feature') } };
 }
 
 function parsePaths(read: ConfigReader, raw: JsonRecord): PathsConfig {

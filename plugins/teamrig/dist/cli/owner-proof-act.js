@@ -31,9 +31,26 @@ export async function proveOwnerAct(runtime, paths, config, state, act) {
         graceMs: NONCE_GRACE_MS,
     });
     const { proof } = config.owner;
+    // stderr, so the command's own result line on stdout stays the only one there.
+    const show = (shown) => {
+        for (const line of shownActLines(shown, proof.ttlSeconds))
+            runtime.out.stderr(line);
+    };
     // The act id is proveAct's own random UUID: a proof record refuses any other form, which runtime.newId need not give.
-    const deps = { state, adapter: runtime.ownerProof(proof.adapter), ledger, clock: runtime.clock, ttlSeconds: proof.ttlSeconds };
+    const deps = { state, adapter: runtime.ownerProof(proof.adapter), ledger, clock: runtime.clock, ttlSeconds: proof.ttlSeconds, show };
     return proveAct(deps, { binding: { ...act, hostId } });
+}
+/**
+ * What the owner reads just before the key's prompt (T4758 C6). The prompt itself is not known to name the act, so a
+ * prompt the owner did not start here is one to decline.
+ */
+export function shownActLines(shown, ttlSeconds) {
+    return [
+        `the owner's key is asked to sign: teamrig ${shown.act.join(' ')}`,
+        ...(shown.commit === null ? [] : [`  commit ${shown.commit}`]),
+        `  code ${shown.code}, signable for ${ttlSeconds} s`,
+        '  decline any key prompt you did not start here',
+    ];
 }
 const TURNED_DOWN = {
     'no-pins': 'a key was enrolled but owner.proof.pins holds none now',

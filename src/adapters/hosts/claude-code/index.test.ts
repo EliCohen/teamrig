@@ -21,15 +21,19 @@ describe('the Claude Code adapter', () => {
     assert.equal(apiVersionNotice(declaration.apiVersion, API_VERSION), undefined);
   });
 
+  it("declares a repository's instruction files at any depth, its own folder and a plugin's manifest folder anywhere as the paths that change a session (T3448)", () => {
+    assert.deepEqual(declaration.repoGlobs, ['CLAUDE.md', 'CLAUDE.local.md', '**/.claude/**', '**/.claude-plugin/**']);
+  });
+
   it("declares the mark of an agent's run, and the variables that say which session it is and where it started", () => {
     assert.deepEqual(declaration.sessionVariables, { marks: ['CLAUDECODE'], identity: ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR'] });
   });
 
-  it('supports every host feature but the two it says it lacks', () => {
+  it('supports every host feature but the three it says it lacks', () => {
     const lacking = featuresOf('host')
       .filter((row) => declaration.manifest[row.id].kind !== 'supported')
       .map((row) => row.id);
-    assert.deepEqual(lacking, ['budget.tuning', 'errors.kinds']);
+    assert.deepEqual(lacking, ['hooks.sandbox-writer', 'budget.tuning', 'errors.kinds']);
   });
 
   it('says tuning is not built, and which kinds of error have no rule of their own yet', () => {

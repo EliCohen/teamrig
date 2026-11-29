@@ -1,3 +1,4 @@
+import { refusalOf } from "../ports/host/index.js";
 /** The fix a failed guard's refusal names: the same as the fail-closed runner's for a guard that crashed. */
 const FAILED_FIX = 'update the teamrig plugin and restart the session; if that does not clear it, tell your lead.';
 /**
@@ -16,12 +17,20 @@ function joined(texts, separator) {
     const present = texts.filter((text) => text !== undefined && text !== '');
     return present.length === 0 ? undefined : present.join(separator);
 }
-/** The combined verdict: every refusal's reason when any refuses, else every allow's reason when any allows. */
+/**
+ * The combined verdict: every refusal's reason when any refuses, else the first rewrite (T6012), else every allow's
+ * reason when any allows. A refusal beats a rewrite, so a call any guard refuses never runs in a new form; a second
+ * rewrite is dropped, as the call can run in only one form.
+ */
 function verdictOf(replies) {
     const verdicts = replies.flatMap(({ verdict }) => (verdict === undefined ? [] : [verdict]));
-    const refusals = verdicts.flatMap((verdict) => (verdict.kind === 'allow' ? [] : [verdict.reason]));
+    const refusals = verdicts.flatMap((verdict) => refusalOf(verdict)?.reason ?? []);
     if (refusals.length > 0) {
         return { kind: 'deny', reason: refusals.join('\n') };
+    }
+    const rewrite = verdicts.find((verdict) => verdict.kind === 'rewrite');
+    if (rewrite !== undefined) {
+        return rewrite;
     }
     if (verdicts.length === 0) {
         return undefined;

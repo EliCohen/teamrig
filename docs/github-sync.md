@@ -196,28 +196,65 @@ says so and no default applies, so only a rule the team wrote lets anyone in. `c
 An anonymous or hidden reporter is always kept out, and so is an issue whose edit history could not be read whole: a
 fact the import cannot read never lets an issue in. A wrong `trust` key is refused and reads as nothing inside, never
 as the wider default. The preview says what the rule did with one `TRUST` line per reason and a `REPORTER` line for
-each reporter it let in, marking `NEW` those no `--yes` took yet:
+each reporter it let in, marking `NEW` those no `--yes` took yet. The issues whose history could not be read share
+one line, each distinct failure shown once with its count, at most three:
 
 ```text
 TRUST acme/eng: 2 let in, the reporter matches inside (accountType atlassian): jira:ENG-1 jira:ENG-2
 TRUST acme/eng: 1 kept out, the reporter matches never (accounts): jira:ENG-3
+TRUST acme/eng: 3 kept out, its edit history could not be read whole (Jira answered 500 x2; a page past the cap x1): jira:ENG-4 jira:ENG-5 jira:ENG-6
 REPORTER acme/eng: 5b10a2844c20165700ede21g (Dana Reporter) let in 2 issue(s), NEW since the last --yes
 ```
 
 `teamrig issue sync --yes` takes the reporters it lists, so the next preview marks only reporters who are new since.
 
-Another tracker's import reads only the team's issues by default: those assigned to the signed-in account or to a
-person `connectors.jira.people` names, and those carrying a label of `sync.scope.labels` (`teamrig`) or the accept
-label. The issues of the team's active tasks there are always read, so a narrower scope never closes a task. A
-`SCOPE` line counts the issues the tracker gave outside the scope. `sync.maxOpen` (200) caps the open tasks one
-tracker's import holds and `sync.maxNewPerSync` (50) the adds of one run; past either, a `CAPPED` line says how many
-wait for a later run. To read every open issue of a project, as before, set `"sync": { "scope": { "all": true } }`.
+Every import, GitHub's and each other tracker's, makes tasks only of the team's issues by default: those assigned to
+one of the team's people (on GitHub the logins `github.owners` maps, on Jira the accounts `connectors.jira.people`
+names, else the signed-in account), and those carrying a label of `sync.scope.labels` (`teamrig`) or the accept label.
+GitHub still reads its whole open list, as before, since answer clocks, claims, security and mentions need every
+issue; the scope cuts only what becomes a task. The issues of the team's active tasks there are always kept, so a
+narrower scope never closes a task. A `SCOPE` line counts the issues the tracker gave outside the scope, which were
+dropped, and until a person takes a place's scope, another says what it reads and the key that reads every open
+issue. `sync.maxOpen` (200) caps the open tasks one tracker's import holds and
+`sync.maxNewPerSync` (50) the adds of one run, across its repositories or projects; past either, a `CAPPED` line says
+how many wait for a later run. To import every open issue, as before, set `"sync": { "scope": { "all": true } }`.
 
 A person takes each place's scope: an automatic run (`--auto`) adds no task at a place whose scope is new or wider
 than the one last taken, says `HELD` with how many issues wait, and gives the lead one inbox line per scope; the
 held place's tasks still change and close. `teamrig issue sync` shows what would come in, and `teamrig issue sync
 --yes` takes the scope, after which automatic runs add again. A scope the same or narrower passes on its own. So a
 team upgrading, or widening `sync.scope`, runs `--yes` once.
+
+### Signing in to Jira
+
+`connectors.jira.signIn` picks how a site is signed in to; either way the credential is saved as
+`teamrig-jira-<site>`, the account's e-mail, a colon and the token, and a run with none says the command that saves
+it.
+
+- `scoped-token` (the default, and what a value teamrig does not know reads as): a scoped API token, made at
+  [id.atlassian.com/manage-profile/security/api-tokens](https://id.atlassian.com/manage-profile/security/api-tokens)
+  for the app Jira. Atlassian offers such a token only granular scopes, and one needs every scope each endpoint the
+  connector signs lists, so tick these 25: `read:application-role:jira`, `read:avatar:jira`,
+  `read:comment.property:jira`, `read:comment:jira`, `read:field-configuration:jira`, `read:field.default-value:jira`,
+  `read:field.option:jira`, `read:field:jira`, `read:group:jira`, `read:issue-details:jira`, `read:issue-meta:jira`,
+  `read:issue-security-level:jira`, `read:issue.changelog:jira`, `read:issue.transition:jira`,
+  `read:issue.vote:jira`, `read:issue:jira`, `read:project-role:jira`, `read:project:jira`, `read:status:jira`,
+  `read:user:jira`, `write:attachment:jira` (Jira's create-issue endpoint lists it), `write:comment.property:jira`,
+  `write:comment:jira`, `write:issue.property:jira` and `write:issue:jira`. The five `write:` scopes serve only
+  teamrig's writes to Jira (opening, editing, commenting on, labelling, assigning or closing an issue): a site teamrig
+  only syncs from (`teamrig issue sync`) gets the 20 `read:` scopes alone. A scoped token signs in only at Atlassian's
+  gateway, so teamrig first reads the site's cloud id, unsigned, from `https://<site>.atlassian.net/_edge/tenant_info`,
+  then sends each signed request to `https://api.atlassian.com/ex/jira/<cloud id>/rest/api/3`. A `401` says the token
+  may have expired or be a classic one; a `403` names the scopes.
+- `classic-token`: a classic API token, sent to the site's own host. It has no scopes, so the line that says how to
+  save it starts with a warning, and so does every run's `ACCESS` line:
+
+```text
+ACCESS acme: read with the classic API token saved as teamrig-jira-acme. Signed in with a classic (unscoped) Atlassian token: it can do anything your account can. A scoped token or OAuth limits it to this connector's scopes.
+```
+
+A team that saved a classic token before `signIn` existed signs in as `scoped-token` now and gets a `401` naming the
+key: set `"signIn": "classic-token"` to keep it, or save a scoped token instead.
 
 ## Then it runs on its own
 
@@ -273,6 +310,11 @@ while it lasts; the first run on a repository only notes what is there.
   pull request, its author and when to answer it by. A ref a task already holds gets no second task. A run with
   `--yes` or `--auto` writes it (`PULL TASKS <repo>: 1 added`); the dry run prints the `ADD` line it would write. The
   status push names such a task `PULL`, not `UNLISTED`, while its pull request is open; set it done once you answered.
+- That watcher may approve a pull request's head alone, and teamrig's own ship merge takes that approval, only when
+  every path the branch changes is one of `pushGuard.lowRiskPaths` (docs text and pictures by default, never test code, which runs on the host; a team adds its own
+  feature folders) and none of `pushGuard.sensitivePaths`, the generic review paths or `pushGuard.reviewPaths`. Any
+  other path, a new one too, waits for the security reviewer's approval of that head. This holds for every task the
+  watcher owns: its own changes as well as outside pull requests.
 - With `github.activity` on, the same news also goes to the owner of the task holding the pull request or an issue
   of the same repository it closes (a `Fixes #12` link GitHub knows), whatever its branch or author, and to each
   session following it (`teamrig follow`). Such a copy never wakes.
@@ -390,7 +432,7 @@ submitted; a draft waits on nobody until it is marked ready for review. The targ
 - `teamrig stats` shows the W your GitHub-linked tasks used on its `GITHUB` line. That number stays in teamrig:
   nothing is posted to GitHub.
 
-The clocks live in `state/connectors/github/clocks.json` in the team's folder. Reading them costs no GitHub call: `check` reads
+The clocks live in `state/replies.json` in the team's folder, one row per thread naming its tracker; a clocks file an older teamrig kept is read until the next sync writes it. Reading them costs no GitHub call: `check` reads
 what the last sync kept.
 
 `"probeSeconds": 0` turns the automatic sync off, and stops a running watch at its next round. `TEAMRIG_GITHUB=off`
@@ -540,6 +582,15 @@ head read, so a push between the read and the write makes GitHub refuse it. `--h
 request rebased onto a newer base after the approval keeps it when its commits are the approved head's, the same in
 number, order and patch, and a `CARRIED` line says so; a head with any other change, a merge commit, or commits
 GitHub cannot show whole needs its own approval.
+
+The answerer (`github.watcher`, else the intake role's holder, else the lead) needs no leader's approval on its own
+task when the pull request is low-risk: at its live head (no carry over a rebase), both commands read every path the
+head's commits change and clear it alone when each matches `pushGuard.lowRiskPaths` (docs text and pictures by
+default) and none is sensitive (`pushGuard.sensitivePaths`, a generic review path, a `pushGuard.reviewPaths` entry or
+a host's own instruction or settings files), printing a `CLEARED` line. A sensitive head needs the security
+reviewer's approval naming the full head, and the refusal says whom to ask; a head GitHub cannot show whole, or with
+an empty or merge commit, is refused. Unlike teamrig's own ship merge, no session's open branch is read for an
+overlap: an outside pull request that touches one costs that session a rebase, not a safety gate.
 
 ```sh
 teamrig pr approve acme/web#12 --head d00d5eed1234567890abcdef1234567890abcdef --check   # every gate, nothing written

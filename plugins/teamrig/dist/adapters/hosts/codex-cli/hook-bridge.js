@@ -1,4 +1,4 @@
-import { HOOK_EVENTS, isRecord, observedPermission, recordField, stringField, } from "../../../plugin-api/index.js";
+import { HOOK_EVENTS, isRecord, observedPermission, refusalOf, recordField, stringField, } from "../../../plugin-api/index.js";
 /**
  * Codex CLI's name for each moment teamrig knows and Codex 0.170.0 fires (`codex-rs/protocol/src/hooks.rs`). The four
  * it lacks (a failed tool call, a failed stop, a form and its answer) are never called, so they map to nothing.
@@ -104,25 +104,41 @@ function parsed(raw) {
         return undefined;
     }
 }
-function reasonOf(verdict) {
-    const reason = verdict.reason.trim();
+/** Codex refuses an approval reply holding `updatedInput`, so a rewrite there is refused rather than run unchanged. */
+const NO_REWRITE_ON_APPROVAL = "Codex's approval prompt cannot run teamrig's rewritten call; run the call again so its hook rewrites it.";
+/** The reason of a verdict's refusal, never blank; undefined for an allow, a rewrite and no verdict. */
+function refusalReasonOf(verdict) {
+    const refusal = refusalOf(verdict);
+    if (refusal === undefined) {
+        return undefined;
+    }
+    const reason = refusal.reason.trim();
     return reason === '' ? UNEXPLAINED : reason;
-}
-/** The refusal in a verdict, or undefined for an allow and for no verdict. */
-function refusalOf(verdict) {
-    return verdict === undefined || verdict.kind === 'allow' ? undefined : reasonOf(verdict);
 }
 /**
  * A verdict on a tool call, where Codex reads it. Before the call Codex has no plain allow: it reads one as a broken
- * reply, so an allow is left to Codex's own approval. On the approval prompt an allow is plain, with no rewrite.
+ * reply, so an allow is left to Codex's own approval, while an allow carrying `updatedInput` runs the rewritten call
+ * (T6012). On the approval prompt an allow is plain, and a rewrite is refused: Codex takes no input there.
  */
 function permissionOf(on, verdict) {
-    const refusal = refusalOf(verdict);
+    const refusal = refusalReasonOf(verdict);
     if (on === 'tool-start') {
-        return refusal === undefined ? {} : { permissionDecision: 'deny', permissionDecisionReason: refusal };
+        if (refusal !== undefined) {
+            return { permissionDecision: 'deny', permissionDecisionReason: refusal };
+        }
+        return verdict?.kind === 'rewrite'
+            ? {
+                permissionDecision: 'allow',
+                ...(verdict.reason === undefined ? {} : { permissionDecisionReason: verdict.reason }),
+                updatedInput: verdict.input,
+            }
+            : {};
     }
     if (on === 'permission-prompt' && verdict !== undefined) {
-        return { decision: refusal === undefined ? { behavior: 'allow' } : { behavior: 'deny', message: refusal } };
+        if (refusal !== undefined) {
+            return { decision: { behavior: 'deny', message: refusal } };
+        }
+        return { decision: verdict.kind === 'rewrite' ? { behavior: 'deny', message: NO_REWRITE_ON_APPROVAL } : { behavior: 'allow' } };
     }
     return {};
 }
@@ -137,7 +153,7 @@ function specificOf(on, reply) {
  * compaction; a hook stops one with `continue: false` (`hooks_src_events_compact.rs`).
  */
 function topOf(on, reply) {
-    const refusal = refusalOf(reply.verdict);
+    const refusal = refusalReasonOf(reply.verdict);
     return {
         ...(refusal !== undefined && on === 'compact-start' ? { continue: false, stopReason: refusal } : {}),
         ...(refusal !== undefined && BLOCKED_AT_TOP.has(on) ? { decision: 'block', reason: refusal } : {}),
@@ -173,5 +189,7 @@ export function hookBridge(shape) {
         // Codex CLI turns its own tab title off by a config key (`tui.terminal_title`, `config_src_types.rs`), not an
         // environment switch, and its hook output has no title field, so there is no switch to name here.
         titleSwitch: undefined,
+        // PreToolUse runs the call with the `updatedInput` an allow carries (Codex's output parser; reply.test.ts models it).
+        inputRewrite: true,
     };
 }

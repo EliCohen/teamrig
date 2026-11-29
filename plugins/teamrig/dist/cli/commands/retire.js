@@ -93,7 +93,7 @@ export async function retire(args, runtime) {
         if (!plan.ok) {
             throw new RefusedError(plan.problem);
         }
-        checkedNextConfig(plan.value.config);
+        checkedNextConfig(plan.value.config, runtime.userHome);
         const what = describeRetire(plan.value, roster);
         if (skipped > 0) {
             runtime.out.stdout(`NOTE ${skipped} damaged or newer line(s) in ${log.path} were skipped, so a hired session may show as set up with the team`);

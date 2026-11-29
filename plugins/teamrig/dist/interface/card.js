@@ -9,6 +9,7 @@ export function servedCard(served, id, card) {
         gate: served.plainOrNull(id, 'card.gate', card.gate ?? null),
         run: served.plainOrNull(id, 'card.run', card.run ?? null),
         affects: served.plainOrNull(id, 'card.affects', card.affects ?? null),
+        commit: card.commit ?? null,
         security: card.security === true,
     };
 }

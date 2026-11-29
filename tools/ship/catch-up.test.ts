@@ -51,6 +51,8 @@ function fakeGit(fixture: Fixture = {}): { git: (...args: string[]) => string; c
     'rev-parse --abbrev-ref HEAD': fixture.checkedOut ?? HEAD,
     'status --porcelain': fixture.status ?? '',
     [`merge-base ${SHA} ${TIP}`]: BASE,
+    // Main holds none of the head's commits: it is stacked on no parent.
+    [`cherry ${TIP} ${SHA} ${BASE}`]: `+ ${SHA}`,
     [diff(BASE, SHA)]: DIFF_AT_BASE,
     'rebase --abort': '',
     'rev-parse HEAD': REBASED,
@@ -179,8 +181,8 @@ test("a main edit within git's 3 context lines of the change changes its own dif
 test('regenerationFor makes teamrig\'s version files and dist again only for exactly that list (T2988)', () => {
   assert.equal(regenerationFor(listedPaths(TEAMRIG_REGENERATION)), TEAMRIG_REGENERATION);
   assert.equal(regenerationFor([...listedPaths(TEAMRIG_REGENERATION)].reverse()), TEAMRIG_REGENERATION);
-  assert.equal(regenerationFor(profileFor(readProfiles(), 'GeneralA6/teamrig').regenerated), TEAMRIG_REGENERATION, 'the shipped repos.json');
-  assert.equal(regenerationFor(profileFor(readProfiles(), 'GeneralA6/teamrig-pane').regenerated), null, 'teamrig-pane raises its plugin.json by hand');
+  assert.equal(regenerationFor(profileFor(readProfiles(), 'teamrig/teamrig').regenerated), TEAMRIG_REGENERATION, 'the shipped repos.json');
+  assert.equal(regenerationFor(profileFor(readProfiles(), 'teamrig/teamrig-pane').regenerated), null, 'teamrig-pane raises its plugin.json by hand');
   assert.equal(regenerationFor([]), null);
   assert.equal(regenerationFor(['plugins/teamrig/dist/', 'src/core/version.ts']), null);
 });
@@ -458,6 +460,50 @@ test('a release manifest set beside a raise follows the raise made again, before
   assert.equal(readFileSync(join(dir, RELEASE), 'utf8'), release('0.2.1'));
 });
 
+/**
+ * plugin.json at `version`, with its version and repository lines four lines apart, so git replays a change to one on
+ * a main that changed the other.
+ */
+const manifest = (version: string, repository: string, description = 'd'): string =>
+  `{\n  "version": "${version}",\n  "name": "teamrig",\n  "description": "${description}",\n  "author": "a",\n  "license": "l",\n  "repository": "${repository}"\n}\n`;
+const OLD_URL = 'https://example.com/old/teamrig';
+const NEW_URL = 'https://example.com/new/teamrig';
+
+/**
+ * main, from a base whose plugin.json is `manifest`, moved to 0.2.0 with `mainDescription`; the change edits its
+ * repository URL alone, then raises to 0.1.1 (T5869).
+ */
+function repositoryChange(t: { after: (fn: () => void) => void }, mainDescription = 'd') {
+  const repo = teamrigRepo(t);
+  const { git, commitFiles, build } = repo;
+  const base = commitFiles({ [PLUGIN]: manifest('0.1.0', OLD_URL) }, 'plugin: describe it');
+  commitFiles(MAIN_WORK, 'main: its own work');
+  commitFiles({ [PLUGIN]: manifest('0.2.0', OLD_URL, mainDescription), [KIT]: "export const KIT_VERSION = '0.2.0';\n" }, 'plugin: version 0.2.0');
+  build();
+  const tip = commitFiles({}, 'build: rebuild the plugin dist');
+  git('push', '-q', 'origin', 'main');
+  git('switch', '-q', '--create', HEAD, base);
+  commitFiles({ [PLUGIN]: manifest('0.1.0', NEW_URL) }, 'plugin: the repository moved (T9)');
+  const sha = commitFiles({ [PLUGIN]: manifest('0.1.1', NEW_URL), [KIT]: "export const KIT_VERSION = '0.1.1';\n" }, 'plugin: version 0.1.1 (T9)');
+  git('push', '-q', 'origin', HEAD);
+  return catchUpOf(repo, { base, tip, sha });
+}
+
+test('a commit that edits plugin.json beyond its version is replayed as work and kept through the raise made again (T5869)', (t) => {
+  const { git, dir, tip, request, deps } = repositoryChange(t);
+  const caught = catchUp(deps, request);
+  assert.equal(caught.kind, 'rebased', reasonOf(caught));
+  assert.deepEqual(git('log', '--format=%s', `${tip}..HEAD`).split('\n'), ['plugin: version 0.2.1 (T9)', 'plugin: the repository moved (T9)']);
+  assert.equal(readFileSync(join(dir, PLUGIN), 'utf8'), manifest('0.2.1', NEW_URL));
+  assert.equal(git('status', '--porcelain'), '');
+});
+
+test("a plugin.json edit that replays cleanly but reads otherwise on main's tip is refused, the repo dir back on the head (T5869)", (t) => {
+  const { git, request, deps, sha } = repositoryChange(t, 'main describes it');
+  assert.match(reasonOf(catchUp(deps, request)), /its work in plugins\/teamrig\/\.claude-plugin\/plugin\.json reads otherwise when replayed onto that tip: rebase it by hand/);
+  assertRestored(git, sha);
+});
+
 test('a work commit that conflicts with main is aborted and refused, the repo dir back on the head (T2988)', (t) => {
   const { git, request, deps, sha } = movedPast(t, { work: { 'src/a.ts': 'export const a = 2;\n' }, mainWork: { 'src/a.ts': 'export const a = 3;\n' } });
   assert.match(reasonOf(catchUp(deps, request)), /, and replaying its commit [0-9a-f]{9} onto that tip conflicts: rebase it by hand, ship it again with its plan \(ship\.ts <dir> <plan\.json> --merge\)/);
@@ -528,4 +574,80 @@ test('another merge landing the same version while the catch-up push runs its ga
   assert.equal(readFileSync(join(dir, PLUGIN), 'utf8'), '{\n  "name": "teamrig",\n  "version": "0.2.2"\n}\n');
   assert.equal(readFileSync(join(dir, KIT), 'utf8'), "export const KIT_VERSION = '0.2.2';\n");
   assert.equal(git('ls-remote', '--heads', 'origin', `refs/heads/${HEAD}`).split('\t')[0], git('rev-parse', 'HEAD'));
+});
+
+type Files = Readonly<Record<string, string>>;
+
+/**
+ * A head stacked on a parent branch (t8-parent, cut from the base) that rebase-merged first (T3343): main holds the
+ * parent's work under new shas, at its own raise 0.2.1. The head carries the parent's commits under the old shas, its
+ * raise to 0.1.1 and dist, then its own work and its raise to 0.1.2. `parentWork` is the parent's, a commit each;
+ * `landedWork` what main lands of it (the same by default); `ownWork` the head's own.
+ */
+function stackedOnLanded(t: { after: (fn: () => void) => void }, options: { parentWork?: readonly Files[]; landedWork?: readonly Files[]; ownWork?: readonly Files[] } = {}) {
+  const parentWork = options.parentWork ?? [{ 'src/a.ts': 'export const a = 2;\n' }];
+  const repo = teamrigRepo(t);
+  const { git, commitFiles, raise } = repo;
+  const base = git('rev-parse', 'HEAD');
+  commitFiles({ 'src/b.ts': 'export const b = 1;\n' }, 'main: its own work');
+  raise('0.2.0', 'plugin: version 0.2.0, b arrives');
+  git('switch', '-q', '--create', 't8-parent', base);
+  parentWork.forEach((files, at) => commitFiles(files, `a: the parent's work ${at + 1} (T8)`));
+  raise('0.1.1', 'plugin: version 0.1.1, a changes (T8)');
+  git('switch', '-q', '--create', HEAD);
+  (options.ownWork ?? [{ 'src/c.ts': 'export const c = 1;\n' }]).forEach((files, at) => commitFiles(files, `c: c arrives ${at + 1} (T9)`));
+  const sha = raise('0.1.2', 'plugin: version 0.1.2, c arrives (T9)');
+  git('push', '-q', 'origin', HEAD);
+  git('switch', '-q', 'main');
+  (options.landedWork ?? parentWork).forEach((files, at) => commitFiles(files, `a: the parent's work ${at + 1} (T8)`));
+  const tip = raise('0.2.1', 'plugin: version 0.2.1, a changes (T8)');
+  git('push', '-q', 'origin', 'main');
+  git('switch', '-q', HEAD);
+  const logs: string[] = [];
+  const request: CatchUpRequest = { head: HEAD, tip, main: 'main', regenerated: listedPaths(TEAMRIG_REGENERATION) };
+  const deps: CatchUpDeps = { git, log: (line) => logs.push(line), readText: (path) => readFileSync(join(repo.dir, path), 'utf8'), writeText: (path, text) => writeFileSync(join(repo.dir, path), text), build: repo.build };
+  return { ...repo, base, tip, sha, request, deps, logs };
+}
+
+test("a head stacked on a parent that merged first replays only its own work from the parent's tip, raised above main's (T3343)", (t) => {
+  const { git, tip, request, deps, logs } = stackedOnLanded(t);
+  assert.equal(reasonOf(catchUp(deps, request)), '');
+  assert.deepEqual(git('log', '--format=%s', `${tip}..HEAD`).split('\n'), ['build: rebuild the plugin dist', 'plugin: version 0.2.2, c arrives (T9)', 'c: c arrives 1 (T9)']);
+  assert.equal(git('show', 'HEAD:src/c.ts'), 'export const c = 1;');
+  assert.ok(logs.some((line) => /^t9-change is stacked on a parent main holds already \([0-9a-f]{9}(?:, [0-9a-f]{9})*\): its own commits after [0-9a-f]{9} are caught up$/.test(line)), logs.join('\n'));
+});
+
+test("a stacked head in a repo that makes nothing again is rebased from the parent's tip, its own diff read from there (T3343)", (t) => {
+  const { git, commitFiles } = teamrigRepo(t);
+  const base = git('rev-parse', 'HEAD');
+  commitFiles({ 'src/b.ts': 'export const b = 1;\n' }, 'main: its own work');
+  git('switch', '-q', '--create', HEAD, base);
+  commitFiles({ 'src/a.ts': 'export const a = 2;\n' }, "a: the parent's work (T8)");
+  const sha = commitFiles({ 'src/c.ts': 'export const c = 1;\n' }, 'c: c arrives (T9)');
+  git('push', '-q', 'origin', HEAD);
+  git('switch', '-q', 'main');
+  const tip = commitFiles({ 'src/a.ts': 'export const a = 2;\n' }, "a: the parent's work (T8)");
+  git('push', '-q', 'origin', 'main');
+  git('switch', '-q', HEAD);
+  const deps: CatchUpDeps = { git, log: () => undefined, readText: () => '', writeText: () => undefined, build: () => undefined };
+  const caught = catchUp(deps, { head: HEAD, tip, main: 'main', regenerated: [] });
+  assert.equal(reasonOf(caught), '');
+  assert.deepEqual(git('log', '--format=%s', `${tip}..HEAD`).split('\n'), ['c: c arrives (T9)']);
+  assert.notEqual(git('rev-parse', 'HEAD'), sha);
+});
+
+test("a stacked head with a commit main holds after its own work is refused, untouched (T3343)", (t) => {
+  const late = { 'src/d.ts': 'export const d = 1;\n' };
+  const { git, request, deps, sha } = stackedOnLanded(t, { ownWork: [{ 'src/c.ts': 'export const c = 1;\n' }, late], landedWork: [{ 'src/a.ts': 'export const a = 2;\n' }, late] });
+  assert.match(reasonOf(catchUp(deps, request)), /, and its commit [0-9a-f]{9} is on main already but follows the branch's own work: rebase it by hand, push it under a new name and merge that$/);
+  assertRestored(git, sha);
+});
+
+test('a head stacked on a parent amended before it merged is refused at the amended commit, untouched (T3343)', (t) => {
+  const { git, request, deps, sha } = stackedOnLanded(t, {
+    parentWork: [{ 'src/a.ts': 'export const a = 2;\n' }, { 'src/e.ts': 'export const e = 1;\n' }],
+    landedWork: [{ 'src/a.ts': 'export const a = 2;\n' }, { 'src/e.ts': 'export const e = 2;\n' }],
+  });
+  assert.match(reasonOf(catchUp(deps, request)), /, and replaying its commit [0-9a-f]{9} onto that tip conflicts: rebase it by hand/);
+  assertRestored(git, sha);
 });

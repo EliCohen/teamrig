@@ -1,6 +1,6 @@
 # Hooks and permissions
 
-The plugin's `hooks/hooks.json` registers thirty Claude Code hooks, one row each below however many events a hook runs on, and one mod ([the /teamrig command](#the-mod-the-teamrig-command), [the refresh's /clear](#the-mod-the-refreshs-clear), [the reload after an install](#the-mod-the-reload-after-an-install), [the wake on urgent work](#the-mod-the-wake-on-urgent-work), [the update notice](#the-mod-the-update-notice)). Each runs
+The plugin's `hooks/hooks.json` registers thirty-one Claude Code hooks, one row each below however many events a hook runs on, and one mod ([the /teamrig command](#the-mod-the-teamrig-command), [the refresh's /clear](#the-mod-the-refreshs-clear), [the reload after an install](#the-mod-the-reload-after-an-install), [the wake on urgent work](#the-mod-the-wake-on-urgent-work), [the update notice](#the-mod-the-update-notice)). Each runs
 `node <plugin>/dist/cli/main.js hook <name>` with a 15 second timeout (`hook refresh-wake` 30, `hook tool-end` 5); the `PreToolUse` guards that can refuse a call run `node <plugin>/dist/cli/guard-main.js hook <name>`, those of one tool call together as `hook guards <name> ...` in one process, with the allows and the picker guard of a shell line (one run on a shell line, not four), which blocks the call when the guard [cannot answer](#a-guard-that-cannot-answer). The `PostToolUse` hooks of one tool call run together too, as `hook after <name> ...` in one `main.js` process (one run after a shell line, not three), each answering as it does alone; `hook tool-end` stays its own process on every call. A hook waiting on a file lock another tab holds gives up 3 seconds before its time limit (a guard: before its runner's 12 seconds), even under a longer `lock.waitMs`, so it still answers. Outside a project tied to a team (no `$TEAMRIG_TEAM` and no `.teamrig.json`)
 they all stay silent, but `hook restore-track` and `hook tool-end` still record the session ([the restore tracker](#every-session-the-restore-tracker)) and `hook missing-cli` still answers a shell that [no longer finds the bare command](#after-a-shell-call-the-cli-by-its-path).
 Each hook line names the host it runs in with `--host <id>` after the hook's name (`hook stop --host claude-code`), so a team mixing hosts loads each session's own ports. A host whose hook JSON does not name its event (Antigravity's) also passes `--host-event <Event>`, as in `hook stop --host antigravity-cli --host-event Stop`. The `Flags: none.` lines below count neither: every command takes `--host`, and `--host-event` is the host's, not the hook's.
@@ -23,6 +23,7 @@ When the team's `hosts` does not list the host a hook line names (a team made af
 | `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook service-role-guard` | Refuses a session's `teamrig roles grant` or `revoke` (the owner runs it from their own terminal), and refuses a session's own write of `serviceRoles` in the team config ([the service-role guard](#before-a-write-or-a-shell-command-the-service-role-guard)) |
 | `PreToolUse` on `Bash` and `PowerShell` | `hook readonly-allow` | With `readonlyShell.enabled`, lets a line whose every command provably only reads run without a permission prompt ([the read-only allow](#before-a-shell-command-the-read-only-allow)) |
 | `PreToolUse` on `Bash` | `hook route-allow` | With `prompts.hookAsks: refuse` (the default) and `prompts.routeAllow` on, lets a line that runs one of the session's own jobs (`teamrig merge`, `deploy`, `exec request`, `worktree remove`, `pr approve` or `pr merge` at the head your leader approved, a teamrig command that only reads, a `git commit` with its hooks), alone or piped into one read-only filter, run with no permission check, once every teamrig guard passed it ([No teamrig hook asks a person](#no-teamrig-hook-asks-a-person)); with `prompts.routeAllow` on, whatever asks say, lets a service role's holder run the role's `teamrig issue close` or `issue migrate --yes` from its own tab, up to a daily cap, or a queued ship or merge of its own task branch with the team's ship tool ([the service-role allow](#before-a-shell-command-the-service-role-allow)) |
+| `PreToolUse` on `Bash` and `PowerShell` | `hook sandbox-writer` | In a set only, after every other hook of the set answered and none refused: on a host that runs a rewritten call, for a session whose sandbox is `read-only` or `workspace-write`, runs the model's one plain `teamrig` line (a register or inbox command, its caller's own `--session` only) outside the sandbox as the session the hook proved, keeps what it printed under the call's id, and rewrites the call to `teamrig result <id>`, which only reads it; any other `teamrig` line, or a call with no id, is refused, and a line that runs no `teamrig` passes |
 | `PreToolUse` on `AskUserQuestion` and `Bash` | `hook picker-guard` | With `pickerGuard.enabled` (on unless a team sets it false), refuses the question picker to every session and helper, to the lead in and outside the owner's daily meeting, to a sub-team's lead, and to a session in its own meeting with the owner, with the reason to decide it if it is the session's own, else record it on its task and go on, and a session's Bash `cd` compound Claude Code would hold on a permission prompt, quoting its form to rerun, or saying to drop the `cd` when it has none ([the picker guard](#before-a-question-the-picker-guard)) |
 | `PermissionRequest` | `hook prompt-refuse` | With `prompts.hookAsks: refuse` (the default), answers each permission prompt Claude Code is about to raise but the question picker's and plan mode's exit, per case: a line that runs a sanctioned route or provably only reads runs, a line with a rerun form is refused quoting it, anything else is refused with the reason to record the step for the owner and go on, and a teamrig command's refusal also names the route form or synced allow rule it takes ([No teamrig hook asks a person](#no-teamrig-hook-asks-a-person)) |
 | `PreToolUse` on `SendMessage` | `hook cold-send` | Holds once a message that would wake an idle session cold; with `open.idle.mode` on, turns a message to a session teamrig closed into its urgent line; during the daily meeting, holds every message to the lead but a CRITICAL one, and during a booked or on-the-spot meeting every message to the session met |
@@ -352,7 +353,7 @@ the guard cannot read (`--script-shell=node`, or a variable) is refused as a dou
 What to do: push your own branch and merge through a pull request, or write the push out plainly so the guard
 can read it. Never route around a refusal; report it to the lead. On Windows a Git Bash drive folder (`cd /c/work`,
 `git -C /c/work`) is read as `C:\work`. The guard reads chains, subshells, nested shells,
-wrappers and git aliases (an `env -S` string and an alias value split by env's and git's own rules, a CR a plain
+wrappers (`su -c`, `flock`, `find -exec`, `trap`, `entr`, `systemd-run` and the like included) and git aliases (an `env -S` string and an alias value split by env's and git's own rules, a CR a plain
 space in both) and the command `teamrig queue` or `teamrig test` runs after its `--` (a word only known when it runs
 before that `--` leaves where the command starts unread, so the guard asks), but it does not see a push inside a
 script or program the command runs, `gh pr merge`,
@@ -937,7 +938,9 @@ host.hooks-file` names them). A session that rewrote one would turn every guard 
 Write, Edit, MultiEdit or NotebookEdit call, `hook install-guard` refuses one whose file reaches a guarded place by any
 spelling (an 8.3 short name, trailing dots, a Git Bash drive, a link); before a Bash or PowerShell call, one whose line
 names a guarded place at all, its reads too, since a shell line's writes cannot be told from its reads. The kit's
-`teams/` folder and the Read tool stay open. The reason: "teamrig install guard: this Write writes
+`teams/` folder and the Read tool stay open. A Windows data stream (`current.json:s`) counts as the file it is on, so
+a word that only holds a colon, such as `--note "done: <kit home>/teams/t/x.md"`, passes; a device or share path
+that names a guarded part is refused, as no spelling check holds it to one file. The reason: "teamrig install guard: this Write writes
 <kit home>/current.json. the teamrig install (<kit home>) is what every session's guards run from, so only teamrig
 writes it: run `teamrig` from PATH, whose install and upgrade write it. Read it with the Read tool; do not retry this
 or route around it: the lead takes the change." For a hook file the writer is `teamrig setup hooks`.
@@ -1981,7 +1984,9 @@ is older and kept; `teamrig kit use <old>` moves to it.`` Each change goes to `r
 <new>: current`, or `kit: refused: <reason>` when the copy does not match its list. After `teamrig kit use <version>`
 pinned an older one, the start keeps the newer copy but moves nothing, logs `kit: <new> kept; current pinned at
 <old>`, and says so at every start: `teamrig pinned at <old>; <new> is installed; teamrig kit use --latest moves to
-it.`
+it.` A start that finds its kept copy damaged (a file or the integrity list changed since it was copied) copies it
+again and always logs it, adding `; a damaged kept copy was copied again: <why>` to the line, or `kit: <version>
+current; a damaged kept copy was copied again: <why>` when current stays as it was.
 
 The first failure of an expiry in a team's tab also pages the owner, once per expiry: one line naming the tab and the
 time on its team's clock, posted to the chat webhook of the tab's team or the first team above it that names one,
@@ -2076,7 +2081,7 @@ thread and blocks the call (exit 2) when the guard:
 
 The runner runs nothing but a hook: its words must be exactly `hook <name>`, or `hook guards <name> ...` naming each
 hook once, all of them hooks that can run in a set (the eight guards before `cold-send` above, `picker-guard`,
-`readonly-allow` and `route-allow`), and any other
+`readonly-allow`, `route-allow` and `sandbox-writer`), and any other
 (`guard-main.js owner next ...`, `guard-main.js exec approve ...`) exits 2, saying "teamrig blocked this run", before
 the CLI loads, so the guard entry is no second way into the CLI's commands.
 
@@ -2085,7 +2090,9 @@ started its own Node.js and loaded the CLI again: a shell line ran four `PreTool
 answers as the host combines separate hooks: any guard's refusal refuses the call, with every refusing guard's
 reason; else any allow; and every guard's notes are kept. A guard of the set that throws refuses the call, naming it
 (`its <name> guard crashed (...)`), whatever the others said; `picker-guard`, `readonly-allow` and `route-allow`
-print nothing on an error when they run alone, so in a set their throw is no answer and the others decide. The 12
+print nothing on an error when they run alone, so in a set their throw is no answer and the others decide.
+`sandbox-writer` answers last, only once every other guard answered and none refused, so it never runs a line another
+guard would stop; its throw refuses the call. The 12
 seconds are the set's, and its block line names every hook in it (`its guards push-guard, ... and route-allow gave
 no answer within 12 s`). A hooks file written by an earlier teamrig, with a line per guard, still runs.
 

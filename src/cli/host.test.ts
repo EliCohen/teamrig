@@ -8,7 +8,7 @@ import { DEFAULT_SECRET_PATHS } from '../secret-guard/paths.ts';
 import { secretRulesOf } from '../secret-guard/rules.ts';
 import { codexUserHooks } from '../adapters/hosts/codex-cli/user-hooks.ts';
 import { bareHost } from '../testing/bare-host.ts';
-import { HOOKS_ONLY_HOST, hostNaming, hostReadingLines, hostRunning, hostStarting, NO_PATHS_HOST, SHIPPED_HOST, shippedHost, testPaths, UNKNOWN_PLACES_HOST } from '../testing/host.ts';
+import { HOOKS_ONLY_HOST, hostNaming, hostReadingLines, hostRunning, hostStarting, NO_PATHS_HOST, SHIPPED_HOST, SHIPPED_REPO_GLOBS, shippedHost, UNKNOWN_PLACES_HOST } from '../testing/host.ts';
 import { quietWorld } from '../testing/quiet-world.ts';
 import { shippedModels } from '../testing/shipped-models.ts';
 import { shippedSteps } from '../testing/shipped-steps.ts';
@@ -34,6 +34,7 @@ import {
   pathsIfKnown,
   pathsOf,
   hookFilePlacesOf,
+  repoGlobsOf,
   secretFilesOf,
   sessionCommandLinesOf,
   sessionProcessCheckOf,
@@ -280,6 +281,22 @@ const RUNNING_HOSTS: readonly (readonly [string, HostSource])[] = [
   ['a host naming its own files', OWN_FILES_HOST],
 ];
 
+describe('repoGlobsOf', () => {
+  it("gives the shipped host's declared repository globs (T3448)", () => {
+    assert.deepEqual(repoGlobsOf(quietWorld()), SHIPPED_REPO_GLOBS);
+  });
+
+  it('gives every shipped host its declaration names, each glob once, even from a host whose folders are not known', () => {
+    const shippedHosts = {
+      shipped: shippedHost(SHIPPED_HOST, SHIPPED_REPO_GLOBS),
+      'no-paths': shippedHost(NO_PATHS_HOST, ['AGENT.md', '**/.claude/**']),
+      bare: shippedHost(bare),
+    };
+    assert.deepEqual(repoGlobsOf({ shippedHosts }), [...SHIPPED_REPO_GLOBS, 'AGENT.md']);
+    assert.deepEqual(repoGlobsOf({ shippedHosts: {} }), []);
+  });
+});
+
 describe('secretFilesOf', () => {
   it('gives the secret guard the files of every shipped host, whatever host the run works in', () => {
     const { shippedHosts, platform } = quietWorld();
@@ -319,7 +336,7 @@ describe('secretFilesOf', () => {
       seen.push(given);
       return BARE;
     };
-    secretFilesOf({ host: watching, shippedHosts: { watching: { ports: watching, sessionVariables: { marks: [], identity: [] } } }, env: { RUN: 'one' }, platform: 'darwin' });
+    secretFilesOf({ host: watching, shippedHosts: { watching: { ports: watching, sessionVariables: { marks: [], identity: [] }, repoGlobs: [] } }, env: { RUN: 'one' }, platform: 'darwin' });
     assert.deepEqual(seen, [
       { env: { RUN: 'one' }, platform: 'darwin' },
       { env: { RUN: 'one' }, platform: 'darwin' },
@@ -517,7 +534,7 @@ describe('childEnvOf', () => {
   });
 
   it("parks the marks a shipped host declares while its session launcher is not built, and keeps its declared names from a child (T5188)", () => {
-    const unbuilt = { ports: bare, sessionVariables: { marks: ['UNBUILT_AGENT'], identity: ['UNBUILT_SESSION'] } };
+    const unbuilt = { ports: bare, sessionVariables: { marks: ['UNBUILT_AGENT'], identity: ['UNBUILT_SESSION'] }, repoGlobs: [] };
     const { session, parked } = childEnvOf({ host: bare, shippedHosts: { unbuilt }, env: {}, platform: 'linux' });
     assert.deepEqual([session, parked], [['UNBUILT_AGENT', 'UNBUILT_SESSION'], ['UNBUILT_AGENT']]);
   });

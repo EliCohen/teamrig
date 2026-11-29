@@ -198,11 +198,11 @@ async function leadConfig(args, runtime, what) {
 async function saveConflicts(args, runtime, kit, change, what, done) {
     await configLockOf(runtime, kit, change.config).run(async (writer) => {
         const current = await configFileJson(runtime, kit.load.path);
-        if (!isDeepStrictEqual(checkedNextConfig(current).ruleConflicts, change.config.ruleConflicts)) {
+        if (!isDeepStrictEqual(checkedNextConfig(current, runtime.userHome).ruleConflicts, change.config.ruleConflicts)) {
             throw new RefusedError(`the team's kept local rules changed while this ran; run \`${KIT_NAME} rules\` again`);
         }
         const json = { ...current, ruleConflicts: change.conflicts };
-        checkedNextConfig(json);
+        checkedNextConfig(json, runtime.userHome);
         if (!args.switches.has('yes')) {
             runtime.out.stdout(`PREVIEW ${what}; nothing written (add --yes to write)`);
             return;

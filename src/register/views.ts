@@ -4,6 +4,7 @@ import { cardLines } from './card.ts';
 import { isTaskPrep, type ItemType, type RegisterEvent, type TaskPrep } from './events.ts';
 import { shortSha256, type HandStepAudit, type RunFiles } from './hand-step.ts';
 import { itemTypeOf } from './item-types.ts';
+import { isFeature } from './feature.ts';
 import type { ApprovalAnswer, Task } from './fold.ts';
 import { ACTIVE_STATUSES, GITHUB_SOURCE, priorityText, type TaskStatus } from './model.ts';
 import { isUntriaged, type Leaders } from './park.ts';
@@ -106,7 +107,8 @@ function rowHead(task: Task, team: string | undefined, tree: TaskTree): string[]
   const type = itemTypeOf(task);
   const typed = type === 'task' ? [] : [task.critical ? `critical ${type}` : type];
   const pinned = task.pin === null ? [] : ['pinned'];
-  const parts = [`${taskLabel(task, team)} ${task.status}`, ...rankParts(task, tree), priorityText(task.priority), ...pinned, ...typed, `owner ${task.owner}`];
+  const level = task.level === null ? [] : [task.level];
+  const parts = [`${taskLabel(task, team)} ${task.status}`, ...rankParts(task, tree), priorityText(task.priority), ...pinned, ...level, ...typed, `owner ${task.owner}`];
   const inherited = tree.effectiveDue(task.id);
   if (inherited !== undefined && inherited.from !== null) {
     parts.push(`due ${showStored(inherited.due, tree.zone)} (from ${inherited.from})`);
@@ -345,7 +347,7 @@ function changeText(name: string, value: unknown, zone: TimeZone): string {
   if (name === 'size') {
     return typeof value === 'number' ? sizeText(value) : 'none';
   }
-  if (name === 'workClass') {
+  if (name === 'workClass' || name === 'level') {
     return typeof value === 'string' ? value : 'none';
   }
   if (name === 'prepares') {
@@ -390,6 +392,7 @@ export function formatEvent(event: RegisterEvent, zone: TimeZone): string {
         task.exempt === null ? undefined : `exempt=${task.exempt}`,
         task.workClass === null ? undefined : `workClass=${task.workClass}`,
         task.prepares === null ? undefined : `prepares=${prepText(task.prepares)}`,
+        task.level === null ? undefined : `level=${task.level}`,
       ]
         .filter((part) => part !== undefined)
         .join(' ');
@@ -452,8 +455,23 @@ function historyLines(events: readonly RegisterEvent[], zone: TimeZone, all: boo
 }
 
 /**
- * `show`: the task line, its description (what and why, its later lines indented two spaces), its status details,
- * its files, then its history; `tree` reads the task line as {@link formatTask} does, and `extras.sizeCost` words its
+ * `parts: 1 of 3 finished: T2 done, T3 open, T4 in-progress`: a feature's parts, the tasks it is planned after, in
+ * that order, each with its status, read from this register or another of the tree; one no register holds is
+ * `finished`, as only a compaction retires a task, and only a finished one. `parts: none yet` before the first.
+ */
+export function featurePartsText(task: Task, tree: TaskTree): string {
+  if (task.after.length === 0) {
+    return 'parts: none yet';
+  }
+  const statuses = task.after.map((id) => ({ id, status: (tree.task(id) ?? tree.elsewhereOf(id)?.task)?.status }));
+  const finished = statuses.filter(({ status }) => status === undefined || !ACTIVE_STATUSES.includes(status)).length;
+  const each = statuses.map(({ id, status }) => `${id} ${status ?? 'finished'}`);
+  return `parts: ${finished} of ${statuses.length} finished: ${each.join(', ')}`;
+}
+
+/**
+ * `show`: the task line, its description (what and why, its later lines indented two spaces), a feature's parts
+ * ({@link featurePartsText}), its status details, its files, then its history; `tree` reads the task line as {@link formatTask} does, and `extras.sizeCost` words its
  * size's cost beside the percent.
  */
 export function formatTaskDetail(task: Task, events: readonly RegisterEvent[], tree: TaskTree, extras: DetailExtras): string {
@@ -464,6 +482,9 @@ export function formatTaskDetail(task: Task, events: readonly RegisterEvent[], t
   }
   if (task.ref !== null) {
     lines.push(`ref: ${task.ref}`);
+  }
+  if (isFeature(task)) {
+    lines.push(featurePartsText(task, tree));
   }
   if (task.pin !== null) {
     lines.push(`pinned by ${task.pin}: above every other task of ${task.owner}`);

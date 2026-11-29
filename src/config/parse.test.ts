@@ -1,11 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { DEFAULT_BUDGET, DEFAULT_BURST, DEFAULT_RUSH, DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_FREEZES, DEFAULT_COMMITS, DEFAULT_FOCUS, DEFAULT_ISSUE_FIELDS, DEFAULT_QUEUE, DEFAULT_HIRING, DEFAULT_IDLE, DEFAULT_OPEN, DEFAULT_PERMISSIONS, DEFAULT_REFRESH, DEFAULT_REGISTER, DEFAULT_STATUS_LINE, DEFAULT_WAKE, DEFAULT_STABLE_PERIODS, DEFAULT_MEETING, DEFAULT_BRANCHES, DEFAULT_SYNC, DEFAULT_OWNER } from './defaults.ts';
+import { DEFAULT_BUDGET, DEFAULT_BURST, DEFAULT_RUSH, DEFAULT_REPLIES,DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_FREEZES, DEFAULT_COMMITS, DEFAULT_FOCUS, DEFAULT_ISSUE_FIELDS, DEFAULT_QUEUE, DEFAULT_HIRING, DEFAULT_IDLE, DEFAULT_OPEN, DEFAULT_PERMISSIONS, DEFAULT_REFRESH, DEFAULT_REGISTER, DEFAULT_STATUS_LINE, DEFAULT_WAKE, DEFAULT_STABLE_PERIODS, DEFAULT_MEETING, DEFAULT_BRANCHES, DEFAULT_SYNC, DEFAULT_OWNER, DEFAULT_LOW_RISK_PATHS, DEFAULT_SENSITIVE_PATHS } from './defaults.ts';
 import { HIRE_CAP_DROPPED, IDLE_RETIRE_DROPPED, LARGE_WINDOW_DROPPED } from './migrate.ts';
 import { ADAPTER_ID } from '../plugin-api/index.ts';
 import { CONNECTOR_LIMITS, GITHUB_LABEL_MAX_LENGTH } from './limits.ts';
-import { parseConfig } from './parse.ts';
+import { parseConfig, UI_PATH_DROPPED } from './parse.ts';
 import { CONFIG_VERSION, type AccountBudget, type BudgetConfig } from './types.ts';
 import type { ConfigIssue } from './reader.ts';
 import { shortRsaPublicKey } from '../testing/short-rsa-key.ts';
@@ -193,8 +193,8 @@ describe('parseConfig', () => {
     assert.deepEqual(
       issues.map((issue) => `${issue.path}: ${issue.message}`),
       [
-        'launch.alpha.project: expected an absolute folder path on one line (got "projects/app")',
-        'launch.bravo.project: expected an absolute folder path on one line (got "/srv/app\\n/srv/web")',
+        'launch.alpha.project: expected an absolute folder path, or one from ~/, on one line (got "projects/app")',
+        'launch.bravo.project: expected an absolute folder path, or one from ~/, on one line (got "/srv/app\\n/srv/web")',
       ],
     );
     assert.deepEqual(config.launch, { alpha: { model: 'opus' }, bravo: {} });
@@ -351,17 +351,13 @@ describe('parseConfig', () => {
     assert.deepEqual(paths(parseConfig({ ...ROSTER, turnLog: { keepHours: 169 } }).issues), ['turnLog.keepHours']);
   });
 
-  it('reads ui.path as an absolute file, absent by default, and drops one that is not (T4761)', () => {
+  it('flags ui.path a file still holds, as teamrig ui starts only the released UI, and reads the rest of ui (T5129)', () => {
     assert.deepEqual(parseConfig(ROSTER).config.ui, { mode: 'terminal' });
-    for (const path of ['D:\\pane\\out\\ui\\main.js', '/srv/pane/out/ui/main.js']) {
-      const { config, issues } = parseConfig({ ...ROSTER, ui: { path } });
-      assert.deepEqual(config.ui, { mode: 'terminal', path });
-      assert.deepEqual(issues, []);
-    }
-    for (const path of ['out/ui/main.js', 'C:out', '/a\n/b', 'https://example.com/main.js', 7]) {
-      const { config, issues } = parseConfig({ ...ROSTER, ui: { path } });
+    for (const path of ['D:\\pane\\out\\ui\\main.js', 'out/ui/main.js', 7]) {
+      const { config, issues } = parseConfig({ ...ROSTER, ui: { path, mode: 'window' } });
       assert.deepEqual(paths(issues), ['ui.path'], String(path));
-      assert.deepEqual(config.ui, { mode: 'terminal' }, String(path));
+      assert.equal(issues[0]?.message, `is no longer read: ${UI_PATH_DROPPED}; delete it`);
+      assert.deepEqual(config.ui, { mode: 'window' }, String(path));
     }
   });
 
@@ -788,6 +784,34 @@ describe('parseConfig', () => {
       const parsed = parseConfig({ ...ROSTER, github: { watcher: wrong } });
       assert.deepEqual(paths(parsed.issues), ['github.watcher'], JSON.stringify(wrong));
       assert.ok(!('watcher' in parsed.config.github), JSON.stringify(wrong));
+    }
+  });
+
+  it("reads the push guard's sensitive paths as a team's own globs, else keeps the owner's default list (T3448)", () => {
+    const defaults = parseConfig(ROSTER).config.pushGuard.sensitivePaths;
+    assert.deepEqual(defaults, DEFAULT_SENSITIVE_PATHS);
+    assert.ok(defaults.includes('tools/**') && defaults.includes('*guard*') && defaults.includes('package.json'), JSON.stringify(defaults));
+    const { config, issues } = parseConfig({ ...ROSTER, pushGuard: { sensitivePaths: ['src/billing/**', '*.sql'] } });
+    assert.deepEqual(issues, []);
+    assert.deepEqual(config.pushGuard.sensitivePaths, ['src/billing/**', '*.sql']);
+    assert.deepEqual(parseConfig({ ...ROSTER, pushGuard: { sensitivePaths: [] } }).config.pushGuard.sensitivePaths, []);
+    for (const wrong of ['tools/**', [''], ['x'.repeat(201)], ['a\nb'], [7], Array.from({ length: 129 }, (_, i) => `p${i}`)]) {
+      const parsed = parseConfig({ ...ROSTER, pushGuard: { sensitivePaths: wrong } });
+      assert.ok(parsed.issues.length > 0 && paths(parsed.issues).every((path) => path.startsWith('pushGuard.sensitivePaths')), JSON.stringify(parsed.issues));
+    }
+  });
+
+  it("reads the push guard's low-risk paths as a team's own globs, else keeps docs text and pictures only (T3448)", () => {
+    const defaults = parseConfig(ROSTER).config.pushGuard.lowRiskPaths;
+    assert.deepEqual(defaults, DEFAULT_LOW_RISK_PATHS);
+    assert.ok(defaults.length > 0 && defaults.every((glob) => glob.startsWith('docs/**/*.')), JSON.stringify(defaults));
+    const { config, issues } = parseConfig({ ...ROSTER, pushGuard: { lowRiskPaths: ['src/pane/**', 'README.md'] } });
+    assert.deepEqual(issues, []);
+    assert.deepEqual(config.pushGuard.lowRiskPaths, ['src/pane/**', 'README.md']);
+    assert.deepEqual(parseConfig({ ...ROSTER, pushGuard: { lowRiskPaths: [] } }).config.pushGuard.lowRiskPaths, [], 'none: every outside change is sensitive');
+    for (const wrong of ['docs/**', [''], ['x'.repeat(201)], ['a\nb'], [7], Array.from({ length: 129 }, (_, i) => `p${i}`)]) {
+      const parsed = parseConfig({ ...ROSTER, pushGuard: { lowRiskPaths: wrong } });
+      assert.ok(parsed.issues.length > 0 && paths(parsed.issues).every((path) => path.startsWith('pushGuard.lowRiskPaths')), JSON.stringify(parsed.issues));
     }
   });
 
@@ -1292,7 +1316,7 @@ describe('parseConfig', () => {
     };
     const { config, issues } = parseConfig({ ...ROSTER, delivery: { repos } });
     assert.deepEqual(paths(issues).sort(), ['delivery.repos.bare.merge', 'delivery.repos.empty.merge.command', 'delivery.repos.text.merge.command']);
-    assert.deepEqual(config.delivery.repos['forge'], { mainCheckout: 'repos/forge', deploysOnPush: [], dependencyGate: false, reviewGate: false, decisionRecordGate: false, updateMainCheckout: false, merge: { command, remote: 'origin' } });
+    assert.deepEqual(config.delivery.repos['forge'], { mainCheckout: 'repos/forge', deploysOnPush: [], dependencyGate: false, reviewGate: false, decisionRecordGate: false, updateMainCheckout: false, merge: { command, remote: 'origin', checks: 'full' } });
     assert.equal(config.delivery.repos['push']?.merge, undefined);
     assert.equal(config.delivery.repos['text']?.merge, undefined);
     assert.equal(config.delivery.repos['empty']?.merge, undefined);
@@ -1311,9 +1335,28 @@ describe('parseConfig', () => {
     const { config, issues } = parseConfig({ ...ROSTER, delivery: { repos } });
     assert.deepEqual(paths(issues).sort(), ['delivery.repos.option.merge.remote', 'delivery.repos.range.merge.remote', 'delivery.repos.spaced.merge.remote']);
     assert.match(issues.find((issue) => issue.path === 'delivery.repos.option.merge.remote')?.message ?? '', /expected a git remote name/);
-    assert.deepEqual(config.delivery.repos['fork']?.merge, { command, remote: 'upstream' });
-    assert.deepEqual(config.delivery.repos['dotted']?.merge, { command, remote: 'my.Remote_2' });
-    assert.deepEqual(config.delivery.repos['option']?.merge, { command, remote: 'origin' });
+    assert.deepEqual(config.delivery.repos['fork']?.merge, { command, remote: 'upstream', checks: 'full' });
+    assert.deepEqual(config.delivery.repos['dotted']?.merge, { command, remote: 'my.Remote_2', checks: 'full' });
+    assert.deepEqual(config.delivery.repos['option']?.merge, { command, remote: 'origin', checks: 'full' });
+  });
+
+  it('reads the checks a merge command runs, full unless set, and refuses any other value (T3421)', () => {
+    const command = ['node', 'tools/merge.ts'];
+    const repos = {
+      unset: { mainCheckout: 'repos/unset', merge: { command } },
+      full: { mainCheckout: 'repos/full', merge: { command, checks: 'full' } },
+      changed: { mainCheckout: 'repos/changed', merge: { command, checks: 'changed' } },
+      odd: { mainCheckout: 'repos/odd', merge: { command, checks: 'none' } },
+      number: { mainCheckout: 'repos/number', merge: { command, checks: 1 } },
+    };
+    const { config, issues } = parseConfig({ ...ROSTER, delivery: { repos } });
+    assert.deepEqual(paths(issues).sort(), ['delivery.repos.number.merge.checks', 'delivery.repos.odd.merge.checks']);
+    assert.match(issues.find((issue) => issue.path === 'delivery.repos.odd.merge.checks')?.message ?? '', /expected one of full, changed/);
+    assert.equal(config.delivery.repos['unset']?.merge?.checks, 'full');
+    assert.equal(config.delivery.repos['full']?.merge?.checks, 'full');
+    assert.equal(config.delivery.repos['changed']?.merge?.checks, 'changed');
+    assert.equal(config.delivery.repos['odd']?.merge?.checks, 'full');
+    assert.equal(config.delivery.repos['number']?.merge?.checks, 'full');
   });
 
   it('reads a repository’s deploy, its checks and afterPull hooks from their defaults', () => {
@@ -1671,7 +1714,13 @@ describe('parseConfig', () => {
     const bad = parseConfig({ ...ROSTER, pushGuard: { protectedBranches: ['release'], pushToProtected: 'always' } });
     assert.deepEqual(paths(bad.issues), ['pushGuard.pushToProtected']);
     assert.match(bad.issues[0]?.message ?? '', /ask, allow, lead, gated/);
-    assert.deepEqual(bad.config.pushGuard, { protectedBranches: ['release'], pushToProtected: 'ask', reviewPaths: [] });
+    assert.deepEqual(bad.config.pushGuard, {
+      protectedBranches: ['release'],
+      pushToProtected: 'ask',
+      reviewPaths: [],
+      lowRiskPaths: DEFAULT_LOW_RISK_PATHS,
+      sensitivePaths: DEFAULT_SENSITIVE_PATHS,
+    });
   });
 
   it('reads the review paths, defaulting mode and class and leaving out an entry with no glob', () => {
@@ -2150,6 +2199,19 @@ describe('parseConfig', () => {
     }
   });
 
+  it('reads replies.targetHours per kind of thread, the design table by default, and refuses one under an hour or past 30 days', () => {
+    assert.deepEqual(parseConfig(ROSTER).config.replies, DEFAULT_REPLIES);
+    assert.deepEqual(DEFAULT_REPLIES.targetHours, { security: 4, bug: 24, pull: 24, comment: 24, feature: 72 });
+    const set = parseConfig({ ...ROSTER, replies: { targetHours: { bug: 8, feature: 168 } } });
+    assert.deepEqual(set.issues, []);
+    assert.deepEqual(set.config.replies.targetHours, { security: 4, bug: 8, pull: 24, comment: 24, feature: 168 });
+    for (const bug of [0, 721, 'soon']) {
+      const bad = parseConfig({ ...ROSTER, replies: { targetHours: { bug } } });
+      assert.deepEqual(paths(bad.issues), ['replies.targetHours.bug'], String(bug));
+      assert.deepEqual(bad.config.replies, DEFAULT_REPLIES);
+    }
+  });
+
   it('flags the fixed hiring daily budgets this format no longer reads, instead of ignoring them', () => {
     const { config, issues } = parseConfig({ ...ROSTER, hiring: { dailyPct: 4, maxDailyPct: 2 } });
     assert.deepEqual(paths(issues), ['hiring.dailyPct', 'hiring.maxDailyPct']);
@@ -2351,7 +2413,7 @@ describe('parseConfig', () => {
     }
     assert.deepEqual(kept.config.team, { id: 'web', parent: 'app', project: '/srv/web' });
     const relative = parseConfig({ ...ROSTER, team: { id: 'web', project: 'web' } });
-    assert.deepEqual(relative.issues, [{ path: 'team.project', message: 'expected an absolute folder path on one line (got "web")' }]);
+    assert.deepEqual(relative.issues, [{ path: 'team.project', message: 'expected an absolute folder path, or one from ~/, on one line (got "web")' }]);
     assert.deepEqual(relative.config.team, { id: 'web' });
     const itself = parseConfig({ ...ROSTER, team: { id: 'web', parent: 'web', project: '/srv/web' } });
     assert.deepEqual(itself.config.team, { id: 'web', project: '/srv/web' });

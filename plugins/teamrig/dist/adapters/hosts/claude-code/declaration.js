@@ -40,6 +40,9 @@ export const declaration = {
     id: 'claude-code',
     name: 'Claude Code',
     sessionVariables: SESSION_VARIABLES,
+    // The instruction files Claude Code reads in any folder, its project folder at any depth (settings, hooks, skills,
+    // rules, agent types and the CLAUDE.md inside it), and a plugin's manifest folder.
+    repoGlobs: ['CLAUDE.md', 'CLAUDE.local.md', '**/.claude/**', '**/.claude-plugin/**'],
     terms: ['Claude Code', 'CLAUDE.md', '.claude/', '/clear'],
     steps: ['host.rename', 'host.slim-setup', 'host.denial-sources'],
     manifest: {
@@ -61,6 +64,7 @@ export const declaration = {
         'hooks.output-redact': SUPPORTED,
         'hooks.prompt-secret': SUPPORTED,
         'hooks.tool-failure': provedOnWindows('hooks.tool-failure', SCAN),
+        'hooks.sandbox-writer': { kind: 'unsupported', notice: "the sandbox writer does not read Claude Code's /sandbox yet" },
         'permissions.deny-lines': SUPPORTED,
         'permissions.auto-mode-routes': provedOnWindows('permissions.auto-mode-routes', SCAN),
         'sessions.open': provedOnWindows('sessions.open', SCAN),

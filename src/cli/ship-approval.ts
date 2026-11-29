@@ -1,7 +1,10 @@
 import { LeadTree } from '../config/lead-tree.ts';
 import type { KitConfig } from '../config/types.ts';
 import { formatAddress, type SessionAddress } from '../core/address.ts';
+import { githubWatcher } from '../sync/watcher.ts';
+import { GENERIC_REVIEW_PATHS } from '../push-guard/review-paths.ts';
 import type { Task } from '../register/fold.ts';
+import type { TaskStatus } from '../register/model.ts';
 import { JsonlEventLog } from '../register/store.ts';
 import { openKit, rosterOf, sessionIdOf, type KitReader } from './kit.ts';
 import { RefusedError } from './runtime.ts';
@@ -23,14 +26,34 @@ export interface MergeStanding {
    * lead as `<team>/<id>` (T1140); none for a root team's lead, whose own merge needs no approval.
    */
   readonly approvers: readonly string[];
+  /** The session that answers on the code host (`githubWatcher`), whose own approval of its head clears a low-risk merge (T3448). */
+  readonly answerer: string;
+  /**
+   * The globs (`pushGuard.lowRiskPaths`) that every path of a low-risk change matches (T3448, security verdict): a path
+   * matching none is sensitive, so a path added later is too until the team lists it.
+   */
+  readonly lowRisk: readonly string[];
+  /**
+   * The review globs a change must touch none of to be low-risk, low-risk paths too (T3448): the generic review paths,
+   * then `pushGuard.reviewPaths`, then `pushGuard.sensitivePaths`, then the hosts' repository globs (`repoGlobsOf`).
+   */
+  readonly sensitive: readonly string[];
+  /** The team's security reviewer, who passes a sensitive change before the answerer merges it (T3448). */
+  readonly securityReviewer: string | undefined;
+  /** The owners of the tasks not shipped yet (open, in progress or waiting), by task id, whose branches a change may overlap (T3448). */
+  readonly open: ReadonlyMap<string, string>;
 }
 
+/** The statuses of a task whose branch is still to land: a verifying or finished one shipped it already. */
+const UNSHIPPED: readonly TaskStatus[] = ['open', 'in-progress', 'waiting'];
+
 /**
- * The merge standing of `callerText` (an id or a name, from `$TEAMRIG_SESSION`) on team `team` for task `taskId`.
- * Refused when the team's config does not load, the caller is no session of the team, or the caller is a child team's
- * lead whose parent team has no config to name who approves it.
+ * The merge standing of `callerText` (an id or a name, from `$TEAMRIG_SESSION`) on team `team` for task `taskId`, with
+ * `hostGlobs`, the repository paths through which the hosts change what a session does (`repoGlobsOf`), counted
+ * sensitive whatever the team's config says. Refused when the team's config does not load, the caller is no session of
+ * the team, or the caller is a child team's lead whose parent team has no config to name who approves it.
  */
-export async function mergeStandingOf(reader: KitReader, team: string, callerText: string, taskId: string): Promise<MergeStanding> {
+export async function mergeStandingOf(reader: KitReader, team: string, callerText: string, taskId: string, hostGlobs: readonly string[]): Promise<MergeStanding> {
   const kit = await openKit(reader, team);
   if (kit.load.status !== 'loaded') {
     throw new RefusedError(`team ${team}'s config at ${kit.load.path} is ${kit.load.status}: the merge cannot tell who approves it`);
@@ -38,7 +61,25 @@ export async function mergeStandingOf(reader: KitReader, team: string, callerTex
   const { config } = kit.load;
   const caller = sessionIdOf(await rosterOf(reader, kit, config), callerText);
   const { state } = await new JsonlEventLog(reader.files, kit.paths.events).read();
-  return { caller, task: state.tasks.get(taskId), approvers: await approversOf(reader, team, config, caller) };
+  return {
+    caller,
+    task: state.tasks.get(taskId),
+    approvers: await approversOf(reader, team, config, caller),
+    answerer: githubWatcher(config),
+    lowRisk: config.pushGuard.lowRiskPaths,
+    sensitive: sensitiveGlobsOf(config, hostGlobs),
+    securityReviewer: config.roles.securityReviewer,
+    open: new Map([...state.tasks.values()].filter((task) => UNSHIPPED.includes(task.status)).map((task) => [task.id, task.owner])),
+  };
+}
+
+/**
+ * The globs a change must touch none of to be low-risk (MergeStanding.sensitive, T3448): the generic review paths, then
+ * `pushGuard.reviewPaths`, then `pushGuard.sensitivePaths`, then `hostGlobs`, the hosts' repository globs
+ * (`repoGlobsOf`). Shared by the ship tool's merge and `teamrig pr`'s answerer route.
+ */
+export function sensitiveGlobsOf(config: KitConfig, hostGlobs: readonly string[]): readonly string[] {
+  return [...[...GENERIC_REVIEW_PATHS, ...config.pushGuard.reviewPaths].map((entry) => entry.glob), ...config.pushGuard.sensitivePaths, ...hostGlobs];
 }
 
 /**

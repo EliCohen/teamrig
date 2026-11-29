@@ -72,6 +72,9 @@ Flags:
 - `--class <name>`: the work class, one of the team's `focus.classes` (`Roadmap`, `Maintenance`, `Improvements` by
   default), matched in any case and stored as the config spells it; any other name is refused. A task without one
   counts as `focus.defaultClass`.
+- `--level feature`: makes the task a feature, the whole its parts make: its parts are the tasks it is planned after
+  (`--after`). A feature is no work of its own: it is never next work nor `STALE` for itself, and is ready to close
+  once its parts are done or dropped. Its `list` row says `feature`.
 - `--team <team>`: asks another team of your tree for the work: the task lands in that team's register from you,
   owned by `--owner` (a session of that team, by id or name) or else that team's lead. The owner gets an inbox line
   and the team's lead, when it is not the owner, a copy. A team of a separate tree is refused. Its one `--source`
@@ -183,7 +186,8 @@ Flags:
 - `--waits <reason>,<reason>`: required for `waiting`, and allowed only with it: what the task waits for, one or
   more of `decision:<who>` and `approval:<who>` (the lead, or `owner` for the human; a child team's lead asks its
   parent team's lead, `app/lead`; an approval may also name the security reviewer, `roles.securityReviewer`, on a
-  task not its own; a peer's work is a task, asked for with `--ask`), `task:T<id>` (a task to finish first; only for a task already started) and
+  task not its own, or any session of the team on the answerer's own task (the watcher session, when that is not
+  the lead), whose outside change may touch another session's files; a peer's work is a task, asked for with `--ask`), `task:T<id>` (a task to finish first; only for a task already started) and
   `time:<YYYY-MM-DD HH:MM>` (on the team's clock unless marked UTC; a bare day lasts to its end; a budget hold is a time, never an approval). It
   stays waiting until every reason has cleared. A new decision or approval wait posts the lead one inbox line
   (`T1 waits on your approval: <the card's question, else the note>`; an owner wait too, since the lead keeps the
@@ -214,6 +218,10 @@ Flags:
   benchmark) is approved with that work, so while cards are required (`register.requireDecisionCard`) a card whose
   question asks about one is refused without it: go ahead instead, and tell your leader. `check` flags one an older
   row holds (`OWNER-PROOF`); once no wait is on the owner, the part is dropped.
+- `--commit <sha>`: allowed only with a wait on the owner's approval: the full 40-hex commit the approval covers (a
+  short sha is refused, since it could name another commit; upper case is lowered). The card prints it as
+  `commit: <sha>`, so the owner approves one head, not a branch; once no wait is on the owner's approval, the part is
+  dropped.
 - `--run <path>`: allowed only with a wait on the owner's decision or approval: the hand step file (`.ps1`, `.sh`
   or `.md`) the card hands the owner to run (core rule 11), refused unless an audit on the task (`teamrig audit`)
   pins it at the sha256 its bytes have now, so an edit needs a new audit. The card prints the line that runs it,
@@ -390,6 +398,8 @@ Flags:
   tasks too), never the owner: while the slice is the goal's open one (`goal set --slice`) or the next, the task runs
   outside the slice cap. The goal must be a goal record of the team or a team above, whatever `register.goals`
   says. `add` takes no `--prepares`: mark the task once it exists. Its `list --all` row says `prepares G1:2`.
+- `--level feature|none`: makes the task a feature (see `add --level`), or `none` to make it a plain task again; the
+  owner or a leader above it changes it.
 - `--later <date>|none`: the owner puts a waiting card off to that time, in place of an answer: it leaves the
   meeting's DECISIONS for its LATER block, and the decision batches, until the time passed, then is asked again;
   `none` brings it back at once. It goes with a `--note` alone (what the owner said), only on a task waiting on the
@@ -401,7 +411,9 @@ Flags:
   marked decided: its list row says `owner decided, by <who>`, `show` prints a `decided:` line, check flags it READY
   and the next prompt of its session says so, until its owner acts on it and sets its next status. It goes with a
   `--note` alone, only on a task waiting on the owner's decision or approval, by its owner or a leader above it, or as
-  `<team>/<id>` by the lead who asks the owner that team's decisions.
+  `<team>/<id>` by the lead who asks the owner that team's decisions. Once an owner key is enrolled (the owner proof
+  on or turned down) it is refused, from a session or a lead above alike: a session's Decided would clear an owner gate
+  with no proof, so the owner answers the card with `owner decide`, signed by the owner's key.
 - `--note "<text>"`: records a note with the change; with `--later` or `--decided`, the only flags with `<team>/<id>`.
 
 Example:
@@ -539,7 +551,8 @@ Any set before the step ends (a status but `verifying`, `done` or `dropped`) tha
 head's ask included, would leave a merge waiting on it refused, so `set` refuses it: record progress with
 `teamrig update T<id> --note "..."`, or add `--drop-approval` to give the approval up for a new ask.
 Only the lead answers (or a sub-lead above the task's owner, or the security reviewer, `roles.securityReviewer`, on
-a task not its own), only a task waiting on its approval, always with a note; an approval of the owner's stays the
+a task not its own, or any session of the team on the answerer's own task), only a task waiting on its
+approval, always with a note; an approval of the owner's stays the
 owner's. The same answer clears a review hold or a gate hold that `teamrig merge` made on the task's branch
 (see [merge](#teamrig-merge)).
 Under `pushGuard.pushToProtected: lead` or `gated` the push guard lets the owner's push to a protected branch through while
@@ -795,7 +808,8 @@ that file's remedy (compact for the register and the hooks' aged logs, none yet 
 file, OVER-CAP: the team has more tabs open than [open.headroom.maxTabs], naming the sessions `teamrig close` closes
 first, lowest-ranked work first; it is raised once while the team stands over its cap, and a team with no cap never
 shows it, GH-LATE: a GitHub issue or pull request has waited past its answer target
-(security 4 h, bug, pull request or a comment on an issue a task tracks 24 h, else 72 h) for an answer of ours, by the clocks the
+in [replies.targetHours] (by default security 4 h, bug, pull request or a comment on an issue a task tracks 24 h,
+else 72 h) for an answer of ours, by the clocks the
 last writing `teamrig issue sync` kept; one GH-LATE names every late thread, with their count and the oldest three,
 and is raised once, and again only when a newer wait goes late, and from
 the restore's record (`<kit home>/bin/launchers.json`, written by [restore install](#teamrig-restore-install),
@@ -1319,6 +1333,32 @@ Output:
 /home/you/.teamrig/teams/web/tasks/T12
 ```
 
+### teamrig result
+
+Prints what a `teamrig` call printed when teamrig ran it for you outside your AI CLI's sandbox, and ends with that
+call's exit code. In a sandbox that cannot write the team's files, the guard hook runs a `teamrig` line that changes
+them (`add`, `set`, `inbox add` and the like) itself, as your session, and turns your call into
+`teamrig result <id>`, so you read the run's output as if your own call had printed it. You never need to type it.
+
+Refusals: a word that is not a tool-call id (letters, digits, `_` and `-`); a result that never ran, ran for another
+session, or is over 24 hours old (`REFUSED no result <id> for <session>`).
+
+Flags:
+
+- `--session <id|name>`: the caller, whose own results it reads.
+
+Example, the line the hook turned a sandboxed `teamrig add` into:
+
+```sh
+teamrig result toolu_01Ab
+```
+
+Output:
+
+```text
+ADDED T12 open, p2, owner web, from lead | Plan the layout
+```
+
 ### teamrig issue sync
 
 Imports GitHub issues into the task list, inbound only. For each repository in `github.repos` it lists the open
@@ -1330,7 +1370,7 @@ comment on, rewrite and close them, and `teamrig issue links` links them as the 
 `teamrig issue similar` lists likely duplicates from the task list alone, `teamrig issue search` and
 `teamrig issue show` read the host's issues as they are now, and `teamrig issue open` opens one.
 Its old name, gh sync, is refused with this one (exit 64). Setup, tokens and every failure's fix:
-[GitHub sync](https://github.com/GeneralA6/teamrig/blob/main/docs/github-sync.md).
+[GitHub sync](https://github.com/teamrig/teamrig/blob/main/docs/github-sync.md).
 
 Access, per owner (the `acme` of `acme/web`): the token saved in the system's credential store as
 `teamrig-gh-<owner>` (lowercase), handed to `gh` as `GH_TOKEN` for that run only, never the `gh auth login` account;
@@ -1391,10 +1431,13 @@ left out (a `LEFT OUT` line names them by key). A section the connector refuses 
 cannot read a `FAILED` line, and the repositories' import runs on either way; `TEAMRIG_CONNECTOR_<ID>=off` turns one
 tracker's import off on a machine, and `--repo` reads that one repository alone, no other tracker.
 
-Import scope: by default another tracker's import reads only the team's issues, those assigned to the signed-in
-account or to a person its connector section lists as the team's people, and those carrying a label of
-`sync.scope.labels` or the accept label; the issues of the team's active tasks there are read too, so a narrower scope
-never closes a task. A `SCOPE` line counts the issues the tracker gave outside the scope, which were dropped.
+Import scope: by default every import, the repositories' and each other tracker's, makes tasks only of the team's
+issues, those assigned to one of the team's people (the logins `github.owners` maps on GitHub, the people a connector
+section lists elsewhere, else the signed-in account) and those carrying a label of `sync.scope.labels` or the accept
+label; the issues of the team's active tasks there are kept too, so a narrower scope never closes a task. GitHub
+still reads its whole open list for answer clocks, claims, security and mentions. A `SCOPE` line counts the issues
+the tracker gave outside the scope, which were dropped, and until a person takes a place's scope, another says what it
+reads and names `sync.scope.all`.
 `sync.maxOpen` (200) caps the open imported tasks and `sync.maxNewPerSync` (50) the adds of one run, across a
 tracker's places; a `CAPPED` line says how many adds waited for a later run and which key held them. The one line back
 to the whole project is `sync.scope.all: true`. An `--auto` run adds nothing at a place whose scope is new or wider
@@ -1406,7 +1449,7 @@ On its own: with `github.repos` listed and `github.probeSeconds` above 0 (60 by 
 owner while sessions work; a run by hand still works at any time.
 
 A run that writes also times each open issue's and pull request's wait for an answer of ours (the targets are in
-[GitHub sync](https://github.com/GeneralA6/teamrig/blob/main/docs/github-sync.md#answer-times)): at 75% of its target
+[GitHub sync](https://github.com/teamrig/teamrig/blob/main/docs/github-sync.md#answer-times)): at 75% of its target
 the session that answers it gets one unwoken inbox line from `github` (a `REMINDED` line), and past it `teamrig check`
 shows the lead GH-LATE. A preview times nothing.
 Pull requests: each run also reads every open pull request of each repository, and those changed since the last
@@ -1416,7 +1459,13 @@ and with [github.activity] on one whose checks pass after failing or running; ea
 it lasts, and the first read of a repository only marks what is there. It goes to the owner of the task the pull
 request's branch names (`t<id>-...`) when an author inside the repository pushed that branch to the repository
 itself, else to `[github.watcher]` (unset: the first holder of a service role holding `issue close`, else the
-lead). With [github.activity] on, an unwoken copy also goes to the owner of the task holding the pull request or a
+lead). That answerer approves an outside change at its head alone, and teamrig's own ship merge takes that
+approval, unless its branch touches a path outside [pushGuard.lowRiskPaths] (docs text and pictures by default), a path of
+[pushGuard.sensitivePaths], a generic review path or a `pushGuard.reviewPaths` entry (the security reviewer approves
+that head first), or a file that another session's open
+branch, local or on origin, changes too (that session approves it; the merge finds the overlap itself). A head needing
+two such approvals is the leaders' to approve, as a task holds one answer; on the answerer's own task any session of
+the team may answer its approval wait. With [github.activity] on, an unwoken copy also goes to the owner of the task holding the pull request or a
 same-repository issue it closes, and to each session following it (`teamrig follow`). A run by hand prints a
 `PULL NEWS <session>` line per session and keeps nothing; `--auto` posts it. Titles are outside input, quoted as data.
 A repository whose pull requests cannot be read gets a `FAILED <repo> pull requests:` line and exit 1; its issues still
@@ -2041,9 +2090,18 @@ other change is refused. A refusal writes nothing and says which gate failed: a 
 approval. With the code host's connector off on this machine it prints an `OFF` line and writes nothing. Exit 1
 when the code host failed, 2 when refused, else 0.
 
+The answerer (the session the outside-change section names) needs no leader's approval on its own task, at the PR's live head only (no carry over a rebase): it reads every path the
+head's commits change over the base and clears a head whose paths all match [pushGuard.lowRiskPaths] (docs text and
+pictures by default) and none of [pushGuard.sensitivePaths], a generic review path, a `pushGuard.reviewPaths` entry
+or a host's own instruction or settings files. A sensitive head needs the security reviewer's approval of the task
+naming the full 40-hex head; the refusal names whom to ask. A head the code host cannot show whole, with no commit,
+an empty commit or a merge commit is refused. A `CLEARED` line says how it cleared before the write. Another
+session's open branch overlapping the PR is not read here: that costs its owner a rebase, not a safety gate.
+
 Flags:
 
-- `--head <sha>`: the head the leader's approval names, all 40 hex digits, even after a rebase moved the PR's head.
+- `--head <sha>`: the head the leader's approval names, all 40 hex digits, even after a rebase moved the PR's head;
+  for the answerer's own clearance, the PR's live head.
 - `--check`: prints what it would do once every gate passes, and writes nothing.
 - `--session <id|name>`: the caller, who must own the task.
 
@@ -2066,6 +2124,13 @@ CARRIED acme/web#12 at 7c41a90: it carries the approved d00d5eed1's 2 commits, p
 APPROVED acme/web#12 at 7c41a90
 ```
 
+The answerer, on a PR that changes only docs text:
+
+```text
+CLEARED acme/web#12 at d00d5ee: low-risk, approved by answerer, the answerer: 1 changed path(s), none sensitive
+APPROVED acme/web#12 at d00d5ee
+```
+
 ### teamrig pr merge
 
 Lands one PR of the team's repositories with the gates of `teamrig pr approve`, also refused while it conflicts with
@@ -2078,7 +2143,8 @@ else 0.
 Flags:
 
 - `--head <sha>`: the head the leader's approval names, all 40 hex digits; a head rebased onto a newer base with the
-  same commits carries it, as in `teamrig pr approve`.
+  same commits carries it, as in `teamrig pr approve`. The answerer's own clearance of a low-risk head works as in
+  `teamrig pr approve`, at the live head only.
 - `--check`: prints what it would do once every gate passes, and writes nothing.
 - `--session <id|name>`: the caller, who must own the task.
 
@@ -2642,6 +2708,78 @@ Run again with the same team and sessions, it changes nothing. It refuses a team
 and a project folder already tied to another team. When git is not on the PATH or Claude Code or Node.js is too
 old, it first prints one `WARN` line each ([the check](requirements.md#the-requirements-check)).
 
+### teamrig team export
+
+Prints what a bundle of your team, to move it to another machine, would hold; it writes nothing yet. It walks the
+team's folder, names a link (a symlink or a junction) without walking into it, and keeps the team's own files: the
+machine's (locks, backups, caches) and any file teamrig does not know are counted and left out, and so are the
+private ones unless you add `--include-private`. In each file it keeps, a path under the kit home, your home, a
+team's folder or a project folder becomes a token an import turns back into that machine's path. It stops with exit
+2, naming each, on a file that looks like it holds a secret (the shape, never the text), one it cannot read and a
+path under none of those folders. E-mail addresses, git authors and names in notes go in as written.
+
+Flags:
+
+- `--session <id|name>`: the caller; it must be the lead.
+- `--out <dir>`: required: where the bundle goes; it must be missing or empty.
+- `--subtree`: every team below each named team too.
+- `--include-private`: the team's private files too.
+- `--skip <path,path>`: files it cannot read, left out.
+
+Example:
+
+```sh
+teamrig team export shop --out ./shop-bundle --session lead
+```
+
+Output:
+
+```text
+DRY RUN nothing is written
+BUNDLE /home/you/shop-bundle: 42 file(s), 81234 byte(s); teams shop (root)
+TEAM shop: 42 file(s) in; left out: machine 9, private 1, unknown 0, unreadable 0
+TOKENS kitHome, team:shop
+HIGHEST ID T120
+NOTE e-mail addresses, git authors and names in notes go in as written
+```
+
+### teamrig team import
+
+Prints what importing a bundle `team export` made would do on this machine; it writes nothing yet. It reads the
+bundle's manifest first and refuses one in a newer format than this teamrig reads, then checks every entry under the
+folder against it: a link, an entry the manifest does not list, a missing file or one whose size or sha256 differs
+stops it. Each team keeps its bundle parent when that parent came along, else it becomes a root team, planned as
+`team detach` plans one (the roles a team above held go to its lead, its ids go on past the tree's highest, the rules
+above are appended); `--layout` chooses another place. Each token gets this machine's path: `--map` first, then the
+kit home, your home and each team's new folder. Each team config is read as this teamrig reads it: a key it does not
+describe or a value it cannot read stops it, and the owner-gated keys a config sets are listed for your check. Audits,
+open owner cards and approvals not yet used were given on the old machine, so none crosses; each is listed. It stops
+with exit 2, naming each refusal.
+
+Flags:
+
+- `--session <id|name>`: the caller; it must be the lead.
+- `--layout <team>=root|<parent>,...`: a team's new place: a root team, or under a bundled team or one already here.
+- `--map <token>=<path>,...`: a token's path on this machine; a `project:*` token always needs one.
+
+Example:
+
+```sh
+teamrig team import ./shop-bundle --map project:shop=/home/you/code/shop --session lead
+```
+
+Output:
+
+```text
+DRY RUN nothing is written
+BUNDLE /home/you/shop-bundle: format 1, written by teamrig 0.514.0; 42 file(s), 81234 byte(s); highest id T120
+TEAM shop: root, into /home/you/.teamrig/teams/shop
+TOKEN kitHome = /home/you/.teamrig (machine)
+TOKEN project:shop = /home/you/code/shop (map)
+TOKEN team:shop = /home/you/.teamrig/teams/shop (team)
+GATED shop: budget.weeklyLimitW: owner-gated keys, shown for the owner's check
+```
+
 ### teamrig team split
 
 Moves sessions of your team, with the tasks they own, into a new child team under you, the lead. Run it with
@@ -2807,7 +2945,7 @@ answered.
 
 Every document carries:
 
-- `interface`: the interface version that wrote it (`1.10`). Ignore fields you do not know: a minor version adds some.
+- `interface`: the interface version that wrote it (`1.13`). Ignore fields you do not know: a minor version adds some.
 - `document`: its name.
 - `revision`: 16 characters that stay the same while the files the document is read from, what you asked and the
   teamrig version stay the same. Compare it with the one you hold to know whether to draw again; it has no other
@@ -2824,9 +2962,10 @@ Every document carries:
 rest), and `cuts`. Since interface 1.6 each task also has:
 
 - `card`: what its wait on a decision or an approval asks, `{ "question", "options", "recommend", "byDefault",
-  "whyAsk", "gate", "run", "affects", "security" }`, a part the card leaves out as `null` and `security` `true` when
-  the question reaches the owner only with the security reviewer's verdict; `null` on any other task. Its texts are
-  cut as the other texts are, a cut named `card.<part>`.
+  "whyAsk", "gate", "run", "affects", "commit", "security" }`, a part the card leaves out as `null` and `security`
+  `true` when the question reaches the owner only with the security reviewer's verdict; `null` on any other task. Its
+  texts are cut as the other texts are, a cut named `card.<part>`; `commit`, a full 40-hex sha the register checked,
+  is served as is.
 - `descriptionCut`: `{ "chars", "hash" }` when the register's snapshot left out a description it has, so
   `description` is `null`.
 - `sizeBase`: `{ "day", "w" }`, what the task had cost that UTC day when it got its current size; its spend over size
@@ -2848,6 +2987,13 @@ longer serves is refused, so start again from the first page. Every page carries
 moved: a page whose revision differs from the first one's was read after a change, so read from the first page again.
 `retired` counts the whole archive on every page. `--max-bytes` needs `tasks` among the documents asked and pages it alone, the others served whole; `--after` needs
 `--max-bytes`.
+
+Since interface 1.12 `tasks` can leave out the team's past: `--finished-within <days>` serves every task that is not
+done or dropped, and only the done and dropped ones whose `statusAt` falls in the last `days` whole UTC days, counted
+from the start of today's; `tasks` then also has `finishedSince`, that moment, and `null` on a read without the flag.
+A task left out stays in the register, `history` still serves it, and `retired` still counts the archive. The
+`revision` moves once a day as finished tasks leave the window, and with `--max-bytes` an `--after` must name a task the
+window serves.
 
 `plan` (since interface 1.1) adds `at`, `validUntil`, `week`, `tasks`, `finished` and `ownerCards`: where each task
 stands in the team's plan, as `teamrig list` orders it, so a program ranks nothing itself. It holds ids, numbers,
@@ -3030,7 +3176,10 @@ is your own.
   for a team with its children, and drop a week whose `resetsAt` has passed. Its file moves as the team works, and
   each write is a new revision.
 - `sessions`: each team's sessions in its config's order, then its retired ones. A row holds `team`, `id`, `name`,
-  `formerNames`, `roles`, `leader` (its direct leader's id; `null` for the team's lead and for a retired session),
+  `formerNames`, `roles`, `serviceRoles` (the service roles naming it among their holders, in name order; a role
+  held by `team` is named on no one), `githubWatcher` (`true` for the one session hearing the team's repository news
+  no task owner takes, as teamrig resolves the watcher key; `false` on a team reading no repository), `leader` (its
+  direct leader's id; `null` for the team's lead and for a retired session),
   `ledBy` (the leaders above it, nearest first), `leads` (how many it leads directly), `active` (`false` once it is
   retired and not hired again), `launch` (`{ "model", "effort", "text" }`, the first two `null` for the default),
   `hire` (`{ "at", "by", "scope", "reason", "reviewBy", "approvedBy", "burst" }`; `null` for a session the config
@@ -3119,6 +3268,8 @@ Flags:
   usage error.
 - `--after T<id>`: the page after that task, the `next` the page before gave. It needs `--max-bytes`; an id the
   working set no longer serves is refused, so read again from the first page.
+- `--finished-within <days>`: serves `tasks` with only the done and dropped tasks of the last `days` whole UTC days,
+  1 or more; every other task is served. Giving it without asking `tasks` is a usage error.
 - `--unless <document>=<revision>[,<document>=<revision>...]`: the revision you already hold of a document this run
   asks, one entry a document, in one flag. A document still at that revision is answered `{ "interface", "document",
   "revision", "unchanged": true }` and nothing more, from the stamps of its files alone: nothing is folded, so
@@ -3162,7 +3313,7 @@ once the program that started it is gone, or once that program reads its stdout 
 frame's write. It also ends with exit 0 once an update makes a newer teamrig current, with one stderr line such as
 `ENDED teamrig 0.512.0 is installed, and this follower ran 0.511.0; start it again`: start it again from the CLI you
 find then. A newer version already current when it started ends nothing. It writes no file, marks nothing read and
-takes no lock. It keeps the team, sessions and paths it
+takes no lock, unless `--publish` asks it to (below). It keeps the team, sessions and paths it
 started with: start it again after the team config changed (every followed document is then named in one frame).
 
 Flags:
@@ -3180,9 +3331,36 @@ Flags:
 - `--task <id>`: the one task your `history` reads ask; refused when `history` is not followed.
 - `--range <days>`: the days your `stats` reads count over, `7d` when left out; refused when `stats` is not
   followed.
+- `--finished-within <days>`: with `--publish`, the days of done and dropped tasks the published `tasks` serves, 7
+  when left out.
+- `--publish`: also build the team-wide documents once and write them for every program to read (below).
 
 Give the follower the flags you give your reads: a revision counts what was asked, so only then are its revisions
 the ones your reads hold.
+
+Publishing for every tab: since interface 1.13 one follower can build the team-wide documents once for every program
+that shows the team, instead of each program running its own `teamrig read`: `teamrig events --json --publish`. It
+follows `tasks`, `sessions`, `config`, `plan` and `steps` of your own team (and your `inbox` too with `--session`),
+and writes each one, team-wide, to the team's `state/documents/<document>.json`, the same answer `teamrig read
+<document> --json` gives (`tasks` with the done and dropped tasks of the last 7 days, or of the days
+`--finished-within <days>` names). Beside them it writes `index.json`:
+
+- `interface`, `at` (when it was written, a UTC instant) and `publisher` (`pid` and teamrig `version`).
+- `documents`: each published document with the `revision` its file holds; the index is written after the files,
+  so it never names a revision no file holds.
+- `inbox`: each session with its inbox's `revision`. Only the revision is published: read your inbox with `teamrig
+  read inbox --json` once yours moved.
+
+A document is built again only once its revision moved, at most once every 5 seconds (`plan`, the costliest, once a
+minute). The index is written again at least every 30 seconds while nothing changes: an index older than 75 seconds
+means the publisher is gone, so read for yourself until a new one runs.
+
+One publisher serves a team: it holds `state/publisher.lock` while it runs, and a second one ends at once with exit
+0 and `ENDED another events --publish serves team <id>; read what it publishes`. A lock whose process is gone, or
+older than 75 seconds, is taken over; a publisher whose lock was taken over ends with `ENDED another events --publish
+took team <id> over`. On its end it removes its index and its lock; the documents stay. `--publish` refuses
+`--documents`, `--team`, `--owner`, `--conversation`, `--task` and `--range`: it serves one team-wide view of your
+own team.
 
 Example:
 
@@ -4677,7 +4855,9 @@ name, model and effort. You do not run it yourself; `open` writes it. When the a
 Claude Code for a fresh start, launch starts it again in the same tab, fresh, with a prompt to read its handover
 first. Claude Code starts without the credential variables (see [teamrig queue](#teamrig-queue)) but its own login
 (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) and those [delivery.passEnv] names, as the
-session's tools run the team's code.
+session's tools run the team's code. The tab runs it through a small session launcher, which `open` writes as
+`bin/session-launch.mjs` in the kit home, so only that launcher stays in the tab while the session runs; when it
+cannot be written, `open` warns and the tab runs teamrig itself.
 
 Flags:
 
@@ -4688,6 +4868,9 @@ Flags:
 - `--no-prompt`: start with no first prompt, as the restore after a reboot reopens an idle session; not with `--encoded-prompt`.
 - `--resume <session>`: the Claude Code session to resume, as `open --resume` gives it; on its first start only.
 - `--effort <level>`: the effort to start on instead of the configured one, as the restore reopens a session at its last.
+- `--step`: the session launcher's call: hand it one start of the session's program to run, then exit.
+- `--ended <how>`: with `--step`, how the last start ended, as the session launcher saw it.
+- `--started-at <ms>`: with `--ended`, when that start began, in milliseconds since 1970.
 
 Example:
 
@@ -4962,9 +5145,11 @@ Output:
 installs one. A `NOTE no version is current` line means the records naming it are missing or disagree; `teamrig
 kit use --latest` names the newest.
 
-The kept versions and the `current` and `current.json` records are read-only to your own account: a stray edit or
-removal is refused, and only teamrig's own changes (a session start's copy, `kit use`, `kit prune`, `kit install`,
-`kit update`, `kit uninstall`) lift the mark while they hold the install lock and set it again after. On Windows it is
+The kept versions, the `current` and `current.json` records and the kit launcher `bin/teamrig.mjs` are read-only to
+your own account: a stray edit or removal is refused, and only teamrig's own changes (a session start's copy, `kit
+use`, `kit prune`, `kit install`, `kit update`, `kit uninstall`) lift the mark while they hold the install lock and
+set it again after. The launcher is written only there, from the copy `current` names once its files match its
+integrity list; the `teamrig` and `teamrig.cmd` shims beside it stay writable. On Windows it is
 a deny entry for your account in each one's access list, on macOS and Linux the write bits off. A `NOTE ... the next
 teamrig kit change sets it again` line (or a restore log line at a session start) means the mark could not be set back
 after a change that did happen; the next change sets it. The mark guards what is inside `versions` and the records'
@@ -5070,7 +5255,8 @@ NOTE open a new terminal: one open already keeps the PATH it started with
 
 A rerun prints `UNCHANGED` lines, `UNCHANGED teamrig is on your PATH already (<where>)` among them; a PATH step that
 fails prints `FAILED <step>: <why>` and exits 1. A pin or a newer current prints a `NOTE` naming it, and the launcher written is the
-one the current version ships. It is `REFUSED` for a folder with no integrity list (a source tree, no built release)
+one the current version ships. A kept copy found damaged is copied again, its first line `NOTE a damaged kept copy
+was copied again: <why>`. It is `REFUSED` for a folder with no integrity list (a source tree, no built release)
 and a copy that is not whole; it exits 1 with a `NOTE the kit launcher is not written: <why>` line when the current
 version ships no launcher.
 
@@ -5499,16 +5685,14 @@ since one there could never take a key; in `both` whose window opened, the windo
 line comes only once the UI in that window or split has started (it marks `ui/started.json` under the kit home): a
 terminal can take the window and run nothing in it, so with no UI started there within 20 s the run prints `FAILED
 <where> opened, but no UI started in it within 20 s; run teamrig ui --mode terminal in a terminal to see why` and
-exits 1, starting no second UI here. It runs the entry script [ui.path] names (a UI build of your own), with your whole environment.
-Without the key it runs the released UI this teamrig pins: the first start fetches its archive over https into
+exits 1, starting no second UI here. It runs only the released UI this teamrig pins: the first start fetches its archive over https into
 `ui/<version>-<sha256>` under the kit home, refusing one whose sha256 is not the pinned one, and each start holds every
 installed file to the pin again, refusing a folder changed since; remove that folder to fetch it again. The released UI
 gets only PATH, HOME, USERPROFILE, SYSTEMROOT, TERM, COLORTERM, LANG, LANGUAGE, TEAMRIG_HOME, TEAMRIG_TEAM,
-TEAMRIG_SESSION and the `LC_*` variables of yours. This teamrig pins teamrig-pane 0.86.0's UI. It is refused when
-[ui.path] names no file. As it starts a program,
-`/teamrig ui` runs only when you type it in the tab, never from a session's line; and [ui.path] is the owner's key,
-which the config guard refuses a session changing. The script runs outside every Claude Code guard, so never point
-[ui.path] at a working tree a session edits: its edits would run in your terminal unchecked.
+TEAMRIG_SESSION and the `LC_*` variables of yours. This teamrig pins teamrig-pane 0.87.0's UI. No config key names
+another script: to run a UI build of your own, run `npm run ui:dev` in a teamrig-pane checkout. A `ui.path` left in
+the team config is reported until deleted. As it starts a program, `/teamrig ui` runs only when you type it in the
+tab, never from a session's line.
 
 While the UI runs in a terminal, the run that started it also runs every team's idle pass, as a tab's wake check does
 ([open.idle]): a host with no wake check between turns, such as Codex CLI, would otherwise leave the pass unrun until
@@ -5534,7 +5718,7 @@ Output: none of its own while the UI runs, and exit 0 when you quit it. The refu
 fetch the released UI:
 
 ```text
-REFUSED the UI 0.86.0 could not be fetched: <why>
+REFUSED the UI 0.87.0 could not be fetched: <why>
 ```
 
 Every 15 s it also looks whether it should still run. Once `kit install` or `kit use` made a newer teamrig the
@@ -6297,7 +6481,7 @@ Output:
 ```text
 PREVIEW nothing written (add --yes to write): the preview channel -> the stable channel
   CHANGE <settings file>: the marketplace teamrig's own entry follows its default branch
-  RUN claude plugin marketplace add GeneralA6/teamrig
+  RUN claude plugin marketplace add teamrig/teamrig
   RUN claude plugin update teamrig@teamrig
 ```
 
@@ -6327,7 +6511,7 @@ Output:
 ```text
 DONE teamrig follows the preview channel; a new session runs it; the old settings file is at /home/me/.teamrig/backups/claude-settings.json
   CHANGE <settings file>: the marketplace teamrig's own entry follows preview
-  RUN claude plugin marketplace add GeneralA6/teamrig#preview
+  RUN claude plugin marketplace add teamrig/teamrig#preview
   RUN claude plugin update teamrig@teamrig
 ```
 
@@ -7190,8 +7374,8 @@ The repository is the entry of `delivery.repos` whose `mainCheckout` is this che
 - `merge`: a merge command run in place of the push, such as `{ "command": ["node", "tools/merge.ts"] }` for a
   repository that merges through pull requests (a sketch below). It runs like the `dependencyCheck`, after it and the
   review gate, with
-  `TEAMRIG_MERGE_BRANCH`, `TEAMRIG_MERGE_BASE` (the default branch), `TEAMRIG_MERGE_HEAD` (the rebased commit) and
-  `TEAMRIG_SESSION` set; its last line is the reason shown. Exit 0: it merged, and `teamrig merge` fetches to confirm it: a
+  `TEAMRIG_MERGE_BRANCH`, `TEAMRIG_MERGE_BASE` (the default branch), `TEAMRIG_MERGE_HEAD` (the rebased commit),
+  `TEAMRIG_MERGE_CHECKS` and `TEAMRIG_SESSION` set; its last line is the reason shown. Exit 0: it merged, and `teamrig merge` fetches to confirm it: a
   commit on origin's default branch must hold every file the branch changed as at its head (a rebase, a squash and a
   merge commit all do), else FAILED and the branch is kept. 75: the merge waits, say on the pull request's checks or
   review: WAITING with its last line, exit 75, the branch kept and the lock freed; run `teamrig merge` again later, and once
@@ -7200,6 +7384,10 @@ The repository is the entry of `delivery.repos` whose `mainCheckout` is this che
   merges into, origin unless set: where origin is your fork and pull requests merge into the project's repository,
   set `"remote": "upstream"`. `teamrig merge` then fetches and rebases onto upstream's default branch, confirms the merge
   there and moves the local default branch to upstream's; the branch is still pushed to and deleted from origin.
+  `merge.checks` [delivery.repos.<name>.merge.checks] is what the command finds in `TEAMRIG_MERGE_CHECKS` and the
+  `merging ...` line shows: `full` unless set, the whole suite; `changed` where the forge's required checks run the whole
+  suite on the change before it merges, so the command runs only the changed files' checks and the suite never
+  runs twice. A plain push has no such checks before it lands, so the key is only for a merge command.
 
 A repository not listed gets a NOTE and none of these. Then `teamrig merge` waits up to `delivery.wait.maxMinutes` (60),
 looking every `delivery.wait.pollSeconds` (30), for the freezes and the host lock (see `teamrig queue`; longer while its line moves), fetches,

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { challengeHex } from "./challenge.js";
+import { challengeCode, challengeHex } from "./challenge.js";
 import { PROOF_DOMAIN } from "./challenge-shape.js";
 import { ownerProofRecord } from "./record-bytes.js";
 import { actDigest, verifyProof } from "./verify.js";
@@ -50,6 +50,7 @@ export async function proveAct(deps, request) {
         issuedAt: new Date(issuedAt).toISOString(),
         expires: new Date(expires).toISOString(),
     };
+    deps.show({ act: binding.act, commit: binding.commit, code: challengeCode(challenge) });
     const signed = await adapter.sign(keyId, challengeHex(challenge));
     if (signed.kind === 'declined')
         return refused({ kind: 'declined' });

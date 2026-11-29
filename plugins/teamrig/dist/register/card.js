@@ -1,4 +1,5 @@
 import { isRecord } from "../core/guards.js";
+import { isFullCommitSha } from "./approval.js";
 import { auditOf, handStepShapeOf, runFileDrift, runLineOf, shortSha256 } from "./hand-step.js";
 import { verdictIsCurrent } from "./security-verdict.js";
 /** The CLI flags that write a card's parts, for the refusals that name them. */
@@ -11,6 +12,10 @@ export const GATE_FLAG = '--gate';
 export const RUN_FLAG = '--run';
 /** The CLI flag that writes a card's `affects`. */
 export const AFFECTS_FLAG = '--affects';
+/** The CLI flag that writes a card's `commit`. */
+export const COMMIT_FLAG = '--commit';
+/** How `--commit` is typed. */
+export const COMMIT_USAGE = `${COMMIT_FLAG} <the full 40-hex sha the approval covers>`;
 /** The CLI switch that writes a card's `security`. */
 export const SECURITY_FLAG = '--security';
 /** How `--affects` is typed. */
@@ -121,6 +126,7 @@ export function keptCard(card, keep) {
         ...(keep.gate && card.gate !== undefined ? { gate: card.gate } : {}),
         ...(keep.run && card.run !== undefined ? { run: card.run } : {}),
         ...(keep.affects && card.affects !== undefined ? { affects: card.affects } : {}),
+        ...(keep.commit && card.commit !== undefined ? { commit: card.commit } : {}),
         ...(card.security === true ? { security: true } : {}),
     };
 }
@@ -195,6 +201,7 @@ export function sameCard(a, b) {
         a.gate === b.gate &&
         a.run === b.run &&
         a.affects === b.affects &&
+        a.commit === b.commit &&
         a.security === b.security &&
         a.options.length === b.options.length &&
         a.options.every((option, index) => option === b.options[index]));
@@ -210,7 +217,7 @@ export function parseCard(value) {
     if (!isRecord(value)) {
         return 'card is not an object';
     }
-    const { question, options, recommend, byDefault, whyAsk, gate, run, affects, security } = value;
+    const { question, options, recommend, byDefault, whyAsk, gate, run, affects, commit, security } = value;
     if (typeof question !== 'string' || typeof recommend !== 'string' || typeof byDefault !== 'string') {
         return 'card needs question, recommend and byDefault as text';
     }
@@ -229,6 +236,9 @@ export function parseCard(value) {
     if (affects !== undefined && typeof affects !== 'string') {
         return 'card affects is not text';
     }
+    if (commit !== undefined && (typeof commit !== 'string' || !isFullCommitSha(commit))) {
+        return 'card commit is not a full 40-hex commit sha';
+    }
     if (security !== undefined && security !== true) {
         return 'card security is not true';
     }
@@ -241,6 +251,7 @@ export function parseCard(value) {
         ...(gate === undefined ? {} : { gate }),
         ...(run === undefined ? {} : { run }),
         ...(affects === undefined ? {} : { affects }),
+        ...(commit === undefined ? {} : { commit }),
         ...(security === true ? { security } : {}),
     };
 }
@@ -261,6 +272,7 @@ export function cardLines(card, indent, audits, runFiles, verdict) {
         ...card.options.map((option, index) => `${indent}  ${index + 1}. ${option}`),
         `${indent}recommended: ${card.recommend}`,
         `${indent}with no answer: ${card.byDefault}`,
+        ...(card.commit === undefined ? [] : [`${indent}commit: ${card.commit}`]),
         ...(card.run === undefined ? [] : [`${indent}run: ${runText(card.run, audits, runFiles)}`]),
     ];
 }

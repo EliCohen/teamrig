@@ -14,6 +14,7 @@ import { fileLockOf } from "./file-locks.js";
 export function teamRegister(runtime, paths, config, above) {
     const { files, clock } = runtime;
     return new Register({
+        team: paths.team,
         log: new JsonlEventLog(files, paths.events),
         mutex: fileLockOf(runtime, paths.eventsLock, config.lock),
         numbering: new KitTreeNumbering(runtime, paths.team, config),

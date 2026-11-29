@@ -5,16 +5,16 @@ import { parseConfigText } from "./text.js";
 import { CONFIG_VERSION } from "./types.js";
 /**
  * Reads, migrates in memory and validates the config file, reading it again over `above`'s keys when it has a team
- * above. Never writes.
+ * above, its path keys read from `home` (`parseConfigText`). Never writes.
  */
-export async function loadConfig(files, path, migrations = CONFIG_MIGRATIONS, target = CONFIG_VERSION, above) {
+export async function loadConfig(files, path, home, migrations = CONFIG_MIGRATIONS, target = CONFIG_VERSION, above) {
     const text = await files.read(path);
     if (text === undefined) {
         return { status: 'missing', path };
     }
-    const own = parseConfigText(text, migrations, target);
+    const own = parseConfigText(text, home, migrations, target);
     const inherited = own.status === 'loaded' && above !== undefined ? await above(own.config) : undefined;
-    return { ...(inherited === undefined ? own : parseConfigText(text, migrations, target, inherited)), path };
+    return { ...(inherited === undefined ? own : parseConfigText(text, home, migrations, target, inherited)), path };
 }
 /** The name a migration's backup starts with: `config.v<N>`, N the version it migrated from. */
 export function migrationBackupName(pending) {

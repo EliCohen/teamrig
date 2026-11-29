@@ -17,7 +17,7 @@ import { postLine } from "../../inbox/inbox.js";
 import { formatTaskLines, taskLinesOf } from "../../inbox/task-lines.js";
 import { WakeAsks } from "../../wake/asks.js";
 import { teamDayStartAt } from "../../wake/day-start.js";
-import { waitAnswerersOf } from "../../register/approval.js";
+import { approvalRolesOf, waitAnswerersOf } from "../../register/approval.js";
 import { byFlagKind, checkTasks, leaderWaitFlags, noIssueFlags, peerWaitFlags, runFileFlags, unknownGoalFlags, untriagedFlags } from "../../register/check.js";
 import { currentWeekOf } from "../../register/week.js";
 import { fitLines, leftOfWeek, overLimitFlag, weekFit } from "../../register/fit.js";
@@ -49,13 +49,13 @@ import { handStepPin, readRunFiles } from "../hand-step-file.js";
 import { KitTreeGoals } from "../tree-goals.js";
 import { addInputOf, callerOf, changesOf, criticalOf, deadlineOf, dropApprovalOf, exemptOf, listFilterOf, NONE, oneCommitOf, pinOf, setInputOf, taskIdOf, taskRefOf, weekOf, withSecurityCard } from "../inputs.js";
 import { findTeam, openKit, pastOrPresentIdOf, projectFolder, sessionIdOf, teamZone } from "../kit.js";
+import { teamProofState } from "../owner-proof-act.js";
 import { checkLines, listLines, SHORT_TITLE_CHARS, waitingOnLines } from "../reports.js";
 import { fiveHourWarnings } from "../five-hour-check.js";
 import { transcriptsIfKept } from "../host.js";
 import { idleFactsOf } from "../idle-check.js";
 import { logSizeWarnings } from "../log-size-check.js";
 import { githubLateWarnings } from "../github-late-check.js";
-import { githubState } from "../github-state.js";
 import { promptHoldWarnings } from "../prompt-hold-page.js";
 import { restartStalledWarnings } from "../restart-stalled-check.js";
 import { runsHostSession } from "../session-process.js";
@@ -334,7 +334,7 @@ async function tellLeadersOfWaits(runtime, team, by, verdict) {
     const { task, before } = verdict.value;
     const earlier = before?.waits ?? [];
     const leaders = new LeadTree(team.config, team.above);
-    const answerers = waitAnswerersOf(leaders, team.config.roles, task.owner);
+    const answerers = waitAnswerersOf(leaders, approvalRolesOf(team.config), task.owner);
     const added = task.waits.filter((reason) => (reason.kind === 'decision' || reason.kind === 'approval') && !isPeerWait(reason, answerers, ownerSource) && !earlier.some((other) => sameWait(reason, other)));
     const ownLeader = leaders.leaderOf(task.owner) ?? leaders.above ?? lead;
     const receiverOf = (reason) => (reason.who === ownerSource ? ownLeader : reason.who);
@@ -694,7 +694,8 @@ async function noteBelow(args, runtime, caller, below, id) {
     const target = await teamOf(runtime, await openKit(runtime, below), 'write');
     const by = formatAddress(from);
     if (decided) {
-        return report(runtime, await target.register.decideFrom(by, id, note), 'UPDATED', target, below);
+        const proof = await teamProofState(runtime, target.config);
+        return report(runtime, await target.register.decideFrom(by, id, note, proof.kind), 'UPDATED', target, below);
     }
     const later = laterOf(args, typedTimes(runtime, target.zone));
     const written = later === undefined ? await target.register.noteFrom(by, id, note) : await target.register.deferFrom(by, id, later, note);
@@ -710,7 +711,8 @@ export async function update(args, runtime) {
     const team = await openTeam(runtime, 'write');
     const by = sessionIdOf(team.roster, caller);
     if (decidedOf(args)) {
-        return report(runtime, await team.register.decide(by, id, args.flags.get('note')), 'UPDATED', team);
+        const proof = await teamProofState(runtime, team.config);
+        return report(runtime, await team.register.decide(by, id, args.flags.get('note'), proof.kind), 'UPDATED', team);
     }
     const later = laterOf(args, typedTimes(runtime, team.zone));
     if (later !== undefined) {
@@ -994,7 +996,7 @@ function checkRegister({ snapshot, config, elsewhere, above, ranking }, goals, n
     const flags = [
         ...checkTasks(tasks, now, zone, week, config.register, elsewhere, ranking),
         ...sliceLateFlags(goals, snapshot.state.tasks, tree, zone.day(now)),
-        ...peerWaitFlags(tasks, leads, config.roles, config.register.ownerSource),
+        ...peerWaitFlags(tasks, leads, approvalRolesOf(config), config.register.ownerSource),
         ...runFileFlags(tasks, runFiles),
         // In plan order, so the leader reads the most urgent wait first.
         ...leaderWaitFlags(tree.inPlanOrder(tasks), leads, config.focus, now.getTime()),
@@ -1114,7 +1116,7 @@ export async function checkReport(args, runtime) {
     const drift = await hookDriftWarnings(runtime, own.config.hosts, own.team);
     const fiveHour = await fiveHourWarnings(runtime.files, snapshotDirOf(own.config.budget, own.paths), own.config.budget, zone, now.getTime());
     const resets = resetExpiryWarnings(own.config.budget, zone, now.getTime());
-    const late = await githubLateWarnings(runtime.files, { clocks: githubState(own.paths).clocks, notices: own.paths.unownedNotices }, zone, now.getTime());
+    const late = await githubLateWarnings(runtime.files, own.paths, zone, now.getTime(), own.config.replies.targetHours);
     const restore = await restoreLauncherWarnings(runtime.files, resolveKitHome(runtime.env, runtime.userHome));
     const holds = await promptHoldWarnings(runtime, own.paths, zone, new SecretScanner(own.config.register.secretPatterns), now.getTime());
     const logs = await logSizeWarnings(runtime.files, own.paths);

@@ -1,11 +1,11 @@
 import { KIT_NAME } from "../../core/home.js";
 import { SecretScanner } from "../../core/secrets.js";
-import { formatScopeFile, gateScope, heldScopeLine, parseScopeFile, scopeMark } from "../../sync/scope-hold.js";
+import { formatScopeFile, parseScopeFile } from "../../sync/scope-hold.js";
+import { addsOf, heldAt, scopePlace, scopeRequestOf } from "./import-scope.js";
 import { connectorState } from "../connector-state.js";
 import { GITHUB_SOURCE, isImportSource } from "../../register/model.js";
 import { addedTasks } from "../../sync/auto.js";
 import { importedTasks, linkedRefs, planSync } from "../../sync/plan.js";
-import { capPlan, scopeIssues } from "../../sync/scope.js";
 import { formatReportersFile, insideReporters, parseReportersFile, reporterLines } from "../../sync/reporters.js";
 import { ACTIVE_STATUSES } from "../../register/model.js";
 import { plainLine } from "../../core/printable.js";
@@ -142,33 +142,24 @@ async function syncTarget(run, on, target, say) {
         return failed(read.reason);
     }
     read.notes.forEach((note) => say(`NOTE ${target}: ${note}`));
-    const counted = { ...request, people: read.people ?? [] };
-    const scoped = scopeIssues(read.issues, counted);
-    const planned = planSync(scoped.issues, imported, on.rules, on.tracker, linkedRefs(tasks));
-    // A preview writes nothing, so the adds this run already planned at earlier places count as held here.
-    const open = active.length + (run.kind === 'preview' ? on.planned.adds : 0);
-    const caps = { maxOpen: run.config.sync.maxOpen, maxNewPerSync: Math.max(0, run.config.sync.maxNewPerSync - on.planned.adds) };
-    const capped = capPlan(planned, scoped.issues, (issue) => on.tracker.refOf({ repo: target, number: issue.number }), counted, caps, open);
-    const gate = gateScope(run.kind, on.places.get(target), scopeMark(counted), capped.plan);
-    if (gate.place !== undefined) {
-        on.places.set(target, gate.place);
+    const refOf = (issue) => on.tracker.refOf({ repo: target, number: issue.number });
+    const scoped = scopePlace({ kind: run.kind, source: on.tracker.source, target, sync: run.config.sync, request: { ...request, people: read.people ?? [] }, taken: on.places.get(target), active: active.length, plannedAdds: on.planned.adds, refOf }, read.issues, (issues) => planSync(issues, imported, on.rules, on.tracker, linkedRefs(tasks)));
+    if (scoped.place !== undefined) {
+        on.places.set(target, scoped.place);
     }
-    const plan = gate.plan;
-    on.planned.adds += plan.steps.filter((step) => step.kind === 'add').length;
-    // The adds the scope hold kept back are told by its own line, so no CAPPED line counts them as well.
-    const waiting = gate.held > 0 ? addsOf(planned) : 0;
+    const { plan, scopeHolds } = scoped;
+    on.planned.adds += addsOf(plan);
     // A ruled issue's TRUST line already says why it was kept out, so the LEFT OUT line names only the others.
     const ruled = new Set(scoped.issues.filter((issue) => issue.ruled !== undefined).map((issue) => issue.number));
     const inside = insideReporters(scoped.issues);
     inside.forEach((reporter) => on.reporters.add(reporter.id));
     const leftOut = [
-        ...scopeLines(target, scoped.outside, gate.held > 0 ? { ...capped, held: 0 } : capped),
-        ...trustLines(target, scoped.issues, (issue) => on.tracker.refOf({ repo: target, number: issue.number })),
+        ...scoped.scopeLines,
+        ...trustLines(target, scoped.issues, refOf),
         ...reporterLines(target, inside, on.seen),
-        ...(waiting > 0 ? [`HELD ${target}: ${waiting} issue(s) of a new or wider import scope wait for ${KIT_NAME} issue sync --yes`] : []),
+        ...scoped.heldLines,
         ...leftOutLine(target, plan.leftOut.filter((number) => !ruled.has(number)).flatMap((number) => on.tracker.refOf({ repo: target, number }) ?? [])),
     ];
-    const scopeHolds = gate.tell ? [heldScopeLine(on.tracker.source, target, waiting, run.config.sync.maxNewPerSync)] : [];
     if (run.kind === 'preview') {
         [...previewLines(target, plan), ...leftOut].forEach(say);
         return { end: 'ok', written: 0, added: [], failures: [], scopeHolds };
@@ -184,41 +175,13 @@ async function syncTarget(run, on, target, say) {
         scopeHolds,
     };
 }
-/** How many tasks `plan` adds. */
-function addsOf(plan) {
-    return plan.steps.filter((step) => step.kind === 'add').length;
-}
-/**
- * The request a place's list reads: the team's scope with the accept label always counted (an issue a person
- * accepted is always meant for the team), no people of the core's own (the connector names the tracker's), and
- * `held`, the issue numbers the register holds active tasks for there.
- */
-export function scopeRequestOf(scope, acceptLabel, held) {
-    const labels = scope.labels.some((label) => label.toLowerCase() === acceptLabel.toLowerCase()) ? scope.labels : [...scope.labels, acceptLabel];
-    return { scope: { ...scope, labels }, people: [], held };
-}
-/** The numbers of the issues at `target` that the `active` imported tasks hold, by their refs. */
-export function heldAt(target, active, parseRef) {
-    return active.flatMap((task) => {
-        const at = task.ref === null ? undefined : parseRef(task.ref);
-        return at !== undefined && at.repo === target ? [at.number] : [];
-    });
-}
-/**
- * The lines saying what the scope and the caps kept out of a place: a SCOPE line for the issues outside the scope the
- * tracker gave, a CAPPED line for the adds the caps held back, with the key that held them.
- */
-export function scopeLines(target, outside, capped) {
-    return [
-        ...(outside > 0 ? [`SCOPE ${target}: ${outside} issue(s) outside the import scope dropped; sync.scope widens it`] : []),
-        ...(capped.held > 0 && capped.key !== undefined ? [`CAPPED ${target}: ${capped.held} more in scope, held for a later run; raise sync.${capped.key} or narrow sync.scope`] : []),
-    ];
-}
 /**
  * Why the tracker's own trust rule (sync/trust-rule.ts) let in or kept out each open issue of a place, one TRUST line
  * per verdict and block, by ref only (the text is the issue's, never shown here), at most SHOWN_LEFT_OUT refs a line,
- * then how many more; lines that let in come first. A verdict whose fact could not be read says so. An issue judged by
- * its authors' ties (no `ruled`) gets no line: the LEFT OUT line tells those.
+ * then how many more; lines that let in come first. A verdict whose fact could not be read says so: the issues that
+ * failed for one block share a line, its distinct reasons each shown once with a count, at most SHOWN_FAILED_REASONS,
+ * so a site whose reads fail in many ways still prints one line a block. An issue judged by its authors' ties (no
+ * `ruled`) gets no line: the LEFT OUT line tells those.
  */
 export function trustLines(target, issues, refOf) {
     const groups = new Map();
@@ -228,15 +191,37 @@ export function trustLines(target, issues, refOf) {
             continue;
         }
         const { ruled } = issue;
-        const key = ruled.trusted ? `let in, ${plainLine(ruled.why)}` : `kept out, ${plainLine(ruled.why)}${ruled.failed === undefined ? '' : ` (${plainLine(ruled.failed)})`}`;
-        groups.set(key, [...(groups.get(key) ?? []), ref]);
+        const key = `${ruled.trusted ? 'let in' : 'kept out'}, ${plainLine(ruled.why)}`;
+        const group = groups.get(key) ?? { refs: [], failed: new Map() };
+        group.refs.push(ref);
+        if (!ruled.trusted && ruled.failed !== undefined) {
+            const reason = plainLine(ruled.failed);
+            group.failed.set(reason, (group.failed.get(reason) ?? 0) + 1);
+        }
+        groups.set(key, group);
     }
     return [...groups]
         .sort(([a], [b]) => Number(b.startsWith('let in')) - Number(a.startsWith('let in')))
-        .map(([why, refs]) => {
+        .map(([why, { refs, failed }]) => {
         const more = refs.length - SHOWN_LEFT_OUT;
-        return `TRUST ${target}: ${refs.length} ${why}: ${refs.slice(0, SHOWN_LEFT_OUT).join(' ')}${more > 0 ? ` and ${more} more` : ''}`;
+        return `TRUST ${target}: ${refs.length} ${why}${failedReasons(failed)}: ${refs.slice(0, SHOWN_LEFT_OUT).join(' ')}${more > 0 ? ` and ${more} more` : ''}`;
     });
+}
+/** How many distinct failure reasons one TRUST line shows before it counts the rest. */
+export const SHOWN_FAILED_REASONS = 3;
+/**
+ * The distinct reasons a block's reads failed, as ` (reason)` for one issue, else each reason with its count, the most
+ * frequent first, at most SHOWN_FAILED_REASONS, then how many more; empty when no read failed.
+ */
+function failedReasons(failed) {
+    if (failed.size === 0) {
+        return '';
+    }
+    const ranked = [...failed].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+    const single = ranked.length === 1 && ranked[0]?.[1] === 1;
+    const shown = ranked.slice(0, SHOWN_FAILED_REASONS).map(([reason, count]) => (single ? reason : `${reason} x${count}`));
+    const more = ranked.length - SHOWN_FAILED_REASONS;
+    return ` (${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''})`;
 }
 /**
  * The line naming, by ref only, the open issues of a place the trust rule (sync/trust.ts) kept out: at most

@@ -3,6 +3,7 @@ import { ID_PATTERN } from '../core/ids.ts';
 import type { JsonlRecord } from '../core/jsonl.ts';
 import { parseIsoStamp, parseUtcDeadline } from '../core/time.ts';
 import { parseOwnerProofRecord, type OwnerProofRecord } from '../owner-proof/record.ts';
+import { parseOwnerAnswer, type OwnerAnswer } from './owner-answer.ts';
 import { BLOCKER_PRIORITY_ID, isTaskStatus, LEGACY_WAITING_STATUS, TASK_ID, WAIT_STATUSES, WORK_CLASS_NAME, type TaskStatus } from './model.ts';
 import { parseCard, type DecisionCard } from './card.ts';
 import { GOAL_TAG, isSlice } from './goals.ts';
@@ -24,8 +25,8 @@ import { parseWaits, type WaitReason } from './waits.ts';
  * `review` (T916), a task's `type` and `critical` mark (T1252), which replaced `kind`, and a `done` status's `watch`
  * (T1306), an update's `waits` (T1295), a task's `noGoal` mark (T1730), an update's `decided` mark (T1366) and its
  * `sizeBase` (T649), a task's `workClass` (T2076), a start's `oneCommit` mark (T2110), an update's hand step `audit`
- * (T2312), a card's `affects` (T2623), a task's `prepares` marker (T2453), an update's `securityVerdict` (T2761) and a task's `blocker` mark on p0 (T4329),
- * which an older reader ignores:
+ * (T2312), a card's `affects` (T2623), a task's `prepares` marker (T2453), an update's `securityVerdict` (T2761), a task's `blocker` mark on p0 (T4329)
+ * and its `level` (T5201), which an older reader ignores:
  * each reads there as none (an answered update as a note alone). An older teamrig re-serialized the events of the snapshot a rotation or
  * `compact` rewrites, so it dropped such a field there (the archive keeps the lines as written); this one copies
  * each kept line as written (compaction.ts).
@@ -108,6 +109,12 @@ export interface TaskFields {
    * prepStanding). Parsing checks only the format, so a goal dropped later still reads. Absent on older lines: none.
    */
   readonly prepares: TaskPrep | null;
+  /**
+   * The task's level (TASK_LEVELS, T5201): a `feature` groups the tasks it is planned after (its `after`), which are its
+   * parts, and is no work of its own (feature.ts). Null: a plain task. A level a newer teamrig writes reads as a feature
+   * here, so a grouping level this code does not know is never offered as work. Absent on older lines: a plain task.
+   */
+  readonly level: TaskLevel | null;
 }
 
 /** A task's prep marker: the goal and the slice of it the task prepares. */
@@ -133,6 +140,15 @@ export function isItemType(value: unknown): value is ItemType {
   return ITEM_TYPES.some((type) => type === value);
 }
 
+/** The levels a task may sit at above a plain one (`--level`, T5201): a `feature`, the whole its parts make. */
+export const TASK_LEVELS = ['feature'] as const;
+
+export type TaskLevel = (typeof TASK_LEVELS)[number];
+
+export function isTaskLevel(value: unknown): value is TaskLevel {
+  return TASK_LEVELS.some((level) => level === value);
+}
+
 /** How a type is spelled (`bug`): a well-spelled one this code does not know is a newer teamrig's, read as a task. */
 const TYPE_NAME = /^[a-z]+(?:-[a-z]+)*$/;
 
@@ -146,7 +162,7 @@ const LEGACY_KINDS: ReadonlyMap<unknown, Pick<TaskFields, 'type' | 'critical'>> 
   ['critical', { type: 'bug', critical: true }],
 ]);
 
-export const TASK_FIELD_NAMES = ['title', 'description', 'owner', 'source', 'ref', 'priority', 'due', 'goals', 'noGoal', 'week', 'after', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares'] as const;
+export const TASK_FIELD_NAMES = ['title', 'description', 'owner', 'source', 'ref', 'priority', 'due', 'goals', 'noGoal', 'week', 'after', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares', 'level'] as const;
 
 export type TaskFieldName = (typeof TASK_FIELD_NAMES)[number];
 
@@ -219,6 +235,11 @@ export interface UpdateEvent extends EventBase {
   readonly decided?: true;
   /** The owner's signed proof of a Decided (T4758 C1), written only beside `decided` while the proof is on. */
   readonly ownerProof?: OwnerProofRecord;
+  /**
+   * The owner's own answer on a Decided (T5900), written only beside `decided` by `owner decide`, so an act it approves
+   * rebuilds what the proof signed from the register; a leader's `update --decided` writes none.
+   */
+  readonly answer?: OwnerAnswer;
   /** What the task had cost on the UTC day its size was set, when it was set (T649); only an update that gives a size writes it. */
   readonly sizeBase?: SizeBase;
   /** A hand step file a session other than the task's owner audited for it, pinned at its sha256 (T2312); only `audit` writes it. */
@@ -287,7 +308,7 @@ const STATUS_NAME = /^[a-z]+(?:-[a-z]+)*$/;
 
 /**
  * The record an event is written as. A create line leaves out an empty `after`, a null `description`, `size`, `type`,
- * `pin`, `workClass` or `prepares` and a false `critical` or `noGoal`, which read back as none, so a task without them costs
+ * `pin`, `workClass`, `prepares` or `level` and a false `critical` or `noGoal`, which read back as none, so a task without them costs
  * no bytes and its line is the one an older teamrig wrote. A blocker priority, a create's or an update's, is written as
  * p0 with BLOCKER_FIELD (diskPriority).
  */
@@ -309,7 +330,8 @@ export function eventRecord(event: RegisterEvent): JsonRecord {
     (name === 'pin' && task.pin === null) ||
     (name === 'exempt' && task.exempt === null) ||
     (name === 'workClass' && task.workClass === null) ||
-    (name === 'prepares' && task.prepares === null);
+    (name === 'prepares' && task.prepares === null) ||
+    (name === 'level' && task.level === null);
   return { ...event, task: Object.fromEntries(Object.entries(task).filter(([name]) => !left(name))) };
 }
 
@@ -406,6 +428,13 @@ export function parseEvent(line: JsonlRecord): EventParse {
       if (ownerProof !== undefined && decided !== true) {
         return unreadable('ownerProof is only kept on a Decided');
       }
+      const answer = record['answer'] === undefined ? undefined : parseOwnerAnswer(record['answer']);
+      if (typeof answer === 'string') {
+        return unreadable(answer);
+      }
+      if (answer !== undefined && decided !== true) {
+        return unreadable('answer is only kept on a Decided');
+      }
       const sizeBase = record['sizeBase'] === undefined ? undefined : parseSizeBase(record['sizeBase']);
       if (typeof sizeBase === 'string') {
         return unreadable(sizeBase);
@@ -427,6 +456,7 @@ export function parseEvent(line: JsonlRecord): EventParse {
         ...(waits === undefined ? {} : { waits }),
         ...(decided === undefined ? {} : { decided }),
         ...(ownerProof === undefined ? {} : { ownerProof }),
+        ...(answer === undefined ? {} : { answer }),
         ...(sizeBase === undefined ? {} : { sizeBase }),
         ...(audit === undefined ? {} : { audit }),
         ...(securityVerdict === undefined ? {} : { securityVerdict }),
@@ -655,6 +685,12 @@ function readField(fields: { -readonly [K in TaskFieldName]?: TaskFields[K] }, n
         return `bad prepares ${JSON.stringify(value)}`;
       }
       fields.prepares = isTaskPrep(value) ? { goal: value.goal, slice: value.slice } : null;
+      return undefined;
+    case 'level':
+      if (value !== undefined && value !== null && (typeof value !== 'string' || !TYPE_NAME.test(value))) {
+        return `bad level ${JSON.stringify(value)}`;
+      }
+      fields.level = typeof value !== 'string' ? null : isTaskLevel(value) ? value : 'feature';
       return undefined;
   }
 }

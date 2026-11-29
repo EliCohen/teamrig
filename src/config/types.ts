@@ -235,7 +235,7 @@ export interface ChangesConfig {
 
 /** What teamrig prints for each level of work (src/register/level-names.ts): labels only, never a command's words. */
 export interface LevelsConfig {
-  /** `auto` (the tracker connector's names, else the default set), a tracker preset's name, or a map of every level. */
+  /** `auto` (the one tracker in use that declares names, else the default set), a tracker preset's name, or a map of every level. */
   readonly names: LevelNamesSetting;
 }
 
@@ -261,6 +261,19 @@ export interface PushGuardConfig {
   readonly pushToProtected: PushToProtected;
   /** The team's review gate entries, read on top of teamrig's generic list: adding one narrows, none removes a generic one. */
   readonly reviewPaths: readonly ReviewPath[];
+  /**
+   * The only paths, as review globs read the way `reviewPaths` reads them, an outside pull request may touch and merge
+   * on the answerer's own approval of its head (T3448). Every other path is sensitive, so a new one is until a team
+   * lists it.
+   */
+  readonly lowRiskPaths: readonly string[];
+  /**
+   * The paths, as review globs, that stay sensitive inside `lowRiskPaths` (T3448), as the generic review paths and the
+   * `reviewPaths` entries do. A change touching a sensitive path merges once the security reviewer approved its head (a
+   * leader's approval clears it too); one touching only low-risk paths, on the answerer's own approval. Every shipped
+   * host's declared repository globs (`HostDeclaration.repoGlobs`) stay sensitive whatever this list says.
+   */
+  readonly sensitivePaths: readonly string[];
 }
 
 /**
@@ -613,19 +626,15 @@ export function isUiMode(value: unknown): value is UiMode {
   return UI_MODES.some((mode) => mode === value);
 }
 
-/** The dedicated UI `teamrig ui` starts (T4761). */
+/** The dedicated UI `teamrig ui` starts (T4761): always the released UI this teamrig pins (T5129). */
 export interface UiConfig {
   readonly mode: UiMode;
-  /**
-   * The absolute path of a UI entry script to start in place of the released UI: a build of one's own, for work on
-   * the UI itself. Absent: the released UI.
-   */
-  readonly path?: string;
 }
 
 /**
  * How the owner proves an act is their own (T4758): a challenge signed by a key behind the OS's own gesture (Windows
- * Hello, Touch ID, polkit, a security key), checked against the keys pinned here.
+ * Hello, Touch ID, polkit, a security key), checked against the keys pinned here. Before the key's prompt, teamrig
+ * shows the act and the challenge's short code; a key prompt not started there is to be declined.
  */
 export interface OwnerProofConfig {
   /** The OS gesture that signs; none: no act asks for a proof, as before this key. */
@@ -1324,7 +1333,17 @@ export interface MergeConfig {
    * fork. The branch itself is pushed to and deleted from origin either way.
    */
   readonly remote: string;
+  /**
+   * What the command is told to check before it merges, in `TEAMRIG_MERGE_CHECKS`: `full` (the whole suite) unless set;
+   * `changed` where the forge's required checks run the whole suite before the merge, so the command runs only the
+   * changed files' checks and the suite never runs twice (T3421). Only a merge command takes it: a plain push lands
+   * before any required check runs.
+   */
+  readonly checks: MergeChecks;
 }
+
+/** The checks a merge command runs before it merges: the whole suite, or only the changed files' (`MergeConfig.checks`). */
+export type MergeChecks = 'full' | 'changed';
 
 /** A check `teamrig deploy` asks before it deploys: a program and its arguments, run without a shell from the main checkout. */
 export interface DeployCheckConfig {
@@ -1429,8 +1448,8 @@ export interface AlertsConfig {
    */
   readonly pageWebhookEnv?: string;
   /**
-   * The absolute path of a one-line file holding that URL, read at each page, so the URL never sits in an environment,
-   * a log or a session's read. Wins over `pageWebhookEnv` when both are set.
+   * The absolute path, or one from `~/`, of a one-line file holding that URL, read at each page, so the URL never
+   * sits in an environment, a log or a session's read. Wins over `pageWebhookEnv` when both are set.
    */
   readonly pageWebhookFile?: string;
   /**
@@ -1619,6 +1638,24 @@ export interface RushConfig {
    * (src/wake/rush-poke.ts).
    */
   readonly pokeAfterMinutes: number;
+}
+
+/**
+ * How many hours each kind of tracker thread may wait for an answer of ours in words: a security report, a bug from
+ * outside, a contributor's pull request, a comment on a thread we hold, a feature ask or a question (src/sync/clock.ts).
+ */
+export interface ReplyTargetHours {
+  readonly security: number;
+  readonly bug: number;
+  readonly pull: number;
+  readonly comment: number;
+  readonly feature: number;
+}
+
+/** The replies list: the threads that wait on the team for an answer, and how long each may wait. */
+export interface RepliesConfig {
+  /** Past 75% of its target a thread's owner is reminded once; past the target the lead is told it is late. */
+  readonly targetHours: ReplyTargetHours;
 }
 
 /**
@@ -1835,7 +1872,7 @@ export interface LaunchConfig {
   /** A Claude Code model alias, such as `best` or `opus`, or a full model id starting `claude-`. */
   readonly model?: string;
   readonly effort?: EffortLevel;
-  /** The session's project folder, an absolute path; unset, the team's (`TeamLink.project`). */
+  /** The session's project folder, an absolute path or one from `~/`; unset, the team's (`TeamLink.project`). */
   readonly project?: string;
   /** The terminal the session opens and reopens in, such as `headless` for one no one watches; unset, `open.terminal` (T5093). */
   readonly terminal?: TerminalChoice;
@@ -1866,8 +1903,9 @@ export interface TeamLink {
   /** The team whose lead this team's lead reports to; a team with none is the root of its own tree. */
   readonly parent?: string;
   /**
-   * The team's project folder, an absolute path: where its CLAUDE.md and rule files sit, and where its sessions
-   * work unless their own `launch` entry names another. Unset, the folder holding the team's pointer file.
+   * The team's project folder, an absolute path or one from `~/`: where its CLAUDE.md and rule files sit, and where
+   * its sessions work unless their own `launch` entry names another. Unset, the folder holding the team's pointer
+   * file.
    */
   readonly project?: string;
   /** Set when the team left a tree and became a root team (`teamrig team detach`, T5469); never beside a parent. */
@@ -2021,6 +2059,7 @@ export interface KitConfig {
   readonly hiring: HiringConfig;
   readonly burst: BurstConfig;
   readonly rush: RushConfig;
+  readonly replies: RepliesConfig;
   /** How `teamrig open` starts a session in a new terminal tab. */
   readonly open: OpenConfig;
   /** What `teamrig statusline` shows. */

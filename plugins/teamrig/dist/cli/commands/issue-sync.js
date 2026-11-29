@@ -14,7 +14,10 @@ import { ourLogins } from "../../sync/trust.js";
 import { applySteps, closedSince } from "../../sync/sync.js";
 import { GITHUB_REPOS_HOST } from "../../issues/host.js";
 import { sessionLogins } from "../../issues/status-push.js";
-import { GITHUB_SOURCE } from "../../register/model.js";
+import { ACTIVE_STATUSES, GITHUB_SOURCE } from "../../register/model.js";
+import { parseRef } from "../../issues/ref.js";
+import { formatScopeFile } from "../../sync/scope-hold.js";
+import { addsOf, heldAt, scopePlace, scopeRequestOf } from "./import-scope.js";
 import { GITHUB_ACTOR } from "../../register/policy.js";
 import { noPositionals } from "../args.js";
 import { hostsOf, reposOf } from "../issue-hosts.js";
@@ -22,7 +25,7 @@ import { openTeamKit, requireConfig } from "../kit.js";
 import { RefusedError } from "../runtime.js";
 import { teamRegister } from "../team-register.js";
 import { claimBudget, recordClaims } from "./issue-claim.js";
-import { pullThreads, recordClocks, repoThreads } from "./issue-clock.js";
+import { clockMarking, pullThreads, recordClocks, repoThreads } from "./issue-clock.js";
 import { fieldRunOf } from "./issue-field-push.js";
 import { reserveHour, settleHour } from "./issue-push-hour.js";
 import { issuePush, pushEndLine, pushRepos } from "./issue-push.js";
@@ -31,7 +34,7 @@ import { githubOffBy, readSyncState, reportAutoSync } from "./issue-sync-auto.js
 import { leftOutLines, previewLines, pullTaskLines, refusedReason, resultLines, shown, stepLine, syncExit } from "./issue-sync-lines.js";
 import { fileReporterStore, fileScopeStore, NO_TRACKER_SYNC, syncTrackers } from "./tracker-sync.js";
 import { githubWatcher } from "../../sync/watcher.js";
-import { githubState, openGithubState } from "../github-state.js";
+import { GITHUB_CONNECTOR_ID, githubState, openGithubState } from "../github-state.js";
 /**
  * `issue sync [--repo <owner/name>] [--yes]`: brings the task list in step with the GitHub issues of the team's
  * `github.repos`, inbound; `--push` plans the outbound half instead (issue-push.ts). Each repository is listed through the issue host port (issues/host.ts; on GitHub
@@ -75,7 +78,9 @@ export async function issueSync(args, runtime) {
     const started = runtime.clock.now();
     const since = closedSince(new Date(started), config.github.closedDays);
     // --repo names one GitHub repository, so a run given it reads no other tracker.
-    const others = args.flags.has('repo') ? NO_TRACKER_SYNC : await syncTrackers({ runtime, config, register, rules, since, kind: auto ? 'auto' : write ? 'yes' : 'preview', scopes: fileScopeStore(runtime.files, kit.paths), reporters: fileReporterStore(runtime.files, kit.paths) }, say);
+    const runKind = auto ? 'auto' : write ? 'yes' : 'preview';
+    const scopeStore = fileScopeStore(runtime.files, kit.paths);
+    const others = args.flags.has('repo') ? NO_TRACKER_SYNC : await syncTrackers({ runtime, config, register, rules, since, kind: runKind, scopes: scopeStore, reporters: fileReporterStore(runtime.files, kit.paths) }, say);
     const offBy = githubOffBy(runtime.env);
     if (offBy !== undefined) {
         say(`OFF ${offBy}=${CONNECTOR_OFF} turns the GitHub import off on this machine; nothing of it was read or written`);
@@ -119,6 +124,17 @@ export async function issueSync(args, runtime) {
     /** The open threads of the repositories read, for the response clock, and those repositories. */
     const threads = [];
     const clocked = new Set();
+    // The tracker marks whose post is the team's answer (tracker.clocks); one that cannot keeps every clock as it was.
+    const marking = clockMarking(host, ours);
+    if (write && marking.kind === 'off') {
+        say(marking.line);
+    }
+    const mark = marking.kind === 'marks' ? marking.mark : undefined;
+    // The scope each repository last took (scope-hold.ts), and the adds planned so far, which sync.maxNewPerSync counts across them.
+    const takenScopes = await scopeStore.read(GITHUB_SOURCE);
+    const places = new Map(takenScopes);
+    const planned = { adds: 0 };
+    const scopeHolds = [...others.scopeHolds];
     for (const repo of reposOf(config.github.repos, args.flags.get('repo'))) {
         const reach = await host.reach(repo, 'read');
         if (reach.kind === 'unreachable') {
@@ -132,6 +148,13 @@ export async function issueSync(args, runtime) {
             told.add(reach.scope);
             say(`ACCESS ${reach.access}`);
         }
+        const tasks = [...(await register.snapshot()).state.tasks.values()];
+        const imported = importedTasks(tasks, GITHUB_SOURCE);
+        const active = [...imported.values()].filter((task) => ACTIVE_STATUSES.includes(task.status));
+        // GitHub names the team's people by the logins of github.owners, so the request carries them itself.
+        const request = { ...scopeRequestOf(config.sync.scope, rules.acceptLabel, heldAt(repo, active, parseRef)), people: [...ours] };
+        // The whole open list is read, never the scope's alone: answer clocks, claims, security and mentions follow every
+        // issue of the repository; the scope cuts only what the import plans (scopePlace).
         const read = await host.list(repo, since);
         if (read.kind === 'failed') {
             say(`FAILED ${repo}: ${read.reason}; its tasks stay as they are`);
@@ -141,9 +164,13 @@ export async function issueSync(args, runtime) {
             continue;
         }
         read.notes.forEach((note) => say(`NOTE ${repo}: ${note}`));
-        const tasks = [...(await register.snapshot()).state.tasks.values()];
-        const imported = importedTasks(tasks, GITHUB_SOURCE);
-        const plan = planSync(read.issues, imported, rules, GITHUB_TRACKER, linkedRefs(tasks));
+        const scoped = scopePlace({ kind: runKind, source: GITHUB_SOURCE, target: repo, sync: config.sync, request, taken: places.get(repo), active: active.length, plannedAdds: planned.adds, refOf: (issue) => issueRef(repo, issue.number) }, read.issues, (issues) => planSync(issues, imported, rules, GITHUB_TRACKER, linkedRefs(tasks)));
+        if (scoped.place !== undefined) {
+            places.set(repo, scoped.place);
+        }
+        const { plan } = scoped;
+        planned.adds += addsOf(plan);
+        scopeHolds.push(...scoped.scopeHolds);
         // A security issue goes to its task's owner, else where the import would route it; an outsider's left-out report too.
         security.set(repo, securityIssues(read.issues, (issue) => imported.get(issueRef(issue.repo, issue.number))?.owner ?? issueOwner(issue, rules)));
         leftOut.set(repo, plan.leftOut);
@@ -156,13 +183,13 @@ export async function issueSync(args, runtime) {
             issueRoutes.push(...marked.routes);
             marked.routes.forEach((route) => say(`ISSUE NEWS ${route.to}: ${route.ref} ${route.changes.join(', ')}`));
         }
-        const leftOutText = leftOutLines(repo, plan.leftOut, rules.acceptLabel);
+        const leftOutText = [...scoped.scopeLines, ...scoped.heldLines, ...leftOutLines(repo, plan.leftOut, rules.acceptLabel)];
         let end = 'ok';
         let issueThreads = [];
         if (write) {
             const outcomes = await writeSteps(plan.steps);
             // Against the tasks as written, so an issue the import just took is held by its new task.
-            issueThreads = repoThreads(read.issues, [...(await register.snapshot()).state.tasks.values()], rules, ours);
+            issueThreads = mark === undefined ? [] : repoThreads(GITHUB_CONNECTOR_ID, read.issues, [...(await register.snapshot()).state.tasks.values()], rules, mark);
             claimRead.set(repo, read.issues);
             [...resultLines(repo, plan, outcomes), ...leftOutText].forEach(say);
             written += outcomes.filter((outcome) => outcome.result.ok).length;
@@ -190,12 +217,12 @@ export async function issueSync(args, runtime) {
         // One owner lookup, so the answer clocks and the pull request tasks route to the same people.
         const taskOwners = new Map(tasks.map((task) => [task.id, task.owner]));
         const ownerOf = (id) => taskOwners.get(id);
-        if (write) {
+        if (write && mark !== undefined) {
             // Only once both reads are in: a repository whose pull requests could not be read keeps every clock it had.
-            threads.push(...issueThreads, ...pullThreads(watch.open, (pull) => pullRecipient(pull, ours, ownerOf, watcher), ours));
+            threads.push(...issueThreads, ...pullThreads(GITHUB_CONNECTOR_ID, watch.open, (pull) => pullRecipient(pull, ours, ownerOf, watcher), mark));
             clocked.add(repo);
         }
-        const pullSteps = pullTasks(watch.events, { ours, ownerOf, watcher, held: new Set(tasks.flatMap((task) => (task.ref === null ? [] : [task.ref]))), rules });
+        const pullSteps = pullTasks(watch.events, { ours, ownerOf, watcher, held: new Set(tasks.flatMap((task) => (task.ref === null ? [] : [task.ref]))), rules, targetHours: config.replies.targetHours.pull });
         if (pullSteps.length > 0 && write) {
             const outcomes = await writeSteps(pullSteps);
             pullTaskLines(repo, outcomes).forEach(say);
@@ -250,6 +277,9 @@ export async function issueSync(args, runtime) {
         const { text, wake } = pullNewsText(events, ours);
         say(`PULL NEWS ${to}${wake ? ' (wakes)' : ''}: ${text}`);
     }
+    if (write && formatScopeFile(places) !== formatScopeFile(takenScopes)) {
+        await scopeStore.write(GITHUB_SOURCE, places);
+    }
     if (write) {
         (await recordClocks(runtime, kit, config, clocked, threads)).forEach(say);
     }
@@ -286,7 +316,7 @@ export async function issueSync(args, runtime) {
         }
     }
     if (auto) {
-        (await reportAutoSync(runtime, kit, config, { added, failures, leftOut, pulls, pullNews: news, security, mentions, mentionRoutes, mentionCuts, activityRoutes: activity, issues: issueMarks, issueRoutes, scopeHolds: others.scopeHolds })).forEach(say);
+        (await reportAutoSync(runtime, kit, config, { added, failures, leftOut, pulls, pullNews: news, security, mentions, mentionRoutes, mentionCuts, activityRoutes: activity, issues: issueMarks, issueRoutes, scopeHolds })).forEach(say);
     }
     else if (news.size > 0) {
         say(`NOTE only ${KIT_NAME} issue sync --auto tells the pull request news and keeps what it read, so the next run names it again`);

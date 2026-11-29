@@ -13,6 +13,7 @@ import { isRecord, stringField, type JsonRecord } from '../core/guards.ts';
 import { resolveKitHome, type Env } from '../core/home.ts';
 import { cliLauncherFolder } from '../restore/cli-launcher.ts';
 import type { PathProbe } from '../core/path-probe.ts';
+import type { FolderListing } from '../core/folder-walk.ts';
 import type { ProgramRunner } from '../core/program-runner.ts';
 import type { StoreFolders } from '../plugin-store/store.ts';
 import type { TranscriptSource } from '../budget/discover.ts';
@@ -22,6 +23,7 @@ import type { WorktreePorts } from '../worktree/remove.ts';
 import type { RestorePorts } from '../restore/ports.ts';
 import type { Processes } from '../open/processes.ts';
 import type { SessionProcesses } from '../open/session-processes.ts';
+import type { StepHandoff } from '../open/step-handoff.ts';
 import type { CommitLog } from '../push-guard/commit-size.ts';
 import type { ChangeGit } from '../changes/source.ts';
 import type { RepoState } from '../push-guard/push.ts';
@@ -53,6 +55,7 @@ import { FakeClock } from './fake-clock.ts';
 import { FakeUserPath, quietRestore } from './fake-restore.ts';
 import { FakeSessionProcesses } from './fake-session-processes.ts';
 import { MemoryFiles } from './memory-files.ts';
+import { MemoryFolderListing } from './memory-folder-listing.ts';
 import { programOverGh } from './program-over-gh.ts';
 import { quietWorld } from './quiet-world.ts';
 import { shippedPermissions } from './shipped-permissions.ts';
@@ -166,6 +169,8 @@ export interface RunOptions {
   readonly timeZone?: string;
   /** The programs the CLI starts; default none is installed. */
   readonly processes?: Processes;
+  /** The session launcher a `launch --step` hands its plan to; default none started the run. */
+  readonly stepHandoff?: StepHandoff;
   /** Whether stdin and stdout are a terminal a person types in; default true, false as under an AI CLI's shell tool. */
   readonly interactive?: boolean;
   /** The running session's processes; default the kit's own (`CliHarness.sessionProcesses`). */
@@ -200,6 +205,8 @@ export interface RunOptions {
   readonly shippedHosts?: ShippedHosts;
   /** The worktrees `worktree remove` sees; default none. */
   readonly worktrees?: WorktreePorts;
+  /** The folder listing `team export` walks; default one over the harness's own files. */
+  readonly folders?: FolderListing;
   /**
    * The shutdown log and countdown `restore` sees; default no shutdown on record, a countdown that goes at once, and a
    * user PATH that already holds the kit home's bin folder, as on a machine a session start set up (T5095), so a
@@ -309,6 +316,7 @@ export class CliHarness {
       ...(options.secretsGit === undefined ? {} : { secretsGit: options.secretsGit }),
       ...(options.platform === undefined ? {} : { platform: options.platform }),
       ...(options.processes === undefined ? {} : { processes: options.processes }),
+      ...(options.stepHandoff === undefined ? {} : { stepHandoff: options.stepHandoff }),
       ...(options.interactive === undefined ? {} : { interactive: options.interactive }),
       sessionProcesses: options.sessionProcesses ?? this.sessionProcesses,
       ...(options.shell === undefined ? {} : { shell: options.shell }),
@@ -323,6 +331,7 @@ export class CliHarness {
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(options.shippedHosts === undefined ? {} : { shippedHosts: options.shippedHosts }),
       ...(options.worktrees === undefined ? {} : { worktrees: options.worktrees }),
+      folders: options.folders ?? new MemoryFolderListing(this.files),
       restore: options.restore ?? cliOnPathRestore(env, userHome),
       ...(options.kitTree === undefined ? {} : { kitTree: options.kitTree }),
       ...(options.installMark === undefined ? {} : { installMark: options.installMark }),

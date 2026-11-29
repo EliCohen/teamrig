@@ -1,21 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { KitReader } from '../../src/cli/kit.ts';
 import { RefusedError } from '../../src/cli/runtime.ts';
+import { answererClearance, overlapsOf, refusedClearance as refused, sensitivePathsOf, type MergeClearance, type OpenBranch } from '../../src/cli/approval-clearance.ts';
 import { mergeStandingOf, tabCallerOf, type MergeStanding } from '../../src/cli/ship-approval.ts';
 import { ENV, type Env } from '../../src/core/home.ts';
 import { answerNamesHead, approvedTaskOf, isCommitSha } from '../../src/register/approval.ts';
-import { type WorkCommit, workChanges } from '../../src/merge/work-commits.ts';
+import { landedRun, type WorkCommit, workChanges } from '../../src/merge/work-commits.ts';
 import { branchTaskOf } from '../../src/worktree/owner.ts';
+import { profileFor, slugOf, type RepoProfile } from './repos.ts';
 import { shipsInVersions, shipVersionFileOf, TEAMRIG_RELEASE_STAMPS, versionIn, type ReleaseStamp, type Version, type VersionFile } from './version-bump.ts';
-
-/**
- * Whether a merge may go ahead (T2788, security verdict on T2763): refused with why; the caller's own say (a root
- * team's lead, whom nobody approves); or the approval of `by`, one of the caller's leaders, given in the register.
- */
-export type MergeClearance =
-  | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'self' }
-  | { readonly kind: 'approved'; readonly by: string };
 
 /**
  * The variable Claude Code names a tab's session by. The ship tool is this repo's own and runs only from a Claude
@@ -31,8 +24,6 @@ export function taskOfBranch(branch: string): string | null {
   return branchTaskOf(branch) ?? null;
 }
 
-const refused = (reason: string): MergeClearance => ({ kind: 'refused', reason });
-
 /**
  * Whether `standing.caller` may merge `head`, the branch tip of task `taskId`, on the approval it names (`--approved`).
  * In order:
@@ -40,9 +31,11 @@ const refused = (reason: string): MergeClearance => ({ kind: 'refused', reason }
  * - a caller nobody approves (a root team's lead) clears itself;
  * - else `approved` must be a sha `head` starts with, the task must hold one of its approvers' approval
  *   (`approvedTaskOf`, as the push guard reads it), and that answer's note must name a sha `head` starts with, so an
- *   approval of an earlier head never clears a later one.
+ *   approval of an earlier head never clears a later one;
+ * - failing that, the answerer's merge reads the paths its head changes (`reads`, only then) and is cleared by
+ *   `answererClearance` (owner order, T3448).
  */
-export function mergeClearance(standing: MergeStanding, taskId: string, head: string, approved: string | null): MergeClearance {
+export function mergeClearance(standing: MergeStanding, taskId: string, head: string, approved: string | null, reads: ChangeReads): MergeClearance {
   const { caller, task, approvers } = standing;
   if (task === undefined) {
     return refused(`the register holds no task ${taskId}, the branch's task`);
@@ -60,13 +53,92 @@ export function mergeClearance(standing: MergeStanding, taskId: string, head: st
     return refused(`--approved ${approved} is not the branch head ${head}`);
   }
   const answered = approvedTaskOf([task], caller, approvers);
-  if (answered === undefined) {
-    return refused(`${taskId} (${task.status}) holds no approval of ${approvers.join(' or ')}: set it waiting approval:${approvers[0]} and ask for it naming ${head}`);
+  if (answered !== undefined && answerNamesHead(task, head)) {
+    return { kind: 'approved', by: answered.by };
   }
-  if (!answerNamesHead(task, head)) {
-    return refused(`${answered.by}'s approval of ${taskId} names no sha of the head ${head}: ask ${answered.by} to approve naming it`);
+  const unapproved =
+    answered === undefined
+      ? `${taskId} (${task.status}) holds no approval of ${approvers.join(' or ')}: set it waiting approval:${approvers[0]} and ask for it naming ${head}`
+      : `${answered.by}'s approval of ${taskId} names no sha of the head ${head}: ask ${answered.by} to approve naming it`;
+  if (caller !== standing.answerer) {
+    return refused(unapproved);
   }
-  return { kind: 'approved', by: answered.by };
+  const paths = reads.changedPaths(head);
+  return answererClearance(standing, task, head, unapproved, {
+    paths: paths.length,
+    sensitive: sensitivePathsOf(paths, standing),
+    overlaps: overlapsOf(paths, openBranchesOf(reads, standing, taskId)),
+  });
+}
+
+/**
+ * The open branches of other sessions' tasks (T3448): each branch of the repo, local or origin's, named for a task the
+ * register holds unshipped (`standing.open`) that is neither the merging task nor the caller's, with the paths it
+ * changes, read only for those.
+ */
+export function openBranchesOf(reads: ChangeReads, standing: Pick<MergeStanding, 'caller' | 'open'>, taskId: string): readonly OpenBranch[] {
+  return reads.taskBranches().flatMap(({ task, ref }) => {
+    const owner = standing.open.get(task);
+    return owner === undefined || owner === standing.caller || task === taskId ? [] : [{ task, owner, paths: reads.changedPaths(ref) }];
+  });
+}
+
+/** A branch of the repo named for a task (`taskOfBranch`), by its full ref. */
+export interface TaskBranch {
+  readonly task: string;
+  readonly ref: string;
+}
+
+/** The repo's local and origin's branches named for a task, read by `git for-each-ref`. */
+export function taskBranchesOf(git: GitText): readonly TaskBranch[] {
+  return git(['for-each-ref', '--format=%(refname)', 'refs/heads/', 'refs/remotes/origin/'])
+    .split('\n')
+    .flatMap((ref) => {
+      const task = taskOfBranch(ref.trim());
+      return task === null ? [] : [{ task, ref: ref.trim() }];
+    });
+}
+
+/**
+ * The repo reads of a merge's clearance: `changedPathsOf` a rev over origin's `main`, less the folders the repo's build
+ * regenerates (`regenerated`, its repos.json profile), as the approval hash reads the same head (`changePatch`); and
+ * its task branches (`taskBranchesOf`).
+ */
+export function repoChanges(git: GitText, main: string, regenerated: readonly string[]): ChangeReads {
+  return {
+    changedPaths: (rev) => changedPathsOf(git, rev, `refs/remotes/origin/${main}`, teamrigShipWritesOf(regenerated).generated),
+    taskBranches: () => taskBranchesOf(git),
+  };
+}
+
+/**
+ * `repoChanges` for the repo `origin` names, its `main` and `regenerated` read from that repo's `profiles` entry at the
+ * first read and kept: only the answerer's clearance reads the repo, so another caller's merge never reads the
+ * remote or needs a profile for it.
+ */
+export function originRepoChanges(git: GitText, profiles: ReadonlyMap<string, RepoProfile>): ChangeReads {
+  let reads: ChangeReads | null = null;
+  const repo = (): ChangeReads => {
+    if (reads === null) {
+      const { main, regenerated } = profileFor(profiles, slugOf(git(['remote', 'get-url', 'origin'])));
+      reads = repoChanges(git, main, regenerated);
+    }
+    return reads;
+  };
+  return { changedPaths: (rev) => repo().changedPaths(rev), taskBranches: () => repo().taskBranches() };
+}
+
+/**
+ * The repo paths `rev` changes over its merge base with `mainRef` (T3448), listed as the review gate lists a change
+ * (`--name-only --no-renames`, so a rename names its old and its new path and a deletion its path), less the folders
+ * the build regenerates, which every approval hash leaves out too (`changePatch`). `-z` keeps a path with an odd
+ * character whole and unquoted, so the matchers read it as git stores it.
+ */
+export function changedPathsOf(git: GitText, rev: string, mainRef: string, generated: readonly string[]): readonly string[] {
+  const from = git(['merge-base', rev, mainRef]).trim();
+  return git(['diff', '--name-only', '-z', '--no-renames', from, rev, '--', '.', ...excludedOf(generated)])
+    .split('\0')
+    .filter((path) => path !== '');
 }
 
 /** The caller and team a merge runs for, from `$TEAMRIG_SESSION` and `$TEAMRIG_TEAM`, and its tab, from `$CLAUDE_CODE_SESSION_ID`. */
@@ -82,10 +154,20 @@ export type StandingOf = (team: string, caller: string, taskId: string) => Promi
 /** The session the merging tab is bound to, which must be the one the caller names (`tabCallerOf`); rejects with `RefusedError` otherwise. */
 export type TabCallerOf = (team: string, hostSession: string, caller: string) => Promise<string>;
 
-/** What a merge's clearance reads: the tab's session, then that session's standing. */
+/** What the answerer's clearance reads of the repo (T3448): the paths a rev changes over main, and the branches named for a task. */
+export interface ChangeReads {
+  readonly changedPaths: (rev: string) => readonly string[];
+  readonly taskBranches: () => readonly TaskBranch[];
+}
+
+/** The repository paths through which the shipped hosts change what a session does (`repoGlobsOf`), read once the merge needs them. */
+export type HostGlobs = () => Promise<readonly string[]>;
+
+/** What a merge's clearance reads: the tab's session, then that session's standing, then, for the answerer, the repo. */
 export interface MergeReads {
   readonly tabCallerOf: TabCallerOf;
   readonly standingOf: StandingOf;
+  readonly changes: ChangeReads;
 }
 
 /**
@@ -124,7 +206,7 @@ export async function clearTaskMerge(caller: MergeCaller, reads: MergeReads, tas
     }
     throw error;
   }
-  return mergeClearance(standing, taskId, head, approved);
+  return mergeClearance(standing, taskId, head, approved, reads.changes);
 }
 
 /** The clearance of a merge of `branch` at `head`, on the approved sha the caller names (`--approved`) or null. */
@@ -134,10 +216,11 @@ export type ClearMerge = (branch: string, head: string, approved: string | null)
  * `clearMerge` for the session, team and tab `env` names (`$TEAMRIG_SESSION`, `$TEAMRIG_TEAM`,
  * `$CLAUDE_CODE_SESSION_ID`), reading the inbox marks and the register through `reader`. The session must be the one
  * the tab is bound to, so a typed name merges no other session's task; the marks are files of the shared account
- * (stopgap T791), so the guards stay the trust boundary.
+ * (stopgap T791), so the guards stay the trust boundary. `changes` reads the repo for the answerer's clearance,
+ * and `hostGlobs` the hosts' paths that clearance counts sensitive.
  */
-export function clearMergeFrom(env: Env, reader: KitReader): ClearMerge {
-  const { caller, reads } = mergeContextOf(env, reader);
+export function clearMergeFrom(env: Env, reader: KitReader, changes: ChangeReads, hostGlobs: HostGlobs): ClearMerge {
+  const { caller, reads } = mergeContextOf(env, reader, changes, hostGlobs);
   return (branch, head, approved) => clearMerge(caller, reads, branch, head, approved);
 }
 
@@ -145,17 +228,18 @@ export function clearMergeFrom(env: Env, reader: KitReader): ClearMerge {
 export type ClearTaskMerge = (taskId: string, head: string, approved: string | null) => Promise<MergeClearance>;
 
 /** `clearTaskMerge` for the session, team and tab `env` names, read as `clearMergeFrom` reads them. */
-export function clearTaskMergeFrom(env: Env, reader: KitReader): ClearTaskMerge {
-  const { caller, reads } = mergeContextOf(env, reader);
+export function clearTaskMergeFrom(env: Env, reader: KitReader, changes: ChangeReads, hostGlobs: HostGlobs): ClearTaskMerge {
+  const { caller, reads } = mergeContextOf(env, reader, changes, hostGlobs);
   return (taskId, head, approved) => clearTaskMerge(caller, reads, taskId, head, approved);
 }
 
-function mergeContextOf(env: Env, reader: KitReader): { readonly caller: MergeCaller; readonly reads: MergeReads } {
+function mergeContextOf(env: Env, reader: KitReader, changes: ChangeReads, hostGlobs: HostGlobs): { readonly caller: MergeCaller; readonly reads: MergeReads } {
   return {
     caller: { session: env[ENV.session]?.trim(), team: env[ENV.team]?.trim(), hostSession: env[TAB_VARIABLE]?.trim() },
     reads: {
       tabCallerOf: (team, hostSession, session) => tabCallerOf(reader, team, hostSession, session),
-      standingOf: (team, session, taskId) => mergeStandingOf(reader, team, session, taskId),
+      standingOf: async (team, session, taskId) => mergeStandingOf(reader, team, session, taskId, await hostGlobs()),
+      changes,
     },
   };
 }
@@ -226,7 +310,15 @@ const DIFF_OPTIONS = ['--no-renames', '--no-color', '--no-ext-diff', '--text', '
  * of the head its approver named.
  */
 export function changePatch(git: GitText, rev: string, mainRef: string, writes: ShipWrites): string {
-  const from = git(['merge-base', rev, mainRef]).trim();
+  return changePatchFrom(git, git(['merge-base', rev, mainRef]).trim(), rev, writes);
+}
+
+/**
+ * The same fingerprint of what `rev` changes over `from`, an ancestor: for a branch stacked on a parent that merged
+ * first, the parent's last commit inside it, so the parent's work, which main holds under new shas, is no part of it
+ * (T3343).
+ */
+export function changePatchFrom(git: GitText, from: string, rev: string, writes: ShipWrites): string {
   return diffHash(git(['diff', '--unified=0', ...DIFF_OPTIONS, from, rev, '--', '.', ...excludedOf(writes.generated)]), writes, shipsInAt(git, from, rev));
 }
 
@@ -370,31 +462,61 @@ export function workCommitsOf(git: GitText, rev: string, mainRef: string, writes
   });
 }
 
+/** What `approvedRebase` reads of a head against main. */
+export interface RebaseReads {
+  /** The work commits `rev` carries over main, with their patch ids (`workCommitsOf`). */
+  readonly workOf: (rev: string) => readonly WorkCommit[];
+  /** `rev`'s leading work commits whose patch main carries under another sha: a parent that merged first (`landedRun`). */
+  readonly landedOf: (rev: string) => readonly WorkCommit[];
+}
+
+/** What a --merge run reads of a head against main to hold it to its approval (ship-commits.ts). */
+export interface ApprovalReads extends RebaseReads {
+  /** The fingerprint of what `rev` changes, regenerated paths apart: over main (`changePatch`), or over `from`, one of its commits (`changePatchFrom`). */
+  readonly patchOf: (rev: string, from: string | null) => string;
+}
+
 /**
- * Whether a head is a rebase of the approved one (`approvedRebase`): `rebased`, with the approved head's full sha and
- * its count of work commits; `unknown`, when the approved sha names no commit here; `differs`, naming each change.
+ * The approval reads of a repo against `mainRef`. `writesOf` is called at each read, never here: a profile whose
+ * regenerated paths no approval can skip (`shipWritesOf` throws) then refuses only a --merge, not every ship.
+ */
+export function approvalReads(git: GitText, mainRef: string, writesOf: () => ShipWrites): ApprovalReads {
+  return {
+    patchOf: (rev, from) => (from === null ? changePatch(git, rev, mainRef, writesOf()) : changePatchFrom(git, from, rev, writesOf())),
+    workOf: (rev) => workCommitsOf(git, rev, mainRef, writesOf()),
+    landedOf: (rev) => landedRun(workCommitsOf(git, rev, mainRef, writesOf()), workCommitsOf(git, mainRef, rev, writesOf())),
+  };
+}
+
+/**
+ * Whether a head is a rebase of the approved one (`approvedRebase`): `rebased`, with the approved head's full sha, its
+ * count of work commits of its own and its leading ones main holds already (`landed`, a parent that merged first);
+ * `unknown`, when the approved sha names no commit here; `differs`, naming each change.
  */
 export type ApprovedRebase =
-  | { readonly kind: 'rebased'; readonly approved: string; readonly work: number }
+  | { readonly kind: 'rebased'; readonly approved: string; readonly work: number; readonly landed: readonly WorkCommit[] }
   | { readonly kind: 'unknown'; readonly reason: string }
   | { readonly kind: 'differs'; readonly reason: string };
 
 /**
  * Whether `head` is a rebase of the head `approved` names: the same work commits, patch for patch, in the same order
- * (T2913), read by `workOf` (`workCommitsOf`). Main moving under an approved branch then needs no new approval, as the
- * ship sets the version files and the dist again; a changed, dropped, added or reordered work commit differs.
+ * (T2913), read by `reads`. Main moving under an approved branch then needs no new approval, as the ship sets the
+ * version files and the dist again; a changed, dropped, added or reordered work commit differs. The approved head's
+ * leading commits main holds under other shas, a parent that merged first, are no part of the compare (T3343): a ship
+ * or catch-up replays only the branch's own commits onto main.
  */
-export function approvedRebase(git: GitText, workOf: (rev: string) => readonly WorkCommit[], approved: string, head: string): ApprovedRebase {
+export function approvedRebase(git: GitText, reads: RebaseReads, approved: string, head: string): ApprovedRebase {
   let full: string;
   try {
     full = git(['rev-parse', '--verify', '--quiet', `${approved}^{commit}`]).trim();
   } catch {
     return { kind: 'unknown', reason: `--approved ${approved} is not the branch head ${head.slice(0, 9)}, nor a commit here to compare its work with` };
   }
-  const work = workOf(full);
-  const changes = workChanges(work, workOf(head));
+  const landed = reads.landedOf(full);
+  const work = reads.workOf(full).filter((commit) => !landed.some((one) => one.sha === commit.sha));
+  const changes = workChanges(work, reads.workOf(head));
   if (changes.length > 0) {
     return { kind: 'differs', reason: `the head ${head.slice(0, 9)} is not the approved ${full.slice(0, 9)} rebased: ${changes.join('; ')}` };
   }
-  return { kind: 'rebased', approved: full, work: work.length };
+  return { kind: 'rebased', approved: full, work: work.length, landed };
 }

@@ -29,8 +29,12 @@ function sessionVariableProblems(value) {
         ...(isVariableNames(identity) ? [] : ['its sessionVariables.identity must be names of environment variables, an empty list when it has none']),
     ];
 }
+/** What is wrong with the repository globs a host declares; a declaration that is no object is told so elsewhere. */
+function repoGlobProblems(value) {
+    return !isRecord(value) || isStringArray(value['repoGlobs']) ? [] : ['its repoGlobs must be review globs, an empty list when it has none'];
+}
 export function hostDeclarationProblems(value) {
-    return [...declarationProblems('host', value), ...sessionVariableProblems(value)];
+    return [...declarationProblems('host', value), ...sessionVariableProblems(value), ...repoGlobProblems(value)];
 }
 export function isHostDeclaration(value) {
     return hostDeclarationProblems(value).length === 0;

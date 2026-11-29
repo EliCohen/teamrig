@@ -11,9 +11,9 @@ import { checkAttestation } from "../../kit/kit-attestation.js";
 import { kitMarkedPaths, markedMutex } from "../../kit/install-mark.js";
 import { channelReleaseOf, cloneRelease, isKitChannel, KIT_CHANNELS, listChannel } from "../../kit/kit-release.js";
 import { findProgram } from "../../open/host-program.js";
-import { cliLauncherPath, KIT_LAUNCHER_FILE } from "../../restore/cli-launcher.js";
+import { cliLauncherPath } from "../../restore/cli-launcher.js";
 import { cliOnPathSteps } from "../../restore/cli-on-path.js";
-import { installRunningKit, keptAsideNote, KIT_COMMAND_LOCK, kitInstallLockPath } from "../../kit/kit-self-install.js";
+import { installRunningKit, keptAsideNote, KIT_COMMAND_LOCK, kitInstallLockPath, kitRepairNote, kitRepairOf } from "../../kit/kit-self-install.js";
 import { damagedPreviewWhy, installKitVersion, KIT_LOCK_BUSY, kitInstallParts, kitLeftovers, listKitVersions, planKitUse, prunableKitVersions, pruneKitVersions, readKitCurrent, uninstallKit, useKitVersion, kitVersionFolder, } from "../../kit/kit-versions.js";
 import { noPositionals, requiredFlag, UsageError } from "../args.js";
 import { fileLockOf } from "../file-locks.js";
@@ -149,18 +149,13 @@ const COMMIT = /^[0-9a-f]{40}$/u;
 export const NEW_TERMINAL_NOTE = 'NOTE open a new terminal: one open already keeps the PATH it started with';
 /**
  * Puts `teamrig` on the user's PATH as a plugin's session start does (src/restore/cli-on-path.ts): the kit home's bin
- * launchers, then that folder added to the user's PATH, every entry kept. The kit launcher is the one the kit home
- * holds, else (a preview of a first install) this client's, so the step never undoes the launcher of a pinned version.
- * Without `write` it names each step and takes none; failed when a step fails.
+ * shims, then that folder added to the user's PATH, every entry kept. It runs once `launcherWritten` wrote the kit
+ * launcher the shims run, or as a preview of that, so the PATH never names a folder with no launcher in it. Without
+ * `write` it names each step and takes none; failed when a step fails.
  */
 async function cliPutOnPath(runtime, kitHome, write) {
     const { files, platform, restore } = runtime;
-    const launcherText = (await files.read(cliLauncherPath(kitHome))) ?? (await files.read(join(clientRootOf(runtime.self.script), KIT_LAUNCHER_FILE)).catch(() => undefined));
-    if (launcherText === undefined) {
-        runtime.out.stdout(`NOTE teamrig is not put on your PATH: ${clientRootOf(runtime.self.script)} ships no ${KIT_LAUNCHER_FILE}`);
-        return EXIT.failed;
-    }
-    const steps = await cliOnPathSteps({ files, kitHome, launcherText, platform, userPath: restore.userPath, markExecutable: restore.markExecutable });
+    const steps = await cliOnPathSteps({ files, kitHome, platform, userPath: restore.userPath, markExecutable: restore.markExecutable });
     if (steps.length === 0) {
         runtime.out.stdout(`UNCHANGED teamrig is on your PATH already (${restore.userPath.where})`);
         return EXIT.ok;
@@ -212,7 +207,8 @@ export async function kitInstall(args, runtime) {
     if (!args.switches.has(WRITE_SWITCH)) {
         const current = await readKitCurrent(runtime.files, kitHome);
         runtime.out.stdout(`PREVIEW nothing written (add --${WRITE_SWITCH} to write): copy ${release} from ${clientRoot} to ${kitVersionFolder(kitHome, KIT_VERSION)}; ` +
-            `current ${current?.version ?? 'no version'} -> ${KIT_VERSION} unless a pin or a newer version holds it`);
+            `current ${current?.version ?? 'no version'} -> ${KIT_VERSION} unless a pin or a newer version holds it; ` +
+            `then write ${cliLauncherPath(kitHome)}, the kit launcher, from the copy current names once it matches its integrity list`);
         return cliPutOnPath(runtime, kitHome, false);
     }
     const outcome = await installRunningKit({
@@ -234,10 +230,15 @@ export async function kitInstall(args, runtime) {
     return written === EXIT.ok ? cliPutOnPath(runtime, kitHome, true) : written;
 }
 /**
- * Prints what an install of `release` did, then writes the kit launcher of the version current names: refused for a
- * held lock or a release the install would not take, failed when no launcher could be written.
+ * Prints what an install of `release` did, a damaged kept copy it copied again first, then writes the kit launcher of
+ * the version current names: refused for a held lock or a release the install would not take, failed when no launcher
+ * could be written.
  */
 async function installReported(command, outcome, release, runtime, kitHome) {
+    const repaired = kitRepairOf(outcome);
+    if (repaired !== undefined) {
+        runtime.out.stdout(`NOTE ${kitRepairNote(repaired)}`);
+    }
     switch (outcome.kind) {
         case 'busy':
             throw new RefusedError(`teamrig ${command}: ${KIT_LOCK_BUSY}`);
@@ -256,9 +257,15 @@ async function installReported(command, outcome, release, runtime, kitHome) {
     }
     return launcherWritten(runtime, kitHome);
 }
-/** Writes the kit launcher of the version current names, saying whether it changed; failed when none could be written. */
+/**
+ * Writes the kit launcher of the version current names under the install lock, saying whether it changed: refused
+ * while another process holds the lock, failed when none could be written.
+ */
 async function launcherWritten(runtime, kitHome) {
-    const launcher = await syncKitLauncher(runtime.files, kitHome);
+    const launcher = await syncKitLauncher(runtime.files, kitHome, commandLockOf(runtime, kitHome));
+    if (launcher.kind === 'busy') {
+        throw new RefusedError(`teamrig kit: the kit launcher is not written: ${KIT_LOCK_BUSY}`);
+    }
     if (launcher.kind === 'missing') {
         runtime.out.stdout(`NOTE the kit launcher is not written: ${launcher.why}`);
         return EXIT.failed;

@@ -2,6 +2,7 @@ import { isRecord } from "../core/guards.js";
 import { ID_PATTERN } from "../core/ids.js";
 import { parseIsoStamp, parseUtcDeadline } from "../core/time.js";
 import { parseOwnerProofRecord } from "../owner-proof/record.js";
+import { parseOwnerAnswer } from "./owner-answer.js";
 import { BLOCKER_PRIORITY_ID, isTaskStatus, LEGACY_WAITING_STATUS, TASK_ID, WAIT_STATUSES, WORK_CLASS_NAME } from "./model.js";
 import { parseCard } from "./card.js";
 import { GOAL_TAG, isSlice } from "./goals.js";
@@ -22,8 +23,8 @@ import { parseWaits } from "./waits.js";
  * `review` (T916), a task's `type` and `critical` mark (T1252), which replaced `kind`, and a `done` status's `watch`
  * (T1306), an update's `waits` (T1295), a task's `noGoal` mark (T1730), an update's `decided` mark (T1366) and its
  * `sizeBase` (T649), a task's `workClass` (T2076), a start's `oneCommit` mark (T2110), an update's hand step `audit`
- * (T2312), a card's `affects` (T2623), a task's `prepares` marker (T2453), an update's `securityVerdict` (T2761) and a task's `blocker` mark on p0 (T4329),
- * which an older reader ignores:
+ * (T2312), a card's `affects` (T2623), a task's `prepares` marker (T2453), an update's `securityVerdict` (T2761), a task's `blocker` mark on p0 (T4329)
+ * and its `level` (T5201), which an older reader ignores:
  * each reads there as none (an answered update as a note alone). An older teamrig re-serialized the events of the snapshot a rotation or
  * `compact` rewrites, so it dropped such a field there (the archive keeps the lines as written); this one copies
  * each kept line as written (compaction.ts).
@@ -62,6 +63,11 @@ export const ITEM_TYPES = ['task', 'bug'];
 export function isItemType(value) {
     return ITEM_TYPES.some((type) => type === value);
 }
+/** The levels a task may sit at above a plain one (`--level`, T5201): a `feature`, the whole its parts make. */
+export const TASK_LEVELS = ['feature'];
+export function isTaskLevel(value) {
+    return TASK_LEVELS.some((level) => level === value);
+}
 /** How a type is spelled (`bug`): a well-spelled one this code does not know is a newer teamrig's, read as a task. */
 const TYPE_NAME = /^[a-z]+(?:-[a-z]+)*$/;
 /** The field lines before T1252 marked a task with (`work`, `problem` or `critical`); read as a type and critical mark, never written. */
@@ -72,7 +78,7 @@ const LEGACY_KINDS = new Map([
     ['problem', { type: 'bug', critical: false }],
     ['critical', { type: 'bug', critical: true }],
 ]);
-export const TASK_FIELD_NAMES = ['title', 'description', 'owner', 'source', 'ref', 'priority', 'due', 'goals', 'noGoal', 'week', 'after', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares'];
+export const TASK_FIELD_NAMES = ['title', 'description', 'owner', 'source', 'ref', 'priority', 'due', 'goals', 'noGoal', 'week', 'after', 'size', 'type', 'critical', 'pin', 'exempt', 'workClass', 'prepares', 'level'];
 /** The lead's answer to the approval a waiting task asks of it (T684): given, or declined with the note saying why. */
 export const APPROVAL_VERDICTS = ['approved', 'declined'];
 export function isApprovalVerdict(value) {
@@ -100,7 +106,7 @@ export function sizeProblem(value) {
 const STATUS_NAME = /^[a-z]+(?:-[a-z]+)*$/;
 /**
  * The record an event is written as. A create line leaves out an empty `after`, a null `description`, `size`, `type`,
- * `pin`, `workClass` or `prepares` and a false `critical` or `noGoal`, which read back as none, so a task without them costs
+ * `pin`, `workClass`, `prepares` or `level` and a false `critical` or `noGoal`, which read back as none, so a task without them costs
  * no bytes and its line is the one an older teamrig wrote. A blocker priority, a create's or an update's, is written as
  * p0 with BLOCKER_FIELD (diskPriority).
  */
@@ -121,7 +127,8 @@ export function eventRecord(event) {
         (name === 'pin' && task.pin === null) ||
         (name === 'exempt' && task.exempt === null) ||
         (name === 'workClass' && task.workClass === null) ||
-        (name === 'prepares' && task.prepares === null);
+        (name === 'prepares' && task.prepares === null) ||
+        (name === 'level' && task.level === null);
     return { ...event, task: Object.fromEntries(Object.entries(task).filter(([name]) => !left(name))) };
 }
 /** Parses one JSONL record. Unknown extra fields are ignored so later minor additions stay readable. */
@@ -217,6 +224,13 @@ export function parseEvent(line) {
             if (ownerProof !== undefined && decided !== true) {
                 return unreadable('ownerProof is only kept on a Decided');
             }
+            const answer = record['answer'] === undefined ? undefined : parseOwnerAnswer(record['answer']);
+            if (typeof answer === 'string') {
+                return unreadable(answer);
+            }
+            if (answer !== undefined && decided !== true) {
+                return unreadable('answer is only kept on a Decided');
+            }
             const sizeBase = record['sizeBase'] === undefined ? undefined : parseSizeBase(record['sizeBase']);
             if (typeof sizeBase === 'string') {
                 return unreadable(sizeBase);
@@ -238,6 +252,7 @@ export function parseEvent(line) {
                 ...(waits === undefined ? {} : { waits }),
                 ...(decided === undefined ? {} : { decided }),
                 ...(ownerProof === undefined ? {} : { ownerProof }),
+                ...(answer === undefined ? {} : { answer }),
                 ...(sizeBase === undefined ? {} : { sizeBase }),
                 ...(audit === undefined ? {} : { audit }),
                 ...(securityVerdict === undefined ? {} : { securityVerdict }),
@@ -449,6 +464,12 @@ function readField(fields, name, value, blocker) {
                 return `bad prepares ${JSON.stringify(value)}`;
             }
             fields.prepares = isTaskPrep(value) ? { goal: value.goal, slice: value.slice } : null;
+            return undefined;
+        case 'level':
+            if (value !== undefined && value !== null && (typeof value !== 'string' || !TYPE_NAME.test(value))) {
+                return `bad level ${JSON.stringify(value)}`;
+            }
+            fields.level = typeof value !== 'string' ? null : isTaskLevel(value) ? value : 'feature';
             return undefined;
     }
 }

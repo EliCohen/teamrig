@@ -125,7 +125,7 @@ async function teamConfigOf(runtime, team, below) {
     const format = runtime.configFormat ?? SHIPPED_CONFIG_FORMAT;
     const path = teamConfigFile(resolveKitHome(runtime.env, runtime.userHome), team);
     const chain = [...below, team];
-    return loadConfig(runtime.files, path, format.migrations, format.version, async (own) => {
+    return loadConfig(runtime.files, path, runtime.userHome, format.migrations, format.version, async (own) => {
         const parent = own.team?.parent;
         if (parent === undefined || chain.includes(parent)) {
             return undefined;
@@ -185,25 +185,26 @@ export function issueText(issue) {
 }
 /**
  * The config a command is about to write, read back as every later command will read it; refused, so nothing
- * is written, when it would not load or would load with a problem.
+ * is written, when it would not load or would load with a problem; `home` is the user's home folder its `~` paths read
+ * from.
  */
-export function checkedNextConfig(json) {
-    return checkedRead(json).config;
+export function checkedNextConfig(json, home) {
+    return checkedRead(json, home).config;
 }
 /**
  * The config a command rewrites from what this tab reads of it, refused when that read has a warning (#1478): the
  * tab reads a value only a newer teamrig knows as left out, so a write built from that read would delete it.
  */
-export function checkedWholeConfig(json) {
-    const { config, warnings } = checkedRead(json);
+export function checkedWholeConfig(json, home) {
+    const { config, warnings } = checkedRead(json, home);
     const [warning] = warnings;
     if (warning !== undefined) {
         throw new RefusedError(`nothing written: ${issueText(warning)}; a write from this tab would drop it`);
     }
     return config;
 }
-function checkedRead(json) {
-    const next = parseConfigText(formatConfig(json));
+function checkedRead(json, home) {
+    const next = parseConfigText(formatConfig(json), home);
     if (next.status !== 'loaded') {
         throw new RefusedError(`the new config cannot be read: ${issueText(next.issue)}`);
     }
