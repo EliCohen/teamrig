@@ -1,4 +1,5 @@
 import { priorityText } from "../../register/model.js";
+import { addCountText } from "../../sync/scope-hold.js";
 import { EXIT } from "../runtime.js";
 /** A sync's exit: failed when a place could not be read, else refused when the register refused a step, else ok. */
 export function syncExit(ends) {
@@ -13,9 +14,13 @@ export function refusedReason(outcomes) {
     const errors = outcomes.flatMap((outcome) => (outcome.result.ok ? [] : [outcome.result.error]));
     return errors.length === 0 ? undefined : `the task list refused ${errors.length} step(s), first: ${errors[0]}`;
 }
-export function previewLines(repo, plan) {
+/**
+ * What a preview prints for one place: its counts and its first steps. When the tracker's read was `cut` short
+ * (HostList.cut), the adds are "at least" their count, as an issue the read never reached may be one more.
+ */
+export function previewLines(repo, plan, cut) {
     return [
-        `REPO ${repo}: ${plan.inserted} to add, ${plan.changed} to change, ${plan.unchanged} unchanged`,
+        `REPO ${repo}: ${addCountText(plan.inserted, cut)} to add, ${plan.changed} to change, ${plan.unchanged} unchanged`,
         ...shown(plan.steps.map((step) => stepLine(step, step.kind === 'add' ? 'new' : step.id))),
     ];
 }

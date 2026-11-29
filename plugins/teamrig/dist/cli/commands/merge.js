@@ -11,6 +11,7 @@ import { JsonlEventLog } from "../../register/store.js";
 import { hostLockOf, logLineOf, nextResetFrom, teamAdmissionOf } from "../delivery-ports.js";
 import { callerOf } from "../inputs.js";
 import { openTeamKit, reloadTeamConfig, requireConfig, rosterOf, sessionIdOf, teamZone } from "../kit.js";
+import { ownerProofReader, teamProofState } from "../owner-proof-act.js";
 import { refuseUnderParentLock } from "../parent-lock.js";
 import { EXIT, RefusedError } from "../runtime.js";
 import { credentialFreeHooks } from "../../deploy/hooks.js";
@@ -51,6 +52,7 @@ export async function merge(args, runtime) {
             gated: config.pushGuard.pushToProtected === 'gated' ? { tree, roles: config.roles, commits: config.commits } : undefined,
             tasksFolder: kit.paths.tasks,
             focus: config.focus,
+            ownerApproval: { team: kit.paths.team, owner: config.register.ownerSource, state: await teamProofState(runtime, config) },
         }, {
             git: runtime.mergeGit,
             steps: stoppableSteps(runtime.steps, stop),
@@ -64,6 +66,7 @@ export async function merge(args, runtime) {
             merges: new MergeLog(runtime.files, places.merges),
             commitLog: runtime.commitLog,
             taskOf: async (id) => (await new JsonlEventLog(runtime.files, kit.paths.events).read()).state.tasks.get(id),
+            ownerProof: ownerProofReader(runtime, kit.paths, config),
             clock: runtime.clock,
             sleep: stoppableSleep(runtime.sleep, stop),
             lock: stoppableLock(lock, stop),

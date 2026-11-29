@@ -1,0 +1,102 @@
+import { formatConfig } from "../config/load.js";
+import { isRecord } from "../core/guards.js";
+import { toJsonlLine } from "../core/jsonl.js";
+import { eventRecord, TASK_LINE_VERSION } from "../register/events.js";
+import { sha256Of } from "../setup/backup.js";
+import { EVENTS_PATH } from "./import-checks.js";
+/**
+ * The files a team import writes (T5476 design, section 2; T5950 slice I2): each team's planned files, with the
+ * config of a team made root replaced by its detach's and the rules of the teams above appended to its rules.md, the
+ * config of a team hung under a new parent naming that parent, and the import record each team keeps for undo. Pure:
+ * the command writes them into a staging folder and moves each team's folder into place, only for a plan and checks
+ * with no refusal.
+ */
+/** The team config's and rules' files in a team's folder, as the import plan and checks name them. */
+const CONFIG_PATH = 'config.json';
+const RULES_PATH = 'rules.md';
+/** The import record's file in a team's folder; the install guard refuses a session's write to it. */
+export const IMPORT_RECORD_PATH = 'state/imported.json';
+/** The import record's format, raised when a field changes meaning, so an undo never misreads a newer record. */
+export const IMPORT_RECORD_FORMAT = 1;
+function writeOf(path, text) {
+    return { path, text, sha256: sha256Of(Buffer.from(text, 'utf8')) };
+}
+/** The config the import writes for a team: its detach's when made root, its new parent's name when re-parented. */
+function configOf(team, input) {
+    const detach = input.checks.detaches.find((planned) => planned.team === team.name);
+    if (detach !== undefined) {
+        return formatConfig(detach.config);
+    }
+    if (team.parent === team.bundleParent) {
+        return undefined;
+    }
+    const record = input.checks.configs.find((config) => config.team === team.name)?.record;
+    if (record === undefined) {
+        return undefined;
+    }
+    const linked = record['team'];
+    const link = isRecord(linked) ? linked : {};
+    return formatConfig({ ...record, team: { ...link, parent: team.parent } });
+}
+/**
+ * The imported event lines for each task of the team that leaves an audit, owner card or approval behind: one per
+ * task, as the fold reads a task's state from its own events alone; empty when none does.
+ */
+function importedLinesOf(team, input) {
+    const ids = new Set(input.checks.uncarried.filter((mark) => mark.team === team.name).map((mark) => mark.task));
+    return [...ids]
+        .map((id) => {
+        const event = { v: TASK_LINE_VERSION, type: 'imported', id, at: input.at, by: input.by, manifestSha256: input.manifestSha256 };
+        return toJsonlLine(eventRecord(event));
+    })
+        .join('');
+}
+/** The bundled events text with the imported lines appended, on a line of their own. */
+function withImported(text, lines) {
+    return text === '' || text.endsWith('\n') ? `${text}${lines}` : `${text}\n${lines}`;
+}
+/** A team's files with its config and rules as the import writes them; a rules.md the bundle lacks is added. */
+function filesOf(team, input) {
+    const config = configOf(team, input);
+    const imported = importedLinesOf(team, input);
+    const append = input.checks.detaches.find((planned) => planned.team === team.name)?.rulesAppend ?? '';
+    // A record a bundle carries is an earlier import's, of files this import may not write the same: this one's replaces it.
+    const own = input.plan.files.filter((file) => file.team === team.name && file.path !== IMPORT_RECORD_PATH);
+    const files = own.map((file) => {
+        if (file.path === CONFIG_PATH && config !== undefined) {
+            return writeOf(file.path, config);
+        }
+        if (file.path === RULES_PATH && append !== '') {
+            return writeOf(file.path, `${file.text}${append}`);
+        }
+        if (file.path === EVENTS_PATH && imported !== '') {
+            return writeOf(file.path, withImported(file.text, imported));
+        }
+        return { path: file.path, text: file.text, sha256: file.sha256 };
+    });
+    if (append !== '' && !own.some((file) => file.path === RULES_PATH)) {
+        files.push(writeOf(RULES_PATH, append));
+    }
+    if (imported !== '' && !own.some((file) => file.path === EVENTS_PATH)) {
+        files.push(writeOf(EVENTS_PATH, imported));
+    }
+    return files;
+}
+/** The import record's text: what an undo needs to remove exactly what the import wrote and nothing changed since. */
+function recordOf(team, files, input) {
+    const record = {
+        format: IMPORT_RECORD_FORMAT,
+        team: team.name,
+        at: input.at,
+        manifestSha256: input.manifestSha256,
+        files: files.map((file) => ({ path: file.path, sha256: file.sha256 })),
+    };
+    return writeOf(IMPORT_RECORD_PATH, `${JSON.stringify(record, null, 2)}\n`);
+}
+/** Each planned team's writes, in the plan's order. */
+export function importWrites(input) {
+    return input.plan.teams.map((team) => {
+        const files = filesOf(team, input);
+        return { team: team.name, files, record: recordOf(team, files, input) };
+    });
+}

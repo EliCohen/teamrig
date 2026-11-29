@@ -8,7 +8,9 @@ import { LANDING_COMMANDS } from "./route-pr.js";
  * What a session is told when the host would prompt for one of teamrig's own commands (T5070 S2, T5119): the prompt
  * refusal alone says only to take the next task, which leaves a session guessing why its own `teamrig list` was stopped.
  * A command whose allow rule `automode install` syncs (allow-sync.ts) names that rule and the install that adds it;
- * a command of a narrower sanctioned route names the route's exact form, never a wider rule (security note N2). Any
+ * a command of a narrower sanctioned route names the route's exact form, never a wider rule (security note N2). On a
+ * host or shell whose rules teamrig does not sync (Codex CLI keeps none, T6014), a synced command's hint says only to run
+ * it as one plain line, and a route command gets none, as the hint would name a rule or form that host does not read. Any
  * other teamrig command (a write past the team's files, the sync's exclusions, `exec approve`, `queue`, `test`) and any
  * line that is not one plain teamrig command get no hint: their refusal stays as it is.
  */
@@ -43,7 +45,7 @@ function shapeNotes(program, filter) {
  * The hint for a prompt on `line`, or undefined when it is no plain teamrig command whose route or synced rule a
  * session can use: the synced command's host rule and the install that adds it, or the route's exact form.
  */
-export function routeHintOf(line, cli, allowRulesFor) {
+export function routeHintOf(line, cli, rules) {
     const routeLine = routeLineOf(line);
     const call = routeLine === undefined ? undefined : kitCallOf(routeLine.words, cli);
     if (routeLine === undefined || call === undefined || !namesKit(call.program)) {
@@ -52,10 +54,14 @@ export function routeHintOf(line, cli, allowRulesFor) {
     const { command } = call.parsed;
     const notes = shapeNotes(call.program, routeLine.filter);
     if (ALLOW_COMMANDS.includes(command)) {
-        const rules = allowRulesFor(command).map((rule) => `\`${rule}\``).join(', ');
-        return `\`${KIT_NAME} ${command}\` reads or writes only the team's own files. It runs with no prompt once the person runs \`${KIT_NAME} automode install --yes\`, which adds the host rule ${rules}; until then, as one plain line of its own${notes}.`;
+        const own = `\`${KIT_NAME} ${command}\` reads or writes only the team's own files.`;
+        if (rules.kind === 'none') {
+            return `${own} This host keeps no allow rule ${KIT_NAME} syncs, so run it as one plain line of its own${notes}, with no ask to run it outside the host's sandbox.`;
+        }
+        const named = rules.allowRulesFor(command).map((rule) => `\`${rule}\``).join(', ');
+        return `${own} It runs with no prompt once the person runs \`${KIT_NAME} automode install --yes\`, which adds the host rule ${named}; until then, as one plain line of its own${notes}.`;
     }
-    const form = ROUTE_FORMS.get(command);
+    const form = rules.kind === 'none' ? undefined : ROUTE_FORMS.get(command);
     if (form === undefined) {
         return undefined;
     }

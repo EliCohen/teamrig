@@ -24,7 +24,7 @@ import { parseWaits } from "./waits.js";
  * (T1306), an update's `waits` (T1295), a task's `noGoal` mark (T1730), an update's `decided` mark (T1366) and its
  * `sizeBase` (T649), a task's `workClass` (T2076), a start's `oneCommit` mark (T2110), an update's hand step `audit`
  * (T2312), a card's `affects` (T2623), a task's `prepares` marker (T2453), an update's `securityVerdict` (T2761), a task's `blocker` mark on p0 (T4329)
- * and its `level` (T5201), which an older reader ignores:
+ * and its `level` (T5201), which an older reader ignores, and the `imported` record (T5950), which it skips as unreadable:
  * each reads there as none (an answered update as a note alone). An older teamrig re-serialized the events of the snapshot a rotation or
  * `compact` rewrites, so it dropped such a field there (the archive keeps the lines as written); this one copies
  * each kept line as written (compaction.ts).
@@ -95,6 +95,8 @@ export function parseSizeBase(value) {
     }
     return { day, w };
 }
+/** A sha256 as the register writes one: 64 lowercase hex digits. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 const WEEK = /^\d{4}-\d{2}-\d{2}$/;
 /** The largest size a task can have: the whole weekly limit. */
 export const MAX_SIZE_PCT = 100;
@@ -262,6 +264,12 @@ export function parseEvent(line) {
         case 'moved': {
             const to = record['to'];
             return typeof to === 'string' && ID_PATTERN.test(to) ? { kind: 'event', event: { ...base, type: 'moved', to } } : unreadable(`bad team ${JSON.stringify(to)}`);
+        }
+        case 'imported': {
+            const sha = record['manifestSha256'];
+            return typeof sha === 'string' && SHA256_HEX.test(sha)
+                ? { kind: 'event', event: { ...base, type: 'imported', manifestSha256: sha } }
+                : unreadable(`bad manifestSha256 ${JSON.stringify(sha)}`);
         }
         default:
             return unreadable(`unknown event type ${JSON.stringify(record['type'])}`);

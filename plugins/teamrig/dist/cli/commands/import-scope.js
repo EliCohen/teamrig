@@ -1,5 +1,5 @@
 import { KIT_NAME } from "../../core/home.js";
-import { gateScope, heldScopeLine, scopeMark } from "../../sync/scope-hold.js";
+import { addCountText, gateScope, heldScopeLine, scopeMark } from "../../sync/scope-hold.js";
 import { capPlan, scopeIssues } from "../../sync/scope.js";
 /**
  * Cuts `issues`, as the tracker listed them, to the scope (sync/scope.ts), plans them with `planOf`, caps the adds
@@ -20,8 +20,8 @@ export function scopePlace(run, issues, planOf) {
         plan: gate.plan,
         place: gate.place,
         scopeLines: [...narrowLines(run.target, run.request.scope, run.taken), ...scopeLines(run.target, scoped.outside, gate.held > 0 ? { ...capped, held: 0 } : capped)],
-        heldLines: waiting > 0 ? [`HELD ${run.target}: ${waiting} issue(s) of a new or wider import scope wait for ${KIT_NAME} issue sync --yes`] : [],
-        scopeHolds: gate.tell ? [heldScopeLine(run.source, run.target, waiting, run.sync.maxNewPerSync)] : [],
+        heldLines: waiting > 0 ? [`HELD ${run.target}: ${addCountText(waiting, run.cut)} issue(s) of a new or wider import scope wait for ${KIT_NAME} issue sync --yes`] : [],
+        scopeHolds: gate.tell ? [heldScopeLine(run.source, run.target, waiting, run.sync.maxNewPerSync, run.cut)] : [],
     };
 }
 /** How many tasks `plan` adds. */

@@ -3,7 +3,7 @@ import { maskCommand } from "./log-mask.js";
 import { ASK_REFUSED_NOTE, refusal } from "./permission.js";
 import { rerunForm } from "./rerun-forms.js";
 /**
- * The prompt refusal: under `prompts.hookAsks: refuse`, answers each permission prompt Claude Code is about to raise on
+ * The prompt refusal: under `prompts.hookAsks: refuse`, answers each permission prompt the AI CLI is about to raise on
  * its own (a call its permission rules do not allow in a mode that asks, a safety check that always asks), so no session
  * waits for hours on a prompt nobody answers. Each call gets the answer for its case: a Bash line that runs a
  * sanctioned route, or provably only reads, runs; a line teamrig's rules give a rerun form is refused quoting that
@@ -43,27 +43,33 @@ export function promptAnswerOf(call, reads, route, hint = () => undefined) {
     const said = line === undefined ? undefined : hint(line);
     return said === undefined ? { kind: 'refused' } : { kind: 'refused', hint: said };
 }
-/** Why the prompt for a `tool` call is refused, what the call's `hint` says of it, and what to do instead. */
-export function promptRefusedReason(tool, hint) {
-    return `Claude Code would ask a person to allow this ${tool} call. ${hint === undefined ? '' : `${hint} `}${ASK_REFUSED_NOTE}`;
+/** What a refusal calls a host whose name is not known: the hook runs under every AI CLI, so it never guesses one. */
+export const UNNAMED_HOST = 'The AI CLI';
+/** The asker a refusal names: the run's host by its name, else `UNNAMED_HOST`. */
+function askerOf(host) {
+    return host ?? UNNAMED_HOST;
 }
-/** Why the prompt for a `tool` call is refused, quoting the line to run instead. */
-export function rerunReason(tool, form) {
-    return `Claude Code would ask a person to allow this ${tool} call, and teamrig's rules give it a form that needs no prompt. Do not retry this line; rerun it as: ${form}`;
+/** Why the prompt `host` raises for a `tool` call is refused, what the call's `hint` says of it, and what to do instead. */
+export function promptRefusedReason(host, tool, hint) {
+    return `${askerOf(host)} would ask a person to allow this ${tool} call. ${hint === undefined ? '' : `${hint} `}${ASK_REFUSED_NOTE}`;
+}
+/** Why the prompt `host` raises for a `tool` call is refused, quoting the line to run instead. */
+export function rerunReason(host, tool, form) {
+    return `${askerOf(host)} would ask a person to allow this ${tool} call, and teamrig's rules give it a form that needs no prompt. Do not retry this line; rerun it as: ${form}`;
 }
 /**
- * The hook's reply for an answer to the prompt of a `tool` call: an allow for a route or a read-only line, which runs
- * it with no prompt, else a refusal whose reason the model reads; the turn goes on.
+ * The hook's reply for an answer to the prompt `host` raises for a `tool` call: an allow for a route or a read-only
+ * line, which runs it with no prompt, else a refusal whose reason the model reads; the turn goes on.
  */
-export function promptAnswerReply(tool, answer) {
+export function promptAnswerReply(host, tool, answer) {
     switch (answer.kind) {
         case 'route':
         case 'readonly':
             return { verdict: { kind: 'allow' } };
         case 'rerun':
-            return refusal(rerunReason(tool, answer.form));
+            return refusal(rerunReason(host, tool, answer.form));
         case 'refused':
-            return refusal(promptRefusedReason(tool, answer.hint));
+            return refusal(promptRefusedReason(host, tool, answer.hint));
     }
 }
 /**

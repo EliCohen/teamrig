@@ -30,6 +30,7 @@ function sourceAfter(event, before) {
             return event.changes.source ?? before;
         case 'status':
         case 'moved':
+        case 'imported':
             return before;
     }
 }
@@ -43,6 +44,8 @@ function servedEvent(event, context) {
             return servedUpdate(event, context);
         case 'moved':
             return { kind: 'moved', at: event.at, by: event.by, to: event.to };
+        case 'imported':
+            return { kind: 'imported', at: event.at, by: event.by, manifestSha256: event.manifestSha256 };
     }
 }
 function servedCreate(event, context) {

@@ -363,6 +363,8 @@ export function formatEvent(event, zone) {
         }
         case 'moved':
             return `${head} to=${event.to}`;
+        case 'imported':
+            return `${head} manifest=${shortSha256(event.manifestSha256)}`;
     }
 }
 /**

@@ -6,7 +6,7 @@ import { withAudit, type HandStepAudit } from './hand-step.ts';
 import { namesApprovedHead, namesUnapprovedCommit } from './head-sha.ts';
 import type { ProblemReview } from './review.ts';
 import type { SecurityVerdict } from './security-verdict.ts';
-import type { ApprovalVerdict, RegisterEvent, SizeBase, TaskFields, UpdateEvent } from './events.ts';
+import type { ApprovalVerdict, ImportedEvent, RegisterEvent, SizeBase, TaskFields, UpdateEvent } from './events.ts';
 import { WAIT_STATUSES, type TaskStatus } from './model.ts';
 import { namesNewWait, sameWait, type WaitReason } from './waits.ts';
 
@@ -33,6 +33,39 @@ export interface OwnerDecision {
   readonly ownerProof?: OwnerProofRecord;
   /** The owner's own answer (T5900), when `owner decide` wrote it; a leader's `update --decided` keeps none. */
   readonly answer?: OwnerAnswer;
+}
+
+/** A Decided that dropped approval waits (T5900): the decision, and whose approvals it dropped. */
+export interface ApprovalDecision extends OwnerDecision {
+  /** Who each approval wait it dropped named (`approval:<who>`), in the task's wait order. */
+  readonly cleared: readonly string[];
+}
+
+/**
+ * The approvals a task asked for and the latest Decided that gave one (T5900, T4758 C1 a). A merge or deploy of the
+ * approved work runs after the task moved on, when a status change has cleared `decided`, so this outlives status
+ * changes: the act checks the owner's signed answer against it.
+ */
+export interface ApprovalTrail {
+  /** Who the task ever waited on for an approval (`approval:<who>`), each once, in the order first asked. */
+  readonly asked: readonly string[];
+  /** The latest Decided that dropped an approval wait; null when none did. */
+  readonly decided: ApprovalDecision | null;
+}
+
+/** The trail of a task that never asked for an approval. */
+export const NO_APPROVALS: ApprovalTrail = { asked: [], decided: null };
+
+/** `trail` with the approvals `waits` ask for added to what it asked. */
+function askedIn(trail: ApprovalTrail, waits: readonly WaitReason[]): ApprovalTrail {
+  const named = waits.flatMap((reason) => (reason.kind === 'approval' ? [reason.who] : []));
+  const asked = [...new Set([...trail.asked, ...named])];
+  return asked.length === trail.asked.length ? trail : { ...trail, asked };
+}
+
+/** Who each approval wait of `held` named that `left` no longer holds: the approvals a Decided gave. */
+function approvalsDropped(held: readonly WaitReason[], left: readonly WaitReason[]): readonly string[] {
+  return held.flatMap((reason) => (reason.kind === 'approval' && !left.some((kept) => sameWait(kept, reason)) ? [reason.who] : []));
 }
 
 /** A task as the event log describes it after replaying every event in write order. */
@@ -68,6 +101,8 @@ export interface Task extends TaskFields {
    * decision; a new status clears it with the waits.
    */
   readonly decided: OwnerDecision | null;
+  /** The approvals it asked for and the latest Decided that gave one (T5900): unlike `decided`, a status change keeps it. */
+  readonly approvals: ApprovalTrail;
   /**
    * What will prove a `verifying` task works, from its latest status change; null in any other status, and on a
    * task set verifying before `--proof` existed, whose note says it (`proofOf` in verify.ts reads both).
@@ -196,6 +231,10 @@ export class RegisterFold {
       this.moved.set(event.id, event.to);
       return true;
     }
+    if (event.type === 'imported') {
+      this.tasks.set(event.id, imported(current, event));
+      return true;
+    }
     this.tasks.set(event.id, event.type === 'status' ? withStatus(current, event) : withChanges(current, event));
     return true;
   }
@@ -231,6 +270,7 @@ function created(id: string, fields: TaskFields, at: string, by: string): Task {
     card: null,
     answer: null,
     decided: null,
+    approvals: NO_APPROVALS,
     proof: null,
     watch: null,
     reparks: 0,
@@ -308,6 +348,7 @@ function withStatus(task: Task, event: Extract<RegisterEvent, { type: 'status' }
     card: WAIT_STATUSES.includes(event.status) ? (event.card ?? null) : null,
     answer,
     decided: null,
+    approvals: askedIn(task.approvals, waits),
     proof: event.status === 'verifying' ? (event.proof ?? null) : null,
     watch: event.status === 'done' ? (event.watch ?? null) : null,
     reparks: reparksAfter(task, event),
@@ -341,6 +382,15 @@ function reparksAfter(task: Task, event: Extract<RegisterEvent, { type: 'status'
 }
 
 /**
+ * A task a team import carried here (T5950): what was audited, asked or answered on the old machine is cleared, as
+ * its audits pin bytes the import rewrote and its card, decision, approval and verdict were given there; its status
+ * and waits stay, so the task asks anew.
+ */
+function imported(task: Task, { at, by }: ImportedEvent): Task {
+  return { ...task, audits: [], card: null, answer: null, decided: null, securityVerdict: null, updatedAt: at, updatedBy: by, ownerSeenAt: by === task.owner ? at : task.ownerSeenAt };
+}
+
+/**
  * An update's note from the task's owner is its note from then on, as a restated one on `set` is, so show and the
  * waiting text print it at once; a note from any other session adds context to the history only, since the note a
  * task shows is its owner's (T630). An update with a `verdict` is the lead's answer to the task's approval wait, its
@@ -360,6 +410,9 @@ function withChanges(task: Task, { changes, note, at, by, verdict, waits, decide
   const kept = waits !== undefined && waitable ? waits : task.waits;
   const decision =
     decided === true && waitable ? { by, at, note, ...(ownerProof === undefined ? {} : { ownerProof }), ...(ownerAnswer === undefined ? {} : { answer: ownerAnswer }) } : task.decided;
+  const cleared = decided === true && waitable ? approvalsDropped(task.waits, kept) : [];
+  const asked = waits !== undefined && waitable ? askedIn(task.approvals, kept) : task.approvals;
+  const approvals = cleared.length > 0 && decision !== null ? { ...asked, decided: { ...decision, cleared } } : asked;
   const base = changes.size === undefined ? task.sizeBase : (sizeBase ?? null);
   const next: Task = {
     ...task,
@@ -368,6 +421,7 @@ function withChanges(task: Task, { changes, note, at, by, verdict, waits, decide
     note: shown,
     answer,
     decided: decision,
+    approvals,
     waits: kept,
     waitsAt: namesNewWait(task.waits, kept) ? at : task.waitsAt,
     sizeBase: base,

@@ -2,6 +2,18 @@ import { withAudit } from "./hand-step.js";
 import { namesApprovedHead, namesUnapprovedCommit } from "./head-sha.js";
 import { WAIT_STATUSES } from "./model.js";
 import { namesNewWait, sameWait } from "./waits.js";
+/** The trail of a task that never asked for an approval. */
+export const NO_APPROVALS = { asked: [], decided: null };
+/** `trail` with the approvals `waits` ask for added to what it asked. */
+function askedIn(trail, waits) {
+    const named = waits.flatMap((reason) => (reason.kind === 'approval' ? [reason.who] : []));
+    const asked = [...new Set([...trail.asked, ...named])];
+    return asked.length === trail.asked.length ? trail : { ...trail, asked };
+}
+/** Who each approval wait of `held` named that `left` no longer holds: the approvals a Decided gave. */
+function approvalsDropped(held, left) {
+    return held.flatMap((reason) => (reason.kind === 'approval' && !left.some((kept) => sameWait(kept, reason)) ? [reason.who] : []));
+}
 /** The numeric part of a task id (`T12` → 12). */
 export function taskNumber(id) {
     return Number(id.slice(1));
@@ -51,6 +63,10 @@ export class RegisterFold {
             this.moved.set(event.id, event.to);
             return true;
         }
+        if (event.type === 'imported') {
+            this.tasks.set(event.id, imported(current, event));
+            return true;
+        }
         this.tasks.set(event.id, event.type === 'status' ? withStatus(current, event) : withChanges(current, event));
         return true;
     }
@@ -82,6 +98,7 @@ function created(id, fields, at, by) {
         card: null,
         answer: null,
         decided: null,
+        approvals: NO_APPROVALS,
         proof: null,
         watch: null,
         reparks: 0,
@@ -155,6 +172,7 @@ function withStatus(task, event) {
         card: WAIT_STATUSES.includes(event.status) ? (event.card ?? null) : null,
         answer,
         decided: null,
+        approvals: askedIn(task.approvals, waits),
         proof: event.status === 'verifying' ? (event.proof ?? null) : null,
         watch: event.status === 'done' ? (event.watch ?? null) : null,
         reparks: reparksAfter(task, event),
@@ -184,6 +202,14 @@ function reparksAfter(task, event) {
     return isRepark(task, event.status, event.waits ?? []) ? task.reparks + 1 : task.reparks;
 }
 /**
+ * A task a team import carried here (T5950): what was audited, asked or answered on the old machine is cleared, as
+ * its audits pin bytes the import rewrote and its card, decision, approval and verdict were given there; its status
+ * and waits stay, so the task asks anew.
+ */
+function imported(task, { at, by }) {
+    return { ...task, audits: [], card: null, answer: null, decided: null, securityVerdict: null, updatedAt: at, updatedBy: by, ownerSeenAt: by === task.owner ? at : task.ownerSeenAt };
+}
+/**
  * An update's note from the task's owner is its note from then on, as a restated one on `set` is, so show and the
  * waiting text print it at once; a note from any other session adds context to the history only, since the note a
  * task shows is its owner's (T630). An update with a `verdict` is the lead's answer to the task's approval wait, its
@@ -202,6 +228,9 @@ function withChanges(task, { changes, note, at, by, verdict, waits, decided, own
     const waitable = WAIT_STATUSES.includes(task.status);
     const kept = waits !== undefined && waitable ? waits : task.waits;
     const decision = decided === true && waitable ? { by, at, note, ...(ownerProof === undefined ? {} : { ownerProof }), ...(ownerAnswer === undefined ? {} : { answer: ownerAnswer }) } : task.decided;
+    const cleared = decided === true && waitable ? approvalsDropped(task.waits, kept) : [];
+    const asked = waits !== undefined && waitable ? askedIn(task.approvals, kept) : task.approvals;
+    const approvals = cleared.length > 0 && decision !== null ? { ...asked, decided: { ...decision, cleared } } : asked;
     const base = changes.size === undefined ? task.sizeBase : (sizeBase ?? null);
     const next = {
         ...task,
@@ -210,6 +239,7 @@ function withChanges(task, { changes, note, at, by, verdict, waits, decided, own
         note: shown,
         answer,
         decided: decision,
+        approvals,
         waits: kept,
         waitsAt: namesNewWait(task.waits, kept) ? at : task.waitsAt,
         sizeBase: base,

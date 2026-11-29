@@ -1029,6 +1029,36 @@ describe('runCli: hook install-guard', () => {
     }
   });
 
+  it("refuses a session's write of a team's import record, by a file tool or a shell line (T5950)", async () => {
+    const kit = new CliHarness();
+    const record = join(KIT, 'teams', 'app', 'state', 'imported.json');
+    const edit = JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: record, old_string: '{', new_string: '{"files":[]' }, cwd: APP });
+    const powershell = JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: `Set-Content -Path '${record}' -Value '{}'` }, cwd: APP });
+    const writes = [write(record), edit, powershell, bash(`echo {} > ${record.replaceAll('\\', '/')}`)];
+    if (process.platform === 'win32') {
+      // NTFS folds case, so another spelling names the same record.
+      writes.push(write(join(KIT, 'teams', 'app', 'STATE', 'IMPORTED.JSON')));
+    }
+    for (const stdin of writes) {
+      const result = await kit.run(['hook', 'install-guard'], { ...run, stdin });
+      assert.equal(decisionOf(result), 'deny', stdin);
+      assert.match(reasonOf(result) ?? '', /team app's import record/, stdin);
+    }
+    const read = JSON.stringify({ tool_name: 'Read', tool_input: { file_path: record }, cwd: APP });
+    assert.deepEqual(await kit.run(['hook', 'install-guard'], { ...run, stdin: read }), { code: EXIT.ok, stdout: [], stderr: [] }, 'a read of the record runs');
+    assert.deepEqual(await kit.run(['hook', 'install-guard'], { ...run, stdin: write(join(KIT, 'teams', 'app', 'state', 'notes.json')) }), { code: EXIT.ok, stdout: [], stderr: [] });
+  });
+
+  it("refuses a session's write in a team import's staging folder, by a file tool or a shell line (T6023 C1)", async () => {
+    const kit = new CliHarness();
+    const staged = join(KIT, 'import-staging', 'run', 'app', 'config.json');
+    for (const stdin of [write(staged), bash(`echo {} > ${staged.replaceAll('\\', '/')}`)]) {
+      const result = await kit.run(['hook', 'install-guard'], { ...run, stdin });
+      assert.equal(decisionOf(result), 'deny', stdin);
+      assert.match(reasonOf(result) ?? '', /teamrig team import's staging folder/, stdin);
+    }
+  });
+
   it("lets a team's own files in the kit home and a plain file run", async () => {
     const kit = new CliHarness();
     assert.deepEqual(await kit.run(['hook', 'install-guard'], { ...run, stdin: write(join(KIT, 'teams', 'app', 'notes.md')) }), { code: EXIT.ok, stdout: [], stderr: [] });
@@ -1245,6 +1275,12 @@ describe('runCli: which team', () => {
       const guard = await new CliHarness(CURRENT_TEAM).run(['hook', 'push-guard', '--host', 'other', '--team', 'app'], { ...options, stdin: sessionStart });
       assert.equal(guard.code, EXIT.refused);
       assert.match(guard.stdout[0] ?? '', /^REFUSED --host other is not one of the team's hosts \(claude-code\)/);
+    });
+
+    it('keeps a guard set refused too, as the Codex CLI runs its guards, so none of them lets a call through (T6028)', async () => {
+      const set = await new CliHarness(CURRENT_TEAM).run(['hook', 'guards', 'push-guard', 'exec-guard', '--host', 'other', '--team', 'app'], { ...options, stdin: sessionStart });
+      assert.equal(set.code, EXIT.refused);
+      assert.match(set.stdout[0] ?? '', /^REFUSED --host other is not one of the team's hosts \(claude-code\)/);
     });
 
     it('runs the hooks as before once the team lists the host, as a second team listing it does', async () => {

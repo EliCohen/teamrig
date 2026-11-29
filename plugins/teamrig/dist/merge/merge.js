@@ -22,6 +22,7 @@ import { withSshKeepalive } from "./ssh-keepalive.js";
 import { gatedVerdict } from "./gated-step.js";
 import { ORIGIN } from "./git.js";
 import { LOCKFILE } from "./manifest.js";
+import { ownerApprovalVerdict } from "./owner-approval.js";
 import { readPendingMerge, removePendingMerge, writePendingMerge } from "./pending-merges.js";
 import { checkExitCode, runReviewCheck } from "./review-check.js";
 import { reviewGateVerdict, taskOfBranch } from "./review-gate-step.js";
@@ -31,7 +32,8 @@ import { reviewGateVerdict, taskOfBranch } from "./review-gate-step.js";
  * gate holds and no dependency check clears, a task with a design note and no decision record under the decision record
  * gate), waits out deploy freezes on what the push deploys, takes the host lock,
  * rebases onto the fresh default branch, runs the dependency check when the branch changes the package files, the
- * review gate when the repo has one (a change of a review path waits for its reviewer) and, under
+ * owner-approval check while owner-only acts ask for a proof (a task that waited on the owner's approval lands only on
+ * the owner's signed approve of this work), the review gate when the repo has one (a change of a review path waits for its reviewer) and, under
  * `pushGuard.pushToProtected: gated`, the self-merge gates (a change that misses one waits for a leader's approval), and
  * pushes (the pre-push hook runs as a queued step), then logs what the self-merge gates let merge, tidies the branch away
  * and, when configured, fast-forwards the main checkout. It never deploys: a push a host deploys by itself is recorded
@@ -179,6 +181,32 @@ async function dependencyCheckRefusal(setup, ports, plan, taking, base) {
     }
     return { kind: 'refused', reason: `${changed}: the dependency check \`${argv.join(' ')}\` ${hookEndText(end)}, so ${branch} stays off ${defaultBranch}; its output is above` };
 }
+/**
+ * Why the owner's recorded approval of the branch's task does not hold for the rebased `base..head` (see
+ * {@link ownerApprovalVerdict}); undefined when it does, when the proof is off, or when the branch names no task the
+ * register has. A proved approval names the key that signed it.
+ */
+async function ownerApprovalRefusal(setup, ports, plan, base, head) {
+    if (setup.ownerApproval.state.kind === 'off') {
+        return undefined;
+    }
+    const id = taskOfBranch(plan.branch);
+    const task = id === undefined ? undefined : await ports.taskOf(id);
+    if (task === undefined) {
+        return undefined;
+    }
+    const approvalPorts = { ...ports.ownerProof, workCommits: (from, to) => ports.git.workCommits(plan.top, from, to) };
+    const verdict = await ownerApprovalVerdict(setup.ownerApproval, approvalPorts, task, base, head);
+    switch (verdict.kind) {
+        case 'clear':
+            return undefined;
+        case 'proved':
+            ports.say(`owner approval of ${task.id}: proved by owner key ${verdict.keyId}`);
+            return undefined;
+        case 'refused':
+            return { kind: 'refused', reason: `owner approval of ${task.id} does not hold for ${short(head)}: ${verdict.reason}` };
+    }
+}
 /** The review gate's ports: its check runs under the lock `taking` holds, recorded as a queued step, its lines redacted. */
 function reviewGatePorts(setup, ports, plan, taking) {
     const { top, branch, repo } = plan;
@@ -201,12 +229,13 @@ function reviewGatePorts(setup, ports, plan, taking) {
 }
 /**
  * The checks on what the rebase made from `base` to `head`, under the lock `taking` holds: the dependency check (see
- * {@link dependencyCheckRefusal}), the review gate (see {@link reviewGateVerdict}) and, under `gated`, the self-merge
+ * {@link dependencyCheckRefusal}), the owner-approval check (see {@link ownerApprovalRefusal}), the review gate (see
+ * {@link reviewGateVerdict}) and, under `gated`, the self-merge
  * step (see {@link gatedStep}). A new rebase makes a new change, so an approved gate hold binds it no more. Cleared lets
  * the merge go; else the refusal.
  */
 async function checksOf(setup, ports, plan, taking, base, head) {
-    const refused = await dependencyCheckRefusal(setup, ports, plan, taking, base);
+    const refused = (await dependencyCheckRefusal(setup, ports, plan, taking, base)) ?? (await ownerApprovalRefusal(setup, ports, plan, base, head));
     if (refused !== undefined) {
         return refused;
     }

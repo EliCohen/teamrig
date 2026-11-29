@@ -1443,6 +1443,7 @@ tracker's places; a `CAPPED` line says how many adds waited for a later run and 
 to the whole project is `sync.scope.all: true`. An `--auto` run adds nothing at a place whose scope is new or wider
 than a person last took: a `HELD` line counts the issues waiting, the lead gets one inbox line per scope, and the
 place's tasks still change and close; `teamrig issue sync --yes` takes the scope, and a same or narrower scope passes.
+A tracker's list cut at its read limit makes the `REPO`, `HELD` and lead's lines say `at least` the count of adds.
 
 On its own: with `github.repos` listed and `github.probeSeconds` above 0 (60 by default), the team's
 `teamrig issue watch` runs `teamrig issue sync --auto` within a probe of a change on GitHub. A new issue so reaches its
@@ -2710,13 +2711,18 @@ old, it first prints one `WARN` line each ([the check](requirements.md#the-requi
 
 ### teamrig team export
 
-Prints what a bundle of your team, to move it to another machine, would hold; it writes nothing yet. It walks the
+Prints what a bundle of your team, to move it to another machine, would hold, and with `--yes` writes it. It walks the
 team's folder, names a link (a symlink or a junction) without walking into it, and keeps the team's own files: the
 machine's (locks, backups, caches) and any file teamrig does not know are counted and left out, and so are the
 private ones unless you add `--include-private`. In each file it keeps, a path under the kit home, your home, a
 team's folder or a project folder becomes a token an import turns back into that machine's path. It stops with exit
 2, naming each, on a file that looks like it holds a secret (the shape, never the text), one it cannot read and a
 path under none of those folders. E-mail addresses, git authors and names in notes go in as written.
+
+The write is the owner's step: `--yes` is refused where an agent runs it (an agent's tool call, a script it runs or a
+hook), so the owner types `/teamrig team export ... --yes` in a tab or runs it in their own terminal. It writes each
+file under `teams/<team>/` in the folder, then `bundle.json`, the manifest, last, and prints the manifest's sha256,
+which the owner gives `team import --yes --manifest-sha` on the new machine.
 
 Flags:
 
@@ -2725,6 +2731,7 @@ Flags:
 - `--subtree`: every team below each named team too.
 - `--include-private`: the team's private files too.
 - `--skip <path,path>`: files it cannot read, left out.
+- `--yes`: write the bundle (the owner's alone).
 
 Example:
 
@@ -2743,6 +2750,14 @@ HIGHEST ID T120
 NOTE e-mail addresses, git authors and names in notes go in as written
 ```
 
+With `--yes`, the `DRY RUN` line goes and the write ends with:
+
+```text
+WROTE /home/you/shop-bundle: 42 file(s) and bundle.json
+MANIFEST SHA256 3f1c...e9a0
+NEXT on the new machine, after its dry run: teamrig team import <dir> --yes --manifest-sha 3f1c...e9a0
+```
+
 ### teamrig team import
 
 Prints what importing a bundle `team export` made would do on this machine; it writes nothing yet. It reads the
@@ -2756,11 +2771,19 @@ describe or a value it cannot read stops it, and the owner-gated keys a config s
 open owner cards and approvals not yet used were given on the old machine, so none crosses; each is listed. It stops
 with exit 2, naming each refusal.
 
+The write is the owner's step: `--yes` is refused where an agent runs it, so the owner types `/teamrig team import ...
+--yes --manifest-sha <sha256>` in a tab or runs it in their own terminal, with the sha256 `team export --yes`
+printed; a bundle whose `bundle.json` has another sha256 is refused before anything else is read. It writes every
+team into a staging folder under the kit home first, each file read back against its sha256, then moves each team's
+folder into place, never over a folder already there, each with `state/imported.json`, the record of what it wrote.
+
 Flags:
 
 - `--session <id|name>`: the caller; it must be the lead.
 - `--layout <team>=root|<parent>,...`: a team's new place: a root team, or under a bundled team or one already here.
 - `--map <token>=<path>,...`: a token's path on this machine; a `project:*` token always needs one.
+- `--yes`: write the teams (the owner's alone); it needs `--manifest-sha`.
+- `--manifest-sha <sha256>`: the manifest's sha256 `team export` printed; the import refuses any other bundle.
 
 Example:
 
@@ -7391,7 +7414,8 @@ The repository is the entry of `delivery.repos` whose `mainCheckout` is this che
 
 A repository not listed gets a NOTE and none of these. Then `teamrig merge` waits up to `delivery.wait.maxMinutes` (60),
 looking every `delivery.wait.pollSeconds` (30), for the freezes and the host lock (see `teamrig queue`; longer while its line moves), fetches,
-rebases onto origin's default branch, runs the `dependencyCheck` on a dependency change, the review gate and, under
+rebases onto origin's default branch, runs the `dependencyCheck` on a dependency change, the owner-approval check
+(see Owner approvals below), the review gate and, under
 `pushGuard.pushToProtected: gated`, the self-merge gates (see Gate holds below), and pushes there (or runs the
 `merge` command), the push a queued step in the ledger that runs the pre-push
 hook (kind `merge`, with the task the branch name holds and its register priority). It merged when origin's default branch is at the rebased commit, whatever the push's exit code. When origin
@@ -7402,7 +7426,16 @@ Like `teamrig queue`, it watches the processes that started it. Once its launchi
 push it runs, records exit 129, frees the lock and pushes no more (FAILED). Either way its session runs the same
 merge again in the background, with no human's OK.
 Exit 0 merged, 1 failed (FAILED and the reason; the branch is kept), 2 when the dependency check, the decision record
-gate, the review gate or a self-merge gate refused it, 75 when the merge command waits.
+gate, the owner-approval check, the review gate or a self-merge gate refused it, 75 when the merge command waits.
+
+Owner approvals (the owner proof not off): after the dependency check, `teamrig merge` weighs the task the branch
+names (`t<n>-…`, as the review gate reads it). A task that ever waited on `approval:<owner>` (`register.ownerSource`)
+merges only when it no longer waits on it, the proof is on (turned down refuses), and the latest Decided that gave an
+approval cleared the owner's with the owner's own signed `owner decide --approve`. That proof is checked again here,
+against the act rebuilt from the register and this host and the nonce ledger, and its commit's work must be what
+lands: the same commit, or the same work commits patch for patch after any a parent branch landed first. New work
+needs the owner's approval again. A proved approval prints `owner approval of T<n>: proved by owner key <key>`. A
+branch naming no task, or one the register lacks, and a task that never asked the owner, are not weighed.
 
 Review holds (`reviewGate`): after the rebase, `teamrig merge` lists the paths the change touches (a rename at both its
 paths, a deletion at its path) and matches them against the review entries: teamrig's own, which every gated repo

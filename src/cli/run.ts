@@ -207,8 +207,8 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   'exec run': { effect: 'write', flags: [], load: async () => (await execCommands()).run },
   'exec status': { effect: 'read', flags: ['team'], load: async () => (await execCommands()).status },
   'team create': { effect: 'write', flags: ['sessions', 'lead', 'parent', 'project'], switches: ['dry-run'], load: async () => (await setupCommands()).teamCreate },
-  'team export': { effect: 'read', flags: ['session', 'out', 'skip'], switches: ['subtree', 'include-private'], load: async () => (await teamExportCommand()).teamExport },
-  'team import': { effect: 'read', flags: ['session', 'layout', 'map'], load: async () => (await teamImportCommand()).teamImport },
+  'team export': { effect: 'write', flags: ['session', 'out', 'skip'], switches: ['subtree', 'include-private', 'yes'], load: async () => (await teamExportCommand()).teamExport },
+  'team import': { effect: 'write', flags: ['session', 'layout', 'map', 'manifest-sha'], switches: ['yes'], load: async () => (await teamImportCommand()).teamImport },
   'team split': { effect: 'write', flags: ['session', 'lead', 'sessions'], switches: ['dry-run'], load: async () => (await teamSplitCommand()).teamSplit },
   'team tree': { effect: 'read', flags: [], load: async () => (await teamCommands()).teamTree },
   rules: { effect: 'read', flags: ['session'], load: async () => (await rulesCommands()).rules },
@@ -463,16 +463,19 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       writes the team config, ties the project folder to the team (the lead defaults to lead) and
       starts a root team's lead on its first task, setting the team up; --parent hangs it under
       that team's lead in a tree of teams
-  team export <team[,team]> --out <dir> [--subtree] [--include-private] [--skip <paths>]
+  team export <team[,team]> --out <dir> [--subtree] [--include-private] [--skip <paths>] [--yes]
       the lead's dry run of a team move's bundle: walks each team's folder, never into a link, keeps
       the team's files, rewrites machine paths to tokens and prints what the bundle would hold;
       exit 2 on a file holding a secret, one it cannot read (--skip leaves it out) or a path under
-      no root; it writes nothing
-  team import <dir> [--layout <team>=root|<parent>,...] [--map <token>=<path>,...]
+      no root; --yes, the owner's alone, writes the bundle, its manifest last, and prints the
+      manifest's sha256 for the import
+  team import <dir> [--layout <team>=root|<parent>,...] [--map <token>=<path>,...] [--yes --manifest-sha <sha256>]
       the lead's dry run of a team move's import: checks every entry of the bundle against its
       manifest, places each team (one whose parent stayed behind becomes a root, planned as team
       detach plans it) and each token, reads each config as this teamrig does and lists what does
-      not cross; exit 2 on any refusal; it writes nothing
+      not cross; exit 2 on any refusal; --yes, the owner's alone, writes the teams of the bundle
+      whose manifest has the sha256 team export printed, each staged first, then moved into place
+      with its import record
   team split <team> --lead <id> --sessions <id,id> [--dry-run]
       moves sessions of the lead's team, with the tasks they own, into a new child team under it:
       the child's config and register, their files and renames, the parent's config trimmed; refused
@@ -1338,7 +1341,9 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       delivery.schedule.queueCutoffUtc to midnight UTC and in the
       resetBlackoutHours before the weekly token reset; waits up to delivery.wait.maxMinutes for
       deploy freezes on its deploysOnPush targets and for the host lock (longer while its line moves), rebases, runs the
-      dependencyCheck on a dependency change (REFUSED unless it exits 0), where reviewGate holds a
+      dependencyCheck on a dependency change (REFUSED unless it exits 0), while the owner proof is
+      not off REFUSES a branch whose t<n> task waited on approval:<owner> unless the owner's signed
+      approve still verifies and its commit's work is what lands, where reviewGate holds a
       change of a review path until its reviewer approves the branch's t<n> task (REFUSED with the
       set command that asks; reviewCheck clears a check path), under pushGuard.pushToProtected gated
       checks the self-merge gates (a live task of its own, a pass record of the rebased tree, commit
@@ -1552,8 +1557,10 @@ export async function runCli(given: readonly string[], runtime: CliRuntime): Pro
       const gated = await guardInputGate(args.command, { ...hookRuntime, hostEvent: args.hostEvent });
       return gated === undefined ? EXIT.ok : await command(args, gated);
     };
-    // A dry run is no act: it promises to write nothing, the act log included.
-    if (spec.effect !== 'write' || args.switches.has('dry-run')) {
+    // A dry run is no act: it promises to write nothing, the act log included; so is a settings writer's preview, its
+    // run without --yes (a team export's line naming its --out folder would stop the next export as a loose path).
+    const preview = isSettingsWriter(args.command) && !args.switches.has(WRITE_SWITCH);
+    if (spec.effect !== 'write' || args.switches.has('dry-run') || preview) {
       return await execute(hosted);
     }
     // Every write is an act the team's log keeps, its refusals too (T4813); loaded only for a write, so a hook or a

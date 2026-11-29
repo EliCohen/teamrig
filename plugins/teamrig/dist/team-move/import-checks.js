@@ -19,7 +19,7 @@ import { bundleFilePath } from "./bundle-format.js";
 const CONFIG_PATH = 'config.json';
 /** The team's rules file and its register's events, in a team's folder (TeamPaths teamRules, events). */
 const RULES_PATH = 'rules.md';
-const EVENTS_PATH = 'state/events.jsonl';
+export const EVENTS_PATH = 'state/events.jsonl';
 /** Whether `record` holds a value at `keyPath`. */
 function holds(record, keyPath) {
     let at = record;
@@ -203,13 +203,19 @@ export async function checkImport(input) {
 }
 /**
  * What of each task stays behind (design section 2): an audit pins a hand step file's bytes, which the token
- * rewrite changes, so the step is audited again here; an open owner card and an approval not yet used were given on
- * the old machine. The import writes none of them, and its dry run lists each.
+ * rewrite changes, so the step is audited again here; an open owner card, a security verdict, an owner decision and an
+ * approval not yet used were given on the old machine. The import writes none of them, and its dry run lists each.
+ * A verdict and a decision are listed with no card too: a status change drops the card but keeps the verdict, and a
+ * card set again with the same text would pass the security gate on the old reviewer's read (T6023 C4).
  */
 function uncarriedOf(tasks) {
     return [...tasks].flatMap(([team, held]) => [...held.values()].flatMap((task) => [
         ...task.audits.map((audit) => ({ team, task: task.id, kind: 'audit', detail: `${audit.path} at ${shortSha256(audit.sha256)}` })),
         ...(task.card === null ? [] : [{ team, task: task.id, kind: 'owner card', detail: task.card.question }]),
+        ...(task.securityVerdict === null
+            ? []
+            : [{ team, task: task.id, kind: 'security verdict', detail: `by ${task.securityVerdict.by} at ${task.securityVerdict.at}` }]),
+        ...(task.decided === null ? [] : [{ team, task: task.id, kind: 'owner decision', detail: `recorded by ${task.decided.by} at ${task.decided.at}` }]),
         ...(task.answer === null ? [] : [{ team, task: task.id, kind: 'approval', detail: `${task.answer.verdict} by ${task.answer.by} at ${task.answer.at}` }]),
     ]));
 }

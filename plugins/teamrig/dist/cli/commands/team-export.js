@@ -2,8 +2,10 @@ import { join, resolve } from 'node:path';
 import { resolveKitHome } from "../../core/home.js";
 import { walkFolder } from "../../core/folder-walk.js";
 import { SecretScanner } from "../../core/secrets.js";
+import { WRITE_SWITCH } from "../../core/settings-writers.js";
 import { deliveryDirOf } from "../../delivery/places.js";
 import { taskNumber } from "../../register/fold.js";
+import { bundleWrites } from "../../team-move/bundle-write.js";
 import { planExport } from "../../team-move/export-plan.js";
 import { teamInventory } from "../../team-move/inventory.js";
 import { onePositional, requiredFlag } from "../args.js";
@@ -13,10 +15,11 @@ import { EXIT, RefusedError } from "../runtime.js";
 import { teamRegister } from "../team-register.js";
 import { loadTree } from "../tree.js";
 /**
- * `team export <team[,team]> [--subtree] --out <dir> [--include-private] [--skip <paths>]` (T5476 design, T5950 slice
+ * `team export <team[,team]> [--subtree] --out <dir> [--include-private] [--skip <paths>] [--yes]` (T5476 design, T5950 slice
  * E2): the lead's dry run of a team move's bundle. It walks each team's folder without following a link, sides every
  * file by the team's inventory, rewrites machine paths to tokens and scans the rewritten bytes for secrets, then
- * prints what the bundle would hold and what stops it. It writes nothing; writing the bundle is the owner's step.
+ * prints what the bundle would hold and what stops it. With `--yes` (slice E3) it writes the bundle and prints the
+ * manifest's sha256; that write is the owner's step, refused where an agent runs it (src/core/settings-writers.ts).
  */
 /** A file bigger than this is not read: the plan counts it as unreadable, which refuses unless the owner skips it. */
 export const EXPORT_FILE_MAX_BYTES = 8 * 1024 * 1024;
@@ -90,12 +93,12 @@ async function readTeam(runtime, name, paths, config, parent) {
     const snapshot = await teamRegister(runtime, paths, config).snapshot();
     return { team: { name, parent, folder: paths.home, inventory, files }, links: walked.links, highestId: taskNumber(snapshot.state.nextId) - 1 };
 }
-function planLines(plan, out, reads, highestId) {
+function planLines(plan, out, reads, highestId, writes) {
     const tokens = [...new Set(plan.files.flatMap((file) => [...file.tokens.keys()]))].sort();
     const bytes = plan.files.reduce((sum, file) => sum + file.size, 0);
     const tree = reads.map(({ team }) => (team.parent === undefined ? `${team.name} (root)` : `${team.name} under ${team.parent}`));
     return [
-        'DRY RUN nothing is written',
+        ...(writes ? [] : ['DRY RUN nothing is written']),
         `BUNDLE ${out}: ${plan.files.length} file(s), ${bytes} byte(s); teams ${tree.join(', ')}`,
         ...reads.map(({ team }) => {
             const kept = plan.files.filter((file) => file.team === team.name).length;
@@ -141,9 +144,37 @@ export async function teamExport(args, runtime) {
         scanner: new SecretScanner([...patterns]),
         highestId,
     });
-    planLines(plan, out, reads, highestId).forEach((line) => runtime.out.stdout(line));
+    const writes = args.switches.has(WRITE_SWITCH);
+    planLines(plan, out, reads, highestId, writes).forEach((line) => runtime.out.stdout(line));
     if (plan.refusals.length > 0 || plan.loosePaths.length > 0) {
         throw new RefusedError(`the export stops: ${plan.refusals.length} file(s) refused, ${plan.loosePaths.length} path(s) under no root`);
     }
+    if (writes) {
+        await writeBundle(runtime, out, bundleWrites(plan));
+    }
     return EXIT.ok;
+}
+/** The writes' bundle path as a path under `out` on this machine. */
+function placed(out, path) {
+    return join(out, ...path.split('/'));
+}
+/**
+ * Writes each file, then the manifest last, every one only where none is yet: a file another writer put in `out`
+ * after the empty-folder check stops the export instead of being overwritten or carried as this export's, and a
+ * folder a crash or a second run left without `bundle.json` holds no bundle an import would read. Prints the
+ * manifest's sha256 for the import's pin.
+ */
+async function writeBundle(runtime, out, writes) {
+    for (const file of writes.files) {
+        await createOrRefuse(runtime, placed(out, file.path), file.text, out);
+    }
+    await createOrRefuse(runtime, placed(out, writes.manifest.path), writes.manifest.text, out);
+    runtime.out.stdout(`WROTE ${out}: ${writes.files.length} file(s) and ${writes.manifest.path}`);
+    runtime.out.stdout(`MANIFEST SHA256 ${writes.manifest.sha256}`);
+    runtime.out.stdout(`NEXT on the new machine, after its dry run: teamrig team import <dir> --yes --manifest-sha ${writes.manifest.sha256}`);
+}
+async function createOrRefuse(runtime, path, text, out) {
+    if (!(await runtime.files.createExclusive(path, text))) {
+        throw new RefusedError(`${path} appeared while the export wrote; the bundle in ${out} is not this export's, so export again into a new folder`);
+    }
 }

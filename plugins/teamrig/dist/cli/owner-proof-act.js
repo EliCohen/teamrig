@@ -15,6 +15,30 @@ export async function teamProofState(runtime, config) {
     const adapterAvailable = proof.pins.length > 0 && (await runtime.ownerProof(proof.adapter).available());
     return proofState({ proof, adapterAvailable, enrolmentRecorded: false });
 }
+/** This machine's host id under the kit home, written at its first read: the one a proof signed here names. */
+export function ownerProofHostId(runtime, paths) {
+    return readHostId(runtime.files, paths.kitHome, () => randomBytes(16).toString('hex'));
+}
+/** The team's ledger of the nonces its owner proofs were issued and spent with. */
+export function ownerProofLedger(runtime, paths, config) {
+    return new NonceLedger({
+        files: runtime.files,
+        mutex: fileLockOf(runtime, paths.ownerProofNoncesLock, config.lock),
+        clock: runtime.clock,
+        path: paths.ownerProofNonces,
+        graceMs: NONCE_GRACE_MS,
+    });
+}
+/**
+ * What a recorded owner proof is checked against at merge: this machine's host id and each nonce's state in the team's
+ * ledger, read without spending it. Neither is read until the check asks, so a merge with the proof off reads neither.
+ */
+export function ownerProofReader(runtime, paths, config) {
+    return {
+        hostId: () => ownerProofHostId(runtime, paths),
+        nonceOf: (nonce) => ownerProofLedger(runtime, paths, config).read(nonce),
+    };
+}
 /**
  * Asks the owner's key to sign `act` now (proveAct), with this machine's host id under the kit home and the team's
  * nonce ledger. An `off` state answers at once, asking nothing, so an act runs as before the proof existed.
@@ -22,14 +46,8 @@ export async function teamProofState(runtime, config) {
 export async function proveOwnerAct(runtime, paths, config, state, act) {
     if (state.kind === 'off')
         return { kind: 'off' };
-    const hostId = await readHostId(runtime.files, paths.kitHome, () => randomBytes(16).toString('hex'));
-    const ledger = new NonceLedger({
-        files: runtime.files,
-        mutex: fileLockOf(runtime, paths.ownerProofNoncesLock, config.lock),
-        clock: runtime.clock,
-        path: paths.ownerProofNonces,
-        graceMs: NONCE_GRACE_MS,
-    });
+    const hostId = await ownerProofHostId(runtime, paths);
+    const ledger = ownerProofLedger(runtime, paths, config);
     const { proof } = config.owner;
     // stderr, so the command's own result line on stdout stays the only one there.
     const show = (shown) => {

@@ -4,12 +4,12 @@ import { hookAsksOf } from '../../hooks/permission.ts';
 import { promptAnswerOf, promptAnswerRecord, promptAnswerReply, refusedCall } from '../../hooks/prompt-refuse.ts';
 import { callReads } from '../../hooks/readonly-shell.ts';
 import { allowRulesOf } from '../../permissions/allow-sync.ts';
-import { routeHintOf } from '../../permissions/route-hint.ts';
+import { routeHintOf, type HintRules } from '../../permissions/route-hint.ts';
 import type { HookEvent, HookReply, ToolCall } from '../../ports/host/index.ts';
 import type { CommandTable } from '../../slash/plan.ts';
 import { noPositionals, type ParsedArgs } from '../args.ts';
 import { hookLogOf } from '../hook-logs.ts';
-import { permissionsIfKept } from '../host.ts';
+import { hostNameIfKnown, permissionsIfKept } from '../host.ts';
 import { openKit } from '../kit.ts';
 import { EXIT, type CliRuntime, type ExitCode } from '../runtime.ts';
 import { envSession, readHookInput, sessionTeam, writeReply } from './hook-input.ts';
@@ -26,17 +26,18 @@ export interface PromptRefuseDeps {
 
 /**
  * What a refusal says of a bash line running one of teamrig's own commands (permissions/route-hint.ts): the route's
- * form or the synced allow rule. The rules come from the run's host; a host that keeps none gets no hint, since
- * `permissionsOf` would throw and a throw turns the answer into an open prompt. Route lines are read as bash words,
- * so no other dialect gets one.
+ * form or the synced allow rule. The rules come from the run's host, read only for a bash line, the dialect the routes
+ * match. A host that keeps none (`permissionsOf` would throw, and a throw turns the answer into an open prompt), or a
+ * line of another shell, gets the plain-line hint alone (T6014: Codex CLI on Windows runs PowerShell and keeps none).
  */
 function hintOf(runtime: CliRuntime, call: ToolCall, table: CommandTable): (line: string) => string | undefined {
-  if (call.kind !== 'shell' || call.dialect !== 'bash') {
+  if (call.kind !== 'shell') {
     return () => undefined;
   }
   return (line) => {
-    const permissions = permissionsIfKept(runtime);
-    return permissions === undefined ? undefined : routeHintOf(line, table, (command) => allowRulesOf(permissions, [command]));
+    const permissions = call.dialect === 'bash' ? permissionsIfKept(runtime) : undefined;
+    const rules: HintRules = permissions === undefined ? { kind: 'none' } : { kind: 'synced', allowRulesFor: (command) => allowRulesOf(permissions, [command]) };
+    return routeHintOf(line, table, rules);
   };
 }
 
@@ -62,12 +63,12 @@ async function promptRefuseReplyOf(runtime: CliRuntime, event: HookEvent, deps: 
   const record = promptAnswerRecord(facts, new SecretScanner(kit.load.config.register.secretPatterns));
   // Best effort: the log feeds the daily triage, and a full disk or a held lock must not turn the answer into an open prompt.
   await hookLogOf(runtime, kit.paths, 'prompt-answers').append(toJsonlLine(record)).catch(() => undefined);
-  return promptAnswerReply(call.name, answer);
+  return promptAnswerReply(hostNameIfKnown(runtime), call.name, answer);
 }
 
 /**
- * PermissionRequest: under `prompts.hookAsks: refuse` in the team config, answers the permission prompt Claude Code is
- * about to raise, per case (hooks/prompt-refuse.ts): a Bash line that runs a sanctioned route (permissions/sanctioned.ts)
+ * PermissionRequest: under `prompts.hookAsks: refuse` in the team config, answers the permission prompt the run's host
+ * is about to raise, naming that host (else "The AI CLI"), per case (hooks/prompt-refuse.ts): a Bash line that runs a sanctioned route (permissions/sanctioned.ts)
  * or provably only reads runs; a line teamrig's rules give a rerun form is refused quoting it; anything else is refused
  * with a reason that says to record the step as waiting for the owner and take the next task, and that names, for a
  * bash line of one of teamrig's own commands, the route form or synced allow rule it takes. It logs each answer to

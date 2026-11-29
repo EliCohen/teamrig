@@ -4,7 +4,7 @@ The plugin's `hooks/hooks.json` registers thirty-one Claude Code hooks, one row 
 `node <plugin>/dist/cli/main.js hook <name>` with a 15 second timeout (`hook refresh-wake` 30, `hook tool-end` 5); the `PreToolUse` guards that can refuse a call run `node <plugin>/dist/cli/guard-main.js hook <name>`, those of one tool call together as `hook guards <name> ...` in one process, with the allows and the picker guard of a shell line (one run on a shell line, not four), which blocks the call when the guard [cannot answer](#a-guard-that-cannot-answer). The `PostToolUse` hooks of one tool call run together too, as `hook after <name> ...` in one `main.js` process (one run after a shell line, not three), each answering as it does alone; `hook tool-end` stays its own process on every call. A hook waiting on a file lock another tab holds gives up 3 seconds before its time limit (a guard: before its runner's 12 seconds), even under a longer `lock.waitMs`, so it still answers. Outside a project tied to a team (no `$TEAMRIG_TEAM` and no `.teamrig.json`)
 they all stay silent, but `hook restore-track` and `hook tool-end` still record the session ([the restore tracker](#every-session-the-restore-tracker)) and `hook missing-cli` still answers a shell that [no longer finds the bare command](#after-a-shell-call-the-cli-by-its-path).
 Each hook line names the host it runs in with `--host <id>` after the hook's name (`hook stop --host claude-code`), so a team mixing hosts loads each session's own ports. A host whose hook JSON does not name its event (Antigravity's) also passes `--host-event <Event>`, as in `hook stop --host antigravity-cli --host-event Stop`. The `Flags: none.` lines below count neither: every command takes `--host`, and `--host-event` is the host's, not the hook's.
-When the team's `hosts` does not list the host a hook line names (a team made after `setup hooks`, or a second team on the machine), `hook session-start` says so once in the host's reply, naming the `hosts` line to add before a new session; the other hooks end cleanly and write nothing, and the guards still refuse, so every tool call stays blocked until the team lists the host.
+When the team's `hosts` does not list the host a hook line names (a team made after `setup hooks`, or a second team on the machine), `hook session-start` says so once in the host's reply, naming the `hosts` line to add before a new session; the other hooks end cleanly and write nothing, and the guards still refuse, run alone or together as `hook guards`, so every tool call stays blocked until the team lists the host.
 
 | Claude Code event | teamrig hook | What it does |
 | --- | --- | --- |
@@ -500,14 +500,17 @@ allow, in a mode that asks, or a check of its own that always asks): `hook promp
   BSD env with `-C`); a plain `git worktree remove P` runs as `teamrig worktree remove P`. Any doubt gives no form: a
   glob, `~`, a variable or substitution, a subshell, a heredoc, a relative redirection once the folder moves, a
   builtin after the `cd`, a trailing `&`.
-- **Anything else is refused** with "Claude Code would ask a person to allow this <tool> call." and then the note
-  above. A Bash line that is one teamrig command also gets a hint, so a session knows why its own
+- **Anything else is refused** with "<host> would ask a person to allow this <tool> call." and then the note
+  above, `<host>` being the name the session's AI CLI adapter gives, or "The AI CLI" on a host that does not say its
+  name. A shell line that is one teamrig command also gets a hint, so a session knows why its own
   command was stopped: a command whose host allow rule `teamrig automode install` syncs (one that reads or writes
   only the team's files, such as `list` or `set`) names that rule, `Bash(teamrig <command> *)`, and says the person
   runs `teamrig automode install --yes` once to add it; a command of a narrower route (`merge`, `deploy`, `exec
   request`, `worktree remove`, `pr approve`, `pr merge`) names that route's exact form, never a wider rule, and what
-  the line missed (a program word that is not a bare `teamrig`, a pipe into more than one read-only filter). Any other
-  teamrig command, and a host with no permission rules to keep, gets no hint. A teamrig command the auto-mode
+  the line missed (a program word that is not a bare `teamrig`, a pipe into more than one read-only filter). On a host
+  with no permission rules to keep, or for a line of a shell the rule does not name, a synced command's hint
+  says only to run it as one plain line of its own, with no ask to run it outside the host's sandbox, and a route's
+  command gets none. Any other teamrig command gets no hint. A teamrig command the auto-mode
   classifier denies reaches no hook that could say so: it means the synced rules are missing, and the same `teamrig
   automode install --yes` adds them.
 
