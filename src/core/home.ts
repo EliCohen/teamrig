@@ -253,12 +253,17 @@ export interface TeamPaths {
   readonly execOut: string;
 }
 
+/** The folder holding every team's folder, below the kit home. */
+export function teamsFolder(kitHome: string): string {
+  return join(kitHome, 'teams');
+}
+
 /** The team's folder. The id is checked here too, since it becomes part of a path. */
 export function teamHome(kitHome: string, team: string): string {
   if (!ID_PATTERN.test(team)) {
     throw new Error(`"${team}" is not a team id`);
   }
-  return join(kitHome, 'teams', team);
+  return join(teamsFolder(kitHome), team);
 }
 
 const TASKS_FOLDER = 'tasks';

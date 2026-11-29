@@ -22,9 +22,13 @@ const CODEX_CONFIG = '/srv/codex/config.toml';
 /** Codex 0.171 profiles, `<name>.config.toml` beside config.toml (T5361). */
 const CODEX_PROFILE = '/srv/codex/fast.config.toml';
 const QUIET_PROFILE = '/srv/codex/quiet.config.toml';
-const PROFILE_SETTING = '[features] unified_exec_tty = false where the profile sets it';
 /** An absolute kit home on every OS, as the launcher path a Codex line names must be. */
 const KIT_HOME = resolve('/', 'kit-home');
+/** The folder `setup hooks` grants Codex's sandbox write access to (T5982). */
+const TEAMS = join(KIT_HOME, 'teams');
+const TTY_SETTING = '[features] unified_exec_tty = false, and the same in each [profiles.<name>.features] that turns it on';
+const CONFIG_SETTING = `${TTY_SETTING}; and the kit home's teams folder in [sandbox_workspace_write] writable_roots, and as "write" in [permissions.<name>.filesystem] of the default_permissions profile the file picks (${TEAMS})`;
+const PROFILE_SETTING = `[features] unified_exec_tty = false where the profile sets it; and the kit home's teams folder in [sandbox_workspace_write] writable_roots where the profile sets it, and as "write" in [permissions.<name>.filesystem] of the default_permissions profile it picks (${TEAMS})`;
 const KIT_VERSION = '0.510.0';
 const PERSONS: unknown = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done', timeout: 5 }] }] } };
 
@@ -122,19 +126,37 @@ describe('teamrig setup hooks --host codex', () => {
     const kit = await kitWithPlugin();
     const result = await kit.run(['setup', 'hooks', '--host', 'codex'], options());
     assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));
-    assert.equal(result.stdout[1], 'PREVIEW nothing written (add --yes to write) /srv/codex/config.toml: sets [features] unified_exec_tty = false, and the same in each [profiles.<name>.features] that turns it on');
+    assert.equal(result.stdout[1], `PREVIEW nothing written (add --yes to write) /srv/codex/config.toml: sets ${CONFIG_SETTING}`);
     assert.equal(kit.files.get(CODEX_CONFIG), undefined);
   });
 
-  it("writes a new config.toml with --yes, and finds it unchanged on a second run", async () => {
+  it("writes a new config.toml with --yes, the teams folder granted, and finds it unchanged on a second run", async () => {
     const kit = await kitWithPlugin();
     const result = await kit.run(['setup', 'hooks', '--host', 'codex', '--yes'], options());
     assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));
-    assert.equal(result.stdout[1], 'WROTE /srv/codex/config.toml: sets [features] unified_exec_tty = false, and the same in each [profiles.<name>.features] that turns it on');
+    assert.equal(result.stdout[1], `WROTE /srv/codex/config.toml: sets ${CONFIG_SETTING}`);
     assert.match(kit.files.get(CODEX_CONFIG) ?? '', /^\[features\]\nunified_exec_tty = false$/mu);
+    assert.ok((kit.files.get(CODEX_CONFIG) ?? '').includes(`[sandbox_workspace_write]\nwritable_roots = ['${TEAMS}']\n`), kit.files.get(CODEX_CONFIG));
 
     const again = await kit.run(['setup', 'hooks', '--host', 'codex'], options());
-    assert.equal(again.stdout[1], 'UNCHANGED /srv/codex/config.toml: it already sets [features] unified_exec_tty = false, and the same in each [profiles.<name>.features] that turns it on');
+    assert.equal(again.stdout[1], `UNCHANGED /srv/codex/config.toml: it already sets ${CONFIG_SETTING}`);
+  });
+
+  it('leaves the grant out with --no-sandbox-grant, naming only the tty setting', async () => {
+    const kit = await kitWithPlugin();
+    const result = await kit.run(['setup', 'hooks', '--host', 'codex', '--yes', '--no-sandbox-grant'], options());
+    assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));
+    assert.equal(result.stdout[1], `WROTE /srv/codex/config.toml: sets ${TTY_SETTING}`);
+    assert.equal(kit.files.get(CODEX_CONFIG), '[features]\nunified_exec_tty = false\n');
+  });
+
+  it("prints a NOTE under the config line when the file picks a built-in permissions profile", async () => {
+    const kit = await kitWithPlugin();
+    await kit.files.write(CODEX_CONFIG, 'default_permissions = ":workspace"\n');
+    const result = await kit.run(['setup', 'hooks', '--host', 'codex'], options());
+    assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));
+    const configLine = result.stdout.findIndex((line) => line.includes(`${CODEX_CONFIG}: sets`));
+    assert.equal(result.stdout[configLine + 1], `  NOTE ${CODEX_CONFIG}: default_permissions = ":workspace" is one of Codex's built-in profiles, which ignores writable_roots, so the model's shell cannot write ${TEAMS}: start Codex with --add-dir "${TEAMS}", or pick a profile of yours that extends ":workspace"`);
   });
 
   it("keeps the person's config.toml as a backup before setting the key in it", async () => {
@@ -143,7 +165,8 @@ describe('teamrig setup hooks --host codex', () => {
     const result = await kit.run(['setup', 'hooks', '--host', 'codex', '--yes'], options());
     assert.equal(result.code, EXIT.ok, result.stdout.join('\n'));
     const line = result.stdout[1] ?? '';
-    assert.match(line, /^WROTE \/srv\/codex\/config\.toml: sets \[features\] unified_exec_tty = false, and the same in each \[profiles\.<name>\.features\] that turns it on; the old file is at .*codex-config\.bak$/u);
+    assert.ok(line.startsWith(`WROTE /srv/codex/config.toml: sets ${CONFIG_SETTING}; the old file is at `), line);
+    assert.match(line, /codex-config\.bak$/u);
     const backup = line.slice(line.indexOf('the old file is at ') + 'the old file is at '.length);
     assert.equal(kit.files.get(backup), 'model = "o4"\n');
     assert.match(kit.files.get(CODEX_CONFIG) ?? '', /^model = "o4"$/mu);

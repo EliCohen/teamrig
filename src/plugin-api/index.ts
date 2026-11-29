@@ -193,6 +193,7 @@ export {
   type WakeDelivery,
   type WebCall,
   type ConfigLinesAnswer,
+  type HostConfigContext,
   type HostConfigFileSet,
   type HostConfigLines,
   OBSERVED_FROM,

@@ -341,7 +341,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   'setup backup': { effect: 'write', flags: ['project'], load: async () => (await setupBackupCommands()).backup },
   'setup restore': { effect: 'write', flags: [], switches: ['yes', 'remove-new'], load: async () => (await setupBackupCommands()).restore },
   'setup scan': { effect: 'read', flags: ['project', 'days', 'max-mb'], switches: [], load: async () => (await setupScanCommand()).scan },
-  'setup hooks': { effect: 'write', flags: ['host'], switches: ['yes'], load: async () => (await setupHooksCommand()).hooks },
+  'setup hooks': { effect: 'write', flags: ['host'], switches: ['yes', 'no-sandbox-grant'], load: async () => (await setupHooksCommand()).hooks },
   'setup skills': { effect: 'write', flags: ['host'], switches: ['yes'], load: async () => (await setupSkillsCommand()).skills },
   'config get': { effect: 'read', flags: ['team'], switches: ['json'], load: async () => (await configCommands()).get },
   'config set': { effect: 'write', flags: ['session'], switches: ['unset', 'yes'], load: async () => (await configCommands()).set },
@@ -1166,7 +1166,7 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
   setup restore [<stamp>] [--yes] [--remove-new]   lists the backups, or previews putting one back:
       changed and deleted files and files made since; --yes backs the setup up first, then writes and
       prints the restore that undoes it; --remove-new also removes the files made since
-  setup hooks --host <name> [--yes]   puts teamrig's hooks into your own hooks file of a host that loads
+  setup hooks --host <name> [--yes] [--no-sandbox-grant]   puts teamrig's hooks into your own hooks file of a host that loads
       no plugin's hooks (an unknown name lists those that do), beside your own handlers, which stay; teamrig's
       earlier ones are replaced, so run it again after every teamrig update (lines that run the kit launcher,
       as Codex's do, last across updates; their --yes is refused until the kit home holds teamrig, which a
@@ -1175,6 +1175,8 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       it would insert, keep, change and remove and writes nothing; --yes keeps the old file first; a setting
       the hooks need in the host's config file (such as interactive shells off) is set the same way; it never
       trusts the hooks for you: trust them in the host's own hooks review after each write
+      (where the host's sandbox keeps the model's shell from the team's state, as Codex's does, the
+      same files grant it the kit home's teams folder; --no-sandbox-grant leaves that out)
   setup skills --host <name> [--yes]   copies teamrig's skills into your own skills folder of a host that
       loads no plugin's skills (an unknown name lists those that do), a folder teamrig alone writes, so run
       it again after every teamrig update; without --yes it counts the files it would insert, keep, change

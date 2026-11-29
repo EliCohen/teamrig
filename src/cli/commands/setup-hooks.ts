@@ -1,9 +1,9 @@
 import { join, posix, win32 } from 'node:path';
 import { formatConfig, writeConfigWithBackup, writeTextWithBackup } from '../../config/load.ts';
 import { errorMessage, type JsonRecord } from '../../core/guards.ts';
-import type { ConfigLinesAnswer, HookLauncher, HostConfigFileSet, HostConfigLines, HostUserHooks, UserHooksAnswer } from '../../ports/host/index.ts';
+import type { ConfigLinesAnswer, HookLauncher, HostConfigContext, HostConfigFileSet, HostConfigLines, HostUserHooks, UserHooksAnswer } from '../../ports/host/index.ts';
 import { hookLauncher, hookLauncherProblem } from '../../kit/hook-launcher.ts';
-import { resolveKitHome } from '../../core/home.ts';
+import { resolveKitHome, teamsFolder } from '../../core/home.ts';
 import { noPositionals, requiredFlag, type ParsedArgs } from '../args.ts';
 import { readUserSettings } from '../user-settings.ts';
 import { userHooksHostId, userHooksOf } from '../host.ts';
@@ -24,7 +24,9 @@ import { EXIT, RefusedError, type CliRuntime, type ExitCode } from '../runtime.t
  * in the host's own config file (the adapter's `configLines`, such as a host's interactive shells off) is set the
  * same way, every other line kept, the old file backed up; any file it cannot edit refuses the run before a write.
  * A set of config files the host layers over its main one (the adapter's `configFileSets`, such as Codex's
- * `<name>.config.toml` profiles) is edited file by file the same way; none is created.
+ * `<name>.config.toml` profiles) is edited file by file the same way; none is created. A host whose sandbox keeps the
+ * model's shell from writing the team's state (the adapter's `grant`, Codex) gets the kit home's teams folder as a
+ * write root in the same files, so a teamrig command the model runs can write; `--no-sandbox-grant` leaves it out.
  */
 
 /** The plugin's own hooks file, below its root. */
@@ -32,13 +34,14 @@ const PLUGIN_HOOKS: readonly string[] = ['hooks', 'hooks.json'];
 /** A host config file's backup keeps its original's text whatever its format, so it takes no format's extension. */
 const CONFIG_BACKUP_EXTENSION = '.bak';
 
-/** `setup hooks --host <name> [--yes]`. */
+/** `setup hooks --host <name> [--yes] [--no-sandbox-grant]`. */
 export async function hooks(args: ParsedArgs, runtime: CliRuntime): Promise<ExitCode> {
   noPositionals(args);
   const port = userHooksOf(runtime, requiredFlag(args.flags, 'host'));
   const pluginRoot = pluginRootOf(runtime.self.script, pathOf(runtime), 'setup hooks');
   const write = args.switches.has('yes');
-  const plan = await planHooksSetup(runtime, port, pluginRoot, args.flags.get('team') ?? args.common.get('team'));
+  const grant = !args.switches.has('no-sandbox-grant');
+  const plan = await planHooksSetup(runtime, port, pluginRoot, args.flags.get('team') ?? args.common.get('team'), { grant });
   const { target, kit, unlisted, answer, configs } = plan;
   if (write && kit.problem !== undefined) {
     throw new RefusedError(`${kit.problem}; nothing written`);
@@ -65,6 +68,7 @@ export async function hooks(args: ParsedArgs, runtime: CliRuntime): Promise<Exit
   }
   for (const config of configs.plans) {
     runtime.out.stdout(await configWritten(runtime, config, port.host, write));
+    config.notes.forEach((note) => runtime.out.stdout(`  NOTE ${config.file}: ${note}`));
   }
   [...skipped, ...configs.skipped].forEach((line) => runtime.out.stdout(`  SKIPPED ${line}`));
   if (kit.problem !== undefined) {
@@ -108,12 +112,21 @@ export interface HooksSetupPlan {
   readonly configs: ConfigPlansAnswer;
 }
 
+/** What a plan holds the config files to beside the settings the guards need. */
+export interface HooksSetupOptions {
+  /**
+   * Whether the plan grants the host's sandbox write access to the kit home's teams folder (T5982): `setup hooks`
+   * does unless `--no-sandbox-grant`; the drift check does not, so a person who left the grant out is not warned.
+   */
+  readonly grant: boolean;
+}
+
 /**
  * Plans `setup hooks` for the host whose hooks file `port` names, with the plugin installed at `pluginRoot`, for the
  * team `team` names (the run's own team when undefined). Reads only. A missing or broken plugin hooks file refuses,
  * as nothing can be planned from it.
  */
-export async function planHooksSetup(runtime: CliRuntime, port: HostUserHooks, pluginRoot: string, team: string | undefined): Promise<HooksSetupPlan> {
+export async function planHooksSetup(runtime: CliRuntime, port: HostUserHooks, pluginRoot: string, team: string | undefined, options: HooksSetupOptions): Promise<HooksSetupPlan> {
   const path = pathOf(runtime);
   const source = await pluginHooks(runtime, path.join(pluginRoot, ...PLUGIN_HOOKS));
   const target = port.file(runtime.userHome);
@@ -121,15 +134,16 @@ export async function planHooksSetup(runtime: CliRuntime, port: HostUserHooks, p
   const kit = await launcherOf(runtime, port.kitLauncher !== undefined);
   const unlisted = await unlistedHost(runtime, userHooksHostId(runtime, port.host), team);
   const answer = port.merge(current.json, source, pluginRoot, kit.launcher);
-  return { target, existed: current.exists, kit, unlisted, answer, configs: await allConfigPlans(runtime, port, path) };
+  const context: HostConfigContext = { writeRoot: options.grant ? teamsFolder(resolveKitHome(runtime.env, runtime.userHome)) : undefined };
+  return { target, existed: current.exists, kit, unlisted, answer, configs: await allConfigPlans(runtime, port, path, context) };
 }
 
-async function allConfigPlans(runtime: CliRuntime, port: HostUserHooks, path: typeof posix): Promise<ConfigPlansAnswer> {
-  const sets = await fileSetPlans(runtime, port.configFileSets ?? [], path);
+async function allConfigPlans(runtime: CliRuntime, port: HostUserHooks, path: typeof posix, context: HostConfigContext): Promise<ConfigPlansAnswer> {
+  const sets = await fileSetPlans(runtime, port.configFileSets ?? [], path, context);
   if (!sets.ok) {
     return sets;
   }
-  const main = await configPlans(runtime, port.configLines);
+  const main = await configPlans(runtime, port.configLines, context);
   return main.ok ? { ok: true, plans: [...main.plans, ...sets.plans], skipped: sets.skipped } : main;
 }
 
@@ -190,18 +204,25 @@ export interface ConfigPlan {
   readonly setting: string;
   readonly existed: boolean;
   readonly text: string | undefined;
+  /** What the person must know of a setting the file cannot take, one line each. */
+  readonly notes: readonly string[];
   /** What the backup's name says after the host's: `config` for the host's main config, a set's file by its name. */
   readonly backupLabel: string;
 }
 
 const MAIN_CONFIG_LABEL = 'config';
 
-async function configPlans(runtime: CliRuntime, lines: readonly HostConfigLines[]): Promise<ConfigPlansAnswer> {
+/** A config edit's setting as the person reads it, with the grant when the context gives one. */
+function settingOf(config: Pick<HostConfigLines, 'setting' | 'grant'>, context: HostConfigContext): string {
+  return config.grant === undefined || context.writeRoot === undefined ? config.setting : `${config.setting}; and ${config.grant} (${context.writeRoot})`;
+}
+
+async function configPlans(runtime: CliRuntime, lines: readonly HostConfigLines[], context: HostConfigContext): Promise<ConfigPlansAnswer> {
   const plans: ConfigPlan[] = [];
   for (const config of lines) {
     const file = config.file(runtime.userHome);
     const current = await runtime.files.read(file);
-    const plan = configPlan(file, config.setting, current, config.merge(current ?? ''), MAIN_CONFIG_LABEL);
+    const plan = configPlan(file, settingOf(config, context), current, config.merge(current ?? '', context), MAIN_CONFIG_LABEL);
     if (!plan.ok) {
       return plan;
     }
@@ -216,14 +237,14 @@ function configPlan(file: string, setting: string, current: string | undefined, 
   if (!answer.ok) {
     return { ok: false, file, problem: answer.problem };
   }
-  return { ok: true, plan: { file, setting, existed: current !== undefined, text: answer.text, backupLabel } };
+  return { ok: true, plan: { file, setting, existed: current !== undefined, text: answer.text, notes: answer.notes ?? [], backupLabel } };
 }
 
 /**
  * Each set's files as they are in its folder, by name: plans for the plain ones; the matching entries that are no plain
  * file (a link, a folder) are skipped, as an atomic write would replace a link, so none is written.
  */
-async function fileSetPlans(runtime: CliRuntime, sets: readonly HostConfigFileSet[], path: typeof posix): Promise<ConfigPlansAnswer> {
+async function fileSetPlans(runtime: CliRuntime, sets: readonly HostConfigFileSet[], path: typeof posix, context: HostConfigContext): Promise<ConfigPlansAnswer> {
   const plans: ConfigPlan[] = [];
   const skipped: string[] = [];
   for (const set of sets) {
@@ -231,14 +252,14 @@ async function fileSetPlans(runtime: CliRuntime, sets: readonly HostConfigFileSe
     for (const name of (await runtime.files.list(folder)).filter((entry) => set.holds(entry)).toSorted()) {
       const file = path.join(folder, name);
       if (!(await runtime.files.isPlainFile(file))) {
-        skipped.push(`${file}: not a plain file, so teamrig leaves it as it is; set ${set.setting} in it by hand`);
+        skipped.push(`${file}: not a plain file, so teamrig leaves it as it is; set ${settingOf(set, context)} in it by hand`);
         continue;
       }
       const current = await runtime.files.read(file);
       if (current === undefined) {
         continue;
       }
-      const plan = configPlan(file, set.setting, current, set.merge(current), name);
+      const plan = configPlan(file, settingOf(set, context), current, set.merge(current, context), name);
       if (!plan.ok) {
         return plan;
       }

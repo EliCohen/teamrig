@@ -71,6 +71,7 @@ export {
   skippedUserHookLine,
   userHooksCounts,
   type ConfigLinesAnswer,
+  type HostConfigContext,
   type HostConfigFileSet,
   type HostConfigLines,
   type HookLauncher,

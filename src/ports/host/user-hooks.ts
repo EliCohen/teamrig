@@ -20,8 +20,21 @@ export interface UserHooksPlan {
 /** A plan, or why the file as it is cannot be merged: a problem the core words as a refusal. */
 export type UserHooksAnswer = { readonly ok: true; readonly value: UserHooksPlan } | { readonly ok: false; readonly problem: string };
 
-/** A config file's new text, undefined when it already reads so, or why the file as it is cannot be edited. */
-export type ConfigLinesAnswer = { readonly ok: true; readonly text: string | undefined } | { readonly ok: false; readonly problem: string };
+/**
+ * A config file's new text, undefined when it already reads so, with what the person must know of a setting the
+ * file cannot take (`notes`, one line each, none when left out); or why the file as it is cannot be edited.
+ */
+export type ConfigLinesAnswer = { readonly ok: true; readonly text: string | undefined; readonly notes?: readonly string[] } | { readonly ok: false; readonly problem: string };
+
+/** What a config edit is given beside the file's text. */
+export interface HostConfigContext {
+  /**
+   * The folder the host's sandbox must let the model's own shell write, so a teamrig command the model runs can
+   * write the team's state: the kit home's teams folder (T5982). Undefined when the run leaves the grant out
+   * (`setup hooks --no-sandbox-grant`), or for a check that holds the file only to the settings the guards need.
+   */
+  readonly writeRoot: string | undefined;
+}
 
 /**
  * A setting teamrig's hooks need in the host's own config file to guard every call, such as a host's interactive
@@ -32,8 +45,13 @@ export interface HostConfigLines {
   file(userHome: string): string;
   /** The setting as the person reads it in the file, such as `[features] unified_exec_tty = false`. */
   readonly setting: string;
-  /** The file's text (`current`, empty when there is none) with the setting in. */
-  merge(current: string): ConfigLinesAnswer;
+  /**
+   * The sandbox grant of `HostConfigContext.writeRoot` as the person reads it in the file, for a host whose sandbox
+   * needs one; left out when the merge writes none.
+   */
+  readonly grant?: string;
+  /** The file's text (`current`, empty when there is none) with the setting in, and the grant when `context` gives one. */
+  merge(current: string, context: HostConfigContext): ConfigLinesAnswer;
 }
 
 /**
@@ -53,8 +71,10 @@ export interface HostConfigFileSet {
   readonly suffix: string;
   /** The setting as the person reads it in each file, such as `[features] unified_exec_tty = false where set`. */
   readonly setting: string;
-  /** One file's text with the setting in, or undefined when it already reads so. */
-  merge(current: string): ConfigLinesAnswer;
+  /** As `HostConfigLines.grant`, for each file of the set. */
+  readonly grant?: string;
+  /** One file's text with the setting in, and the grant when `context` gives one, or undefined when it already reads so. */
+  merge(current: string, context: HostConfigContext): ConfigLinesAnswer;
 }
 
 /**

@@ -50,7 +50,7 @@ async function hostDrift(runtime: CliRuntime, listed: ListedUserHooks, pluginRoo
   });
   let plan: HooksSetupPlan;
   try {
-    plan = await planHooksSetup(runtime, listed.port, pluginRoot, team);
+    plan = await planHooksSetup(runtime, listed.port, pluginRoot, team, { grant: false });
   } catch (error) {
     if (error instanceof RefusedError) {
       return [warn(listed.port.file(runtime.userHome), `cannot be read (${error.message})`)];

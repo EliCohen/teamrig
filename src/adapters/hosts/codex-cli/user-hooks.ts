@@ -18,13 +18,15 @@ import {
   isRecord,
   skippedUserHookLine,
   userHooksCounts,
+  type ConfigLinesAnswer,
   type HookLauncher,
+  type HostConfigContext,
   type HostDeps,
   type HostUserHooks,
   type JsonRecord,
   type UserHooksAnswer,
 } from '../../../plugin-api/index.ts';
-import { withBooleanKey, withBooleanKeyInEach, withBooleanKeyWhereSet } from './config-toml.ts';
+import { holdsTable, rootString, tomlString, withBooleanKey, withBooleanKeyInEach, withBooleanKeyWhereSet, withStringInArray, withStringKey } from './config-toml.ts';
 import { codexHomeOf } from './codex-home.ts';
 import { codexHooksFile, type SkippedHandler } from './hooks-file.ts';
 
@@ -227,10 +229,64 @@ function isProfileFile(name: string): boolean {
   return name.length > PROFILE_FILE_END.length && name.endsWith(PROFILE_FILE_END);
 }
 
+/**
+ * The write root's grant (T5982): Codex's workspace-write sandbox lets the model's shell write only the project and
+ * the temp folders, so a teamrig command the model runs fails EPERM on the team's state (hooks run outside it). Which
+ * key Codex reads depends on what the file picks (T5981 codex-facts.md, Codex 0.171): with no `default_permissions`,
+ * `[sandbox_workspace_write] writable_roots`; with a profile of the person's, its `[permissions.<name>.filesystem]`
+ * table, the root's list being ignored; a built-in profile (`:workspace`) takes neither, so the person is told to
+ * pass `--add-dir`. The list is kept beside a profile too, as a run's `-s workspace-write` drops the profile for it.
+ */
+const SANDBOX = { table: 'sandbox_workspace_write', key: 'writable_roots' } as const;
+const DEFAULT_PERMISSIONS = 'default_permissions';
+const BUILT_IN_PROFILE = ':';
+const WRITE = 'write';
+
+const GRANT = `the kit home's teams folder in [${SANDBOX.table}] ${SANDBOX.key}, and as "write" in [permissions.<name>.filesystem] of the ${DEFAULT_PERMISSIONS} profile the file picks`;
+const PROFILE_GRANT = `the kit home's teams folder in [${SANDBOX.table}] ${SANDBOX.key} where the profile sets it, and as "write" in [permissions.<name>.filesystem] of the ${DEFAULT_PERMISSIONS} profile it picks`;
+
+type Grant = { readonly ok: true; readonly text: string | undefined; readonly notes: readonly string[] } | { readonly ok: false; readonly problem: string };
+
+/**
+ * `text` with `root` granted: in the sandbox's list (added when `addList`, else only where the file sets one), and in
+ * the filesystem table of the profile the file picks when it is the person's own and the file defines it.
+ */
+function granted(text: string, root: string, addList: boolean, same: (left: string, right: string) => boolean): Grant {
+  const list = withStringInArray(text, SANDBOX.table, SANDBOX.key, root, { add: addList, same });
+  if (!list.ok) return list;
+  const listed = list.text ?? text;
+  const picked = rootString(listed, DEFAULT_PERMISSIONS);
+  if (picked === undefined) return { ok: true, text: list.text, notes: [] };
+  if (picked.startsWith(BUILT_IN_PROFILE)) {
+    return { ok: true, text: list.text, notes: [`${DEFAULT_PERMISSIONS} = "${picked}" is one of Codex's built-in profiles, which ignores ${SANDBOX.key}, so the model's shell cannot write ${root}: start Codex with --add-dir "${root}", or pick a profile of yours that extends "${picked}"`] };
+  }
+  const profile = ['permissions', picked];
+  if (!holdsTable(listed, profile)) {
+    return { ok: true, text: list.text, notes: [`${DEFAULT_PERMISSIONS} = "${picked}" names a profile this file does not define, so teamrig leaves it as it is: set ${tomlString(root)} = "${WRITE}" in its [permissions.${picked}.filesystem] by hand`] };
+  }
+  const entry = withStringKey(listed, [...profile, 'filesystem'], root, WRITE);
+  if (!entry.ok) return entry;
+  return { ok: true, text: entry.text ?? list.text, notes: [] };
+}
+
+/** Whether two Windows paths name one folder: Windows reads a path's case and its slashes either way. */
+function sameWindowsPath(left: string, right: string): boolean {
+  return win32.normalize(left).toLowerCase() === win32.normalize(right).toLowerCase();
+}
+
+/** The NO_TTY edit's answer, then the grant on its text when the context gives a root. */
+function withGrant(edit: { readonly text: string | undefined }, current: string, context: HostConfigContext, addList: boolean, same: (left: string, right: string) => boolean): ConfigLinesAnswer {
+  if (context.writeRoot === undefined) return { ok: true, text: edit.text };
+  const grant = granted(edit.text ?? current, context.writeRoot, addList, same);
+  if (!grant.ok) return grant;
+  return { ok: true, text: grant.text ?? edit.text, notes: grant.notes };
+}
+
 /** The Codex CLI port of the person's hooks file. */
 export function codexUserHooks(env: HostDeps['env'], platform: HostDeps['platform']): HostUserHooks {
   const path = platform === 'win32' ? win32 : posix;
   const codexHome = codexHomeOf(env, platform);
+  const same = platform === 'win32' ? sameWindowsPath : (left: string, right: string): boolean => left === right;
   return {
     host: 'codex',
     file: (userHome) => path.join(codexHome(userHome), HOOKS_FILE),
@@ -238,11 +294,13 @@ export function codexUserHooks(env: HostDeps['env'], platform: HostDeps['platfor
       {
         file: (userHome) => path.join(codexHome(userHome), CONFIG_FILE),
         setting: `[${NO_TTY.table}] ${NO_TTY.key} = false, and the same in each [${PROFILES}.<name>.${NO_TTY.table}] that turns it on`,
-        merge: (current) => {
+        grant: GRANT,
+        merge: (current, context) => {
           const root = withBooleanKey(current, NO_TTY.table, NO_TTY.key, false);
           const edit = root.ok ? withBooleanKeyInEach(root.text ?? current, PROFILES, `${NO_TTY.table}.${NO_TTY.key}`, false) : root;
           if (!edit.ok) return { ok: false, problem: `the Codex config is not one teamrig can set ${NO_TTY.key} in: ${edit.problem}` };
-          return { ok: true, text: edit.text ?? (root.ok ? root.text : undefined) };
+          const answer = withGrant({ text: edit.text ?? (root.ok ? root.text : undefined) }, current, context, true, same);
+          return answer.ok ? answer : { ok: false, problem: `the Codex config is not one teamrig can grant the teams folder in: ${answer.problem}` };
         },
       },
     ],
@@ -252,9 +310,12 @@ export function codexUserHooks(env: HostDeps['env'], platform: HostDeps['platfor
         holds: isProfileFile,
         suffix: PROFILE_FILE_END,
         setting: `[${NO_TTY.table}] ${NO_TTY.key} = false where the profile sets it`,
-        merge: (current) => {
+        grant: PROFILE_GRANT,
+        merge: (current, context) => {
           const edit = withBooleanKeyWhereSet(current, NO_TTY.table, NO_TTY.key, false);
-          return edit.ok ? edit : { ok: false, problem: `the Codex profile is not one teamrig can set ${NO_TTY.key} in: ${edit.problem}` };
+          if (!edit.ok) return { ok: false, problem: `the Codex profile is not one teamrig can set ${NO_TTY.key} in: ${edit.problem}` };
+          const answer = withGrant(edit, current, context, false, same);
+          return answer.ok ? answer : { ok: false, problem: `the Codex profile is not one teamrig can grant the teams folder in: ${answer.problem}` };
         },
       },
     ],
