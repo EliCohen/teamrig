@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { withBooleanKey, withBooleanKeyInEach, withBooleanKeyWhereSet, type TomlEdit } from './config-toml.ts';
+import { holdsTable, rootString, tomlString, withBooleanKey, withBooleanKeyInEach, withBooleanKeyWhereSet, withStringInArray, withStringKey, type TomlEdit } from './config-toml.ts';
 
 function off(text: string): TomlEdit {
   return withBooleanKey(text, 'features', 'unified_exec_tty', false);
@@ -193,5 +193,136 @@ describe("a Codex profile file's boolean key, set only where it is already writt
     for (const text of ['features = { a = { b = 1 } }\n', 'features = { a = "{", b = \'{\' } # {\n', 'features = { a = "\\"{" }\n']) {
       assert.deepEqual(whereSetOff(text), { ok: true, text: undefined }, text);
     }
+  });
+});
+
+describe('tomlString', () => {
+  it('writes a literal string, so a Windows path reads as written', () => {
+    assert.equal(tomlString('C:\\Kit\\teamrig\\teams'), "'C:\\Kit\\teamrig\\teams'");
+    assert.equal(tomlString('/srv/ada/.teamrig/teams'), "'/srv/ada/.teamrig/teams'");
+  });
+
+  it('writes a basic string, escaped, for text holding a quote or a control character', () => {
+    assert.equal(tomlString("it's"), '"it\'s"');
+    assert.equal(tomlString('a"b\\c\''), '"a\\"b\\\\c\'"');
+    assert.equal(tomlString("x'\n"), '"x\'\\u000a"');
+  });
+});
+
+describe('rootString', () => {
+  it("reads a root key's string, basic or literal, past a trailing comment", () => {
+    assert.equal(rootString('default_permissions = "dev" # mine\n[x]\n', 'default_permissions'), 'dev');
+    assert.equal(rootString("default_permissions = ':workspace'\n", 'default_permissions'), ':workspace');
+    assert.equal(rootString('default_permissions = "a\\u0062"\n', 'default_permissions'), 'ab');
+  });
+
+  it('reads nothing for a key under a table, a key set to no string, or no key', () => {
+    assert.equal(rootString('[x]\ndefault_permissions = "dev"\n', 'default_permissions'), undefined);
+    assert.equal(rootString('default_permissions = 1\n', 'default_permissions'), undefined);
+    assert.equal(rootString('default_permissions = """dev"""\n', 'default_permissions'), undefined);
+    assert.equal(rootString('', 'default_permissions'), undefined);
+  });
+});
+
+describe('holdsTable', () => {
+  it('finds a table by its header, a sub-table, a dotted key or an inline table', () => {
+    for (const text of ['[permissions.dev]\n', '[permissions.dev.filesystem]\n', 'permissions.dev.x = 1\n', '[permissions]\ndev = { x = 1 }\n', '[permissions."dev"]\n']) {
+      assert.equal(holdsTable(text, ['permissions', 'dev']), true, text);
+    }
+  });
+
+  it('finds no table that only starts with the same letters, or none at all', () => {
+    assert.equal(holdsTable('[permissions.devx]\n', ['permissions', 'dev']), false);
+    assert.equal(holdsTable('', ['permissions', 'dev']), false);
+  });
+});
+
+const ROOTS = { table: 'sandbox_workspace_write', key: 'writable_roots' } as const;
+const TEAMS = '/k/teams';
+
+function rooted(text: string, add = true, same?: (left: string, right: string) => boolean): TomlEdit {
+  return withStringInArray(text, ROOTS.table, ROOTS.key, TEAMS, same === undefined ? { add } : { add, same });
+}
+
+describe('withStringInArray', () => {
+  it('adds the key as a one-item list in a new table, or under its header, when the file has none', () => {
+    assert.deepEqual(rooted(''), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = ['/k/teams']\n" });
+    assert.deepEqual(rooted('model = "m"\n'), { ok: true, text: "model = \"m\"\n\n[sandbox_workspace_write]\nwritable_roots = ['/k/teams']\n" });
+    assert.deepEqual(rooted('[sandbox_workspace_write]\nnetwork_access = true\n'), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = ['/k/teams']\nnetwork_access = true\n" });
+  });
+
+  it('adds nothing where the key is missing and add is off', () => {
+    assert.deepEqual(rooted('model = "m"\n', false), { ok: true, text: undefined });
+  });
+
+  it('puts the entry at the end of a one-line list, empty or not, other items kept', () => {
+    assert.deepEqual(rooted('[sandbox_workspace_write]\nwritable_roots = ["/a"] # mine\n'), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = [\"/a\", '/k/teams'] # mine\n" });
+    assert.deepEqual(rooted('[sandbox_workspace_write]\nwritable_roots = []\n'), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = ['/k/teams']\n" });
+    assert.deepEqual(rooted('sandbox_workspace_write.writable_roots = ["/a"]\n'), { ok: true, text: "sandbox_workspace_write.writable_roots = [\"/a\", '/k/teams']\n" });
+  });
+
+  it('puts the entry before the close of a list that spans lines, after a trailing comma or a comment', () => {
+    assert.deepEqual(rooted('[sandbox_workspace_write]\nwritable_roots = [\n  "/a",\n]\n'), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = [\n  \"/a\",\n'/k/teams']\n" });
+    assert.deepEqual(rooted('[sandbox_workspace_write]\nwritable_roots = [\n  "/a" # mine ]\n]\n'), { ok: true, text: "[sandbox_workspace_write]\nwritable_roots = [\n  \"/a\" # mine ]\n, '/k/teams']\n" });
+  });
+
+  it('keeps CRLF line ends', () => {
+    assert.deepEqual(rooted('[sandbox_workspace_write]\r\nwritable_roots = ["/a"]\r\n'), { ok: true, text: "[sandbox_workspace_write]\r\nwritable_roots = [\"/a\", '/k/teams']\r\n" });
+  });
+
+  it('changes nothing when an item already names the entry, as written, escaped or as `same` reads it', () => {
+    assert.deepEqual(rooted("[sandbox_workspace_write]\nwritable_roots = ['/a', '/k/teams']\n"), { ok: true, text: undefined });
+    assert.deepEqual(rooted('[sandbox_workspace_write]\nwritable_roots = ["\\u002Fk/teams"]\n'), { ok: true, text: undefined });
+    const caseBlind = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase();
+    assert.deepEqual(rooted('[sandbox_workspace_write]\nwritable_roots = ["/K/Teams"]\n', true, caseBlind), { ok: true, text: undefined });
+  });
+
+  it('refuses a list holding anything but one-line strings, or a key set to no list', () => {
+    for (const text of ['writable_roots = [1]', 'writable_roots = [["/a"]]', 'writable_roots = ["""/a"""]', 'writable_roots = ["/a" "/b"]', 'writable_roots = [,]', 'writable_roots = "/a"', 'writable_roots = ["/a"']) {
+      const answer = rooted(`[sandbox_workspace_write]\n${text}\n`);
+      assert.equal(answer.ok, false, text);
+      assert.match(answer.ok ? '' : answer.problem, /something other than a list of strings.*add it by hand/u);
+    }
+  });
+
+  it('refuses to add the key to a table set inline', () => {
+    const answer = rooted('sandbox_workspace_write = { network_access = true }\n');
+    assert.match(answer.ok ? '' : answer.problem, /inline table/u);
+  });
+});
+
+const FILESYSTEM = ['permissions', 'dev', 'filesystem'] as const;
+
+function granted(text: string, parts: readonly string[] = FILESYSTEM, key = TEAMS): TomlEdit {
+  return withStringKey(text, parts, key, 'write');
+}
+
+describe('withStringKey', () => {
+  it('adds a path key, quoted, under the table header, other keys kept', () => {
+    assert.deepEqual(granted('[permissions.dev.filesystem]\n":minimal" = "read"\n'), { ok: true, text: "[permissions.dev.filesystem]\n'/k/teams' = 'write'\n\":minimal\" = \"read\"\n" });
+  });
+
+  it('adds a new table at the end, writing a word that cannot be bare quoted, and finds it on a second run', () => {
+    const first = granted('model = "m"\n', ['permissions', 'my dev', 'filesystem']);
+    assert.deepEqual(first, { ok: true, text: "model = \"m\"\n\n[permissions.'my dev'.filesystem]\n'/k/teams' = 'write'\n" });
+    assert.deepEqual(granted(first.ok ? (first.text ?? '') : '', ['permissions', 'my dev', 'filesystem']), { ok: true, text: undefined });
+  });
+
+  it('changes nothing when the key already reads so, its key written basic and escaped', () => {
+    assert.deepEqual(granted("[permissions.dev.filesystem]\n'/k/teams' = 'write'\n"), { ok: true, text: undefined });
+    assert.deepEqual(granted('[permissions.dev.filesystem]\n"C:\\\\k\\\\teams" = "write"\n', FILESYSTEM, 'C:\\k\\teams'), { ok: true, text: undefined });
+  });
+
+  it('sets a string that reads otherwise, keeping its indent and key as written', () => {
+    assert.deepEqual(granted("[permissions.dev.filesystem]\n  '/k/teams' = 'read'\n"), { ok: true, text: "[permissions.dev.filesystem]\n  '/k/teams' = 'write'\n" });
+  });
+
+  it('refuses a key set to no string, a table set inline, or one set by dotted keys of a table above', () => {
+    const notString = granted("[permissions.dev.filesystem]\n'/k/teams' = { x = 1 }\n");
+    assert.match(notString.ok ? '' : notString.problem, /something other than a string.*by hand/u);
+    const inline = granted('[permissions.dev]\nfilesystem = { ":minimal" = "read" }\n');
+    assert.match(inline.ok ? '' : inline.problem, /inline table/u);
+    const dotted = granted('[permissions.dev]\nfilesystem.":minimal" = "read"\n');
+    assert.match(dotted.ok ? '' : dotted.problem, /dotted keys under \[permissions\.dev\].*by hand/u);
   });
 });
