@@ -10,6 +10,7 @@ import { InboxDir, JsonlMarkLog } from "../../inbox/store.js";
 import { unreadOf } from "../../inbox/unread.js";
 import { answerOf, checkInterfaceRange, DOCUMENTS, inboxBody, isDocumentName, parseInterfaceVersion, revisionText, tasksBody, unchangedAnswer, UnknownCursorError, } from "../../interface/index.js";
 import { DOCUMENT_CONNECTORS } from "../../composition/document-connectors.js";
+import { RETAIN_DAYS } from "../../register/compaction.js";
 import { layoutPaths } from "../../register/layout.js";
 import { TASK_ID } from "../../register/model.js";
 import { UsageError } from "../args.js";
@@ -303,8 +304,12 @@ export async function sourcesOf(request, runtime) {
  * `meetings`, `goals`, `history` and `stats` are read on demand, so none of them is published.
  */
 export const PUBLISHED_DOCUMENTS = ['tasks', 'sessions', 'config', 'plan', 'steps'];
-/** How many days back the published `tasks` serves done and dropped tasks, when `--finished-within` names no other. */
-export const PUBLISHED_FINISHED_WITHIN_DAYS = 7;
+/**
+ * How many days back the published `tasks` serves done and dropped tasks, when `--finished-within` names no other:
+ * compaction's RETAIN_DAYS, so a tab reading the published copy holds every finished task the working set still has,
+ * as a tab asking `read tasks --finished-within` of the same days does (T5999).
+ */
+export const PUBLISHED_FINISHED_WITHIN_DAYS = RETAIN_DAYS;
 /** The sources `events --publish` builds from, always of the caller's own team and of no one session. */
 export async function publishedSourcesOf(flags, runtime) {
     const own = foundTeamOf(await lookForTeam(runtime)).team;
