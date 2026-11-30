@@ -68,8 +68,10 @@ export async function syncTrackers(run, say) {
             continue;
         }
         const { ports } = built;
+        const leftScope = leftScopeLines(id, ports.targets, [...(await run.register.snapshot()).state.tasks.values()], ports.refs.parseRef);
         if (ports.targets.length === 0) {
             say(`OFF connectors.${id} names no place to read; nothing of it was read or written`);
+            leftScope.forEach(say);
             continue;
         }
         const tracker = { source: id, name: ports.tracker.name, refOf: ports.refs.refOf, pageOf: ports.refs.pageOf };
@@ -96,11 +98,31 @@ export async function syncTrackers(run, say) {
             await run.reporters.write(id, reporters);
         }
         written += wrote;
+        leftScope.forEach(say);
         say(write
             ? `WROTE ${wrote} change(s) to the task list as ${id}; ${ports.tracker.name} was only read`
             : `PREVIEW nothing was written; ${KIT_NAME} issue sync --yes writes the above as ${id}`);
     }
     return { ends, written, added, failures, scopeHolds };
+}
+/**
+ * One line per place that still holds open tasks imported from connector `id` but that its section no longer names
+ * (`targets`), preview and write alike. The import is inbound only, so it reads nothing of such a place and touches
+ * none of its tasks: they are neither closed nor held, and come back into the import when the place is named again.
+ * Sorted by place, so the lines read the same each run.
+ */
+export function leftScopeLines(id, targets, tasks, parseRef) {
+    const named = new Set(targets);
+    const open = new Map();
+    for (const task of importedTasks(tasks, id).values()) {
+        const at = task.ref === null || !ACTIVE_STATUSES.includes(task.status) ? undefined : parseRef(task.ref);
+        if (at !== undefined && !named.has(at.repo)) {
+            open.set(at.repo, (open.get(at.repo) ?? 0) + 1);
+        }
+    }
+    return [...open]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([place, count]) => `LEFT SCOPE ${place}: connectors.${id} no longer names it, so nothing of it is read; its ${count} open task(s) stay as they are`);
 }
 /**
  * Builds the ports of connector `id`. A section the adapter refuses, or an adapter that gives no tracker, ends only

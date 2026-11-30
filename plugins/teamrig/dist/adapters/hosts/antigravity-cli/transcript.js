@@ -95,7 +95,7 @@ function entryOf(record) {
         id,
         parent: undefined,
         session: undefined,
-        thread: undefined,
+        thread: 'main',
         meta: false,
         job: undefined,
     };

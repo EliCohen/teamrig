@@ -5,10 +5,13 @@ export const MAX_TRUST_ACCOUNTS = 100;
 const LATER_KINDS = new Set(['groups', 'projectRoles', 'emailDomains', 'anonymous']);
 const LEVEL_KEYS = new Set(['inside', 'never', 'edits']);
 const SITE_KEYS = new Set([...LEVEL_KEYS, 'projects']);
-/** Keys a later slice reads, refused with what to do meanwhile rather than read as a silent no-op. */
+/**
+ * Keys refused with what to do instead rather than read as a silent no-op: `accept` a later slice reads; `import` none
+ * will, since the connector's projects already say which places the import reads (one mechanism, T5300).
+ */
 const LATER_KEYS = new Map([
     ['accept', 'is not read yet: an outsider issue imports only by inside, so drop the key'],
-    ['import', 'is not read yet: to read nothing of a project, leave it out of the connector\'s projects'],
+    ['import', "is not read: to read nothing of a project, leave it out of the connector's projects; its open tasks stay as they are"],
 ]);
 /** The rule of a section with no `trust` key: every key takes the connector's default. */
 export const NO_TRUST_RULE = { inside: undefined, never: [], edits: undefined, projects: new Map() };

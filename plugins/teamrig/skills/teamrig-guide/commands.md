@@ -1559,6 +1559,10 @@ Flags:
   a `NOTE`; a repository with none prints nothing; nothing is ever cleared, and the labels stay. An issue's fields
   and type come only from the task speaking for it, as for the labels: two active team tasks on it write neither,
   with a `NOTE`.
+- `--fields` (with `--push`): previews that field push even while its `push` key under the fields setting above is
+  off, planned as if it were on, every `FIELD` and `TYPE` write listed past the run's share, after a
+  `PREVIEW fields:` line; it never sends. Read it before turning the key on, since with the status push on the
+  hooks' sync sends the fields at once. Refused with `--yes`, and without `--push`.
 
 Example:
 
@@ -1626,7 +1630,7 @@ stays local until its fix is released ([security skill](../security/SKILL.md#a-s
 "decision": "local", "reason"}` and keeps the task off GitHub. A bad line, one that looks like it holds a secret,
 or an issue row whose title or body names a task id (`T12`, `bravo/T12`: ids are the team's own, so an issue links
 others by `#number`), refuses the whole file, naming the line. Write each body by the
-[write-issue skill](../write-issue/SKILL.md), so a contributor can take the issue alone.
+[write-issue skill](../write-issue/SKILL.md), opening with its TL;DR, so a contributor can take the issue alone.
 
 Without `--yes` it writes nothing. It prints a `REPLACES` line for each task whose ref is not an issue (the issue
 takes the ref's place; the update's note keeps `ref was: <old>`), a `SKIPPED` line for each row it will not act on
@@ -5825,7 +5829,7 @@ exits 1, starting no second UI here. It runs only the released UI this teamrig p
 `ui/<version>-<sha256>` under the kit home, refusing one whose sha256 is not the pinned one, and each start holds every
 installed file to the pin again, refusing a folder changed since; remove that folder to fetch it again. The released UI
 gets only PATH, HOME, USERPROFILE, SYSTEMROOT, TERM, COLORTERM, LANG, LANGUAGE, TEAMRIG_HOME, TEAMRIG_TEAM,
-TEAMRIG_SESSION and the `LC_*` variables of yours. This teamrig pins teamrig-pane 0.87.0's UI. No config key names
+TEAMRIG_SESSION and the `LC_*` variables of yours. This teamrig pins teamrig-pane 0.88.0's UI. No config key names
 another script: to run a UI build of your own, run `npm run ui:dev` in a teamrig-pane checkout. A `ui.path` left in
 the team config is reported until deleted. As it starts a program, `/teamrig ui` runs only when you type it in the
 tab, never from a session's line.
@@ -5854,7 +5858,7 @@ Output: none of its own while the UI runs, and exit 0 when you quit it. The refu
 fetch the released UI:
 
 ```text
-REFUSED the UI 0.87.0 could not be fetched: <why>
+REFUSED the UI 0.88.0 could not be fetched: <why>
 ```
 
 Every 15 s it also looks whether it should still run. Once `kit install` or `kit use` made a newer teamrig the
