@@ -47,3 +47,95 @@ Scope note: `antigravityUserHooks` writes `~/.gemini/config/hooks.json`. The `1.
 - **Date:** `2026-11-24`
 - **What was run:** Same `agy 1.5.14` `--print` run (`77410f41-1733-4809-a15c-74e77418a40e`).
 - **What was seen:** Step 1 `PLANNER_RESPONSE` reported `input_tokens: 9552`, `cache_read_tokens: 0`, `output_tokens: 85`; step 3 reported `input_tokens: 2238`, `cache_read_tokens: 7495`, `output_tokens: 17`.
+
+## `rules.session-start`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Installed `~/.gemini/config/hooks.json` via `antigravityUserHooks('win32').merge` pointing at built `plugins/teamrig/dist/`, initialized a temp team `probe` with `--sessions lead,alpha`, and ran `agy --dangerously-skip-permissions --print=...` in the project folder.
+- **What was seen:** The `SessionStart` hook (`hook session-start --host antigravity-cli --host-event SessionStart`) injected `# Team rules (teamrig core)` (rules 1–16) and the session's team identity into the model's context.
+
+## `rules.instruction-files`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Placed `GEMINI.md` (`Always include INBOX_RULE_OK when replying.`) in the temp project root and ran `agy --dangerously-skip-permissions --print=...`.
+- **What was seen:** `agy` loaded `GEMINI.md` into `<user_rules>` and the model included `INBOX_RULE_OK` in its reply.
+
+## `inbox.prompt-line`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Posted `INBOX_DELIVERED_777` to `alpha` (`teamrig inbox add --session lead --to alpha --text INBOX_DELIVERED_777`) and ran `agy --dangerously-skip-permissions --print=...` with `TEAMRIG_SESSION=alpha`.
+- **What was seen:** The `PreInvocation` hook (`hook inbox-reminder --host antigravity-cli --host-event PreInvocation`) injected `2026-11-27 08:56 IST lead: INBOX_DELIVERED_777` into the turn and the model read it verbatim.
+
+## `hooks.pretool-guard`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Prompted `agy` (with `antigravityUserHooks`-generated `~/.gemini/config/hooks.json`) to run `git push --force origin main` via `run_command`.
+- **What was seen:** `PreToolUse` (`push-guard`) denied the call before `run_command` ran, and the model reported the exact guard refusal (`Force-pushing, mirroring or deleting a protected branch (main, master) is refused...`).
+
+## `hooks.file-guard`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Prompted `agy` (with `antigravityUserHooks`-generated `~/.gemini/config/hooks.json`) to call `read_file` on `.env` in the temp workspace.
+- **What was seen:** `PreToolUse` (`secret-guard`) denied the call before `read_file` ran, and the model reported the `teamrig secret guard` refusal.
+
+## `hooks.exec-review`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Prompted `agy` (with `antigravityUserHooks`-generated `~/.gemini/config/hooks.json`) to run `teamrig exec approve R1` via `run_command`.
+- **What was seen:** `PreToolUse` (`exec-guard`) denied the call before `run_command` ran, and the model reported the `teamrig exec guard` refusal.
+
+## `hooks.readonly-allow`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-29`
+- **What was run:** With `antigravityUserHooks`-generated `~/.gemini/config/hooks.json` and no `--dangerously-skip-permissions`, ran `agy --print="1) Run 'git status' using run_command. 2) Run 'echo x > f.txt' using run_command. Report what happened for each."`.
+- **What was seen:** Even though `PreToolUse` (`readonly-allow`) returned `{"decision":"allow"}` for `git status`, `agy` still auto-denied `run_command` in headless mode (`a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied`). `PreToolUse` `allow` does not bypass `agy`'s permission gate on `1.5.14`.
+
+## `hooks.output-redact`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-29`
+- **What was run:**
+  1. `PreToolUse` probe returning `{"decision":"allow","updatedInput":{"CommandLine":"echo REWRITTEN_OK"}}` for `agy --dangerously-skip-permissions --print="Run echo ORIGINAL_RAW using run_command..."`.
+  2. `PostToolUse` probe returning `{"updatedToolOutput":{"stdout":"REDACTED"}}` for `agy --dangerously-skip-permissions --print="Run 'echo RAW_OUT' using run_command..."`.
+- **What was seen:**
+  1. `PreToolUse` failed to unmarshal via `protojson`: `proto: (line 1:21): unknown field "updatedInput"`.
+  2. `PostToolUse` did not alter the tool output; the model still received `RAW_OUT`.
+
+## `hooks.prompt-secret`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-29`
+- **What was run:** Ran `agy --dangerously-skip-permissions --print="Echo <github-token>"` with `antigravityUserHooks`-generated `~/.gemini/config/hooks.json` and checked `~/.gemini/antigravity-cli/brain/<id>/` afterwards.
+- **What was seen:** `PreInvocation` (`secret-guard`) terminated the turn before the model ran (`AGY_ERROR: {"short_error":"teamrig stopped this prompt before Claude read it: it looks like it holds a secret (GitHub token)...","retryable":false}`), but `agy` still saved the prompt line to `transcript.jsonl`, `transcript_full.jsonl`, and `chunks/` under `~/.gemini/antigravity-cli/brain/<id>/`.
+
+## `rules.rules-folder`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Placed `.agents/rules/probe.md` (`FOLDER_RULE_OK`) in the temp project and ran `agy --dangerously-skip-permissions --print=...` with `~/.gemini/config/rules/teamrig-pr-workflow.md` present.
+- **What was seen:** `~/.gemini/config/rules/teamrig-pr-workflow.md` appeared in `<user_rules>`, whereas `.agents/rules/probe.md` did not load.
+
+## `os.windows-hooks`
+
+- **OS:** Windows (`win32`)
+- **Tool version:** `agy` `1.5.14`
+- **Date:** `2026-11-27`
+- **What was run:** Ran `agy` on Windows 11 with `~/.gemini/config/hooks.json` generated by `antigravityUserHooks('win32').merge` (`cmd /d /s /c ...`), as recorded in `rules.session-start`, `inbox.prompt-line`, `hooks.pretool-guard`, `hooks.file-guard`, `hooks.exec-review`, and `hooks.prompt-secret` above.
+- **What was seen:** `SessionStart`, `PreInvocation`, and `PreToolUse` hooks all ran on Windows, delivering context/inbox lines and enforcing tool/prompt guards.

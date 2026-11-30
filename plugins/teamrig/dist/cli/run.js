@@ -226,7 +226,7 @@ const COMMANDS = {
     'restore check': { effect: 'write', flags: ['terminal', 'home'], load: async () => (await restoreCommands()).restoreCheck },
     'restore install': { effect: 'write', flags: [], switches: ['yes'], load: async () => (await restoreInstallCommands()).restoreInstall },
     'restore uninstall': { effect: 'write', flags: [], switches: ['yes'], load: async () => (await restoreInstallCommands()).restoreUninstall },
-    'restore resume': { effect: 'internal', flags: ['project', 'home', 'effort', 'encoded-prompt'], load: async () => (await restoreCommands()).restoreResume },
+    'restore resume': { effect: 'internal', flags: ['project', 'home', 'effort', 'encoded-prompt', 'ended', 'started-at'], switches: ['step'], load: async () => (await restoreCommands()).restoreResume },
     'kit versions': { effect: 'read', flags: [], load: async () => (await kitCommands()).kitVersions },
     'kit use': { effect: 'write', flags: [], switches: ['latest', 'yes'], load: async () => (await kitCommands()).kitUse },
     'kit prune': { effect: 'write', flags: [], switches: ['yes'], load: async () => (await kitCommands()).kitPrune },
@@ -247,7 +247,7 @@ const COMMANDS = {
     rename: { effect: 'write', flags: ['session'], load: async () => (await teamCommands()).rename },
     hire: {
         effect: 'write',
-        flags: ['session', 'scope', 'reason', 'name', 'model', 'effort', 'review', 'approved-by'],
+        flags: ['session', 'scope', 'reason', 'role', 'name', 'model', 'effort', 'review', 'approved-by'],
         switches: ['yes', 'burst'],
         load: async () => (await hireCommands()).hire,
     },
@@ -908,9 +908,12 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       (the session itself or the lead); then prints the follow-up steps under the new name
   hire <id> --scope "<its job>" --reason "<why>" [--name <name>] [--model <model>] [--effort <level>]
       [--review <YYYY-MM-DD>] [--approved-by "<who>"] [--burst] [--yes]
+  hire <id> --role security|delivery [--scope "<its job>"] [--reason "<why>"] [...the flags above]
       (a lead: the lead, or a sub-lead into its own group) adds a worker the leader is sure the team needs,
       or hires a retired one back, within hiring.policy, on the lead's model and effort unless given;
       without --yes it shows the hire and writes nothing;
+      --role: a hire for the team's unheld security reviewer or delivery owner, written as its holder
+      (roles.securityReviewer, roles.deliveryOwner), its job and reason from the role's brief unless given;
       with no room on the host for one more session it is hired home, left closed until there is room;
       --burst: a hire for the burst in force, within its hires, never a cheaper model or lower effort, due to
       retire when the burst is over (under hiring.policy owner the burst's approver approves it);
@@ -1200,7 +1203,9 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
   config set <key> <value> | config set <key> --unset [--yes] [--session <id|name>]   the lead only:
       changes one key config get marks editable, the value read by the key's type (a list as JSON or
       a,b); --unset removes it to read its default; without --yes it shows the change; the whole new
-      config is checked before it is written, the old one kept as a backup; REFUSED for a read-only key
+      config is checked before it is written, the old one kept as a backup; REFUSED for a read-only key;
+      an owner-gated key of one value, once the owner enrolled a key, the owner sets in their own
+      terminal, --yes asking that key's proof (REFUSED where an agent runs it)
   config validate | config migrate [--yes]   migrate shows an older config rewritten in this format and
       the first teamrig that reads it, as a tab on an older one refuses every write after; --yes writes it
   steps | steps run <id> [--yes]   the one-time steps teamrig needs you to take, such as updating the
@@ -1455,7 +1460,7 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       (run by the plugin's mod: /teamrig <command> typed in a Claude Code tab; /teamrig alone tells what it runs)
   launch <id> --team <team> --project <dir> [--home <dir>] [--encoded-prompt <text> | --no-prompt] [--resume <session>] [--effort <level>] [--step [--ended <how> --started-at <ms>]]
       (run by the tab that open starts: sets the session and starts Claude Code; --step hands one start to the session launcher)
-  restore resume <claude-session> --project <dir> [--home <dir>] [--effort <level>] [--encoded-prompt <text>]
+  restore resume <claude-session> --project <dir> [--home <dir>] [--effort <level>] [--encoded-prompt <text>] [--step [--ended <how> --started-at <ms>]]
       (run by the tab restore run starts for a session outside any team: resumes it in Claude Code)
   restart <id> --team <team> --at <time> --project <dir>
       (run hidden by the Stop hook: starts the session fresh once its handover is written and it is idle)

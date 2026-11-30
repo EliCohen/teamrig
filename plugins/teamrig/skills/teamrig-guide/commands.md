@@ -824,7 +824,12 @@ hold, and only a person at that tab can answer it, and RESTART-STALLED: a sessio
 `refresh.restartDelaySeconds` plus 10 minutes (a prompt cancelled its restart, or its runner died where no hook
 re-arms it), its Claude Code still running (with its tab gone, its next start takes the handover); the row names how
 long it sat and its last row in the restart log (`refresh/restarts.jsonl`), with why the process lookup failed when
-that stopped the restart, it is raised once a handover, and typing /clear in its tab gives it its fresh start.
+that stopped the restart, it is raised once a handover, and typing /clear in its tab gives it its fresh start,
+ROLE-MISSING: the team holds no security reviewer [roles.securityReviewer] or delivery owner [roles.deliveryOwner],
+its own or one on a team above it, so no session reviews privileged commands and hand steps or owns the delivery
+flow; it names the parent's holder to point at first, then `teamrig hire <id> --role security|delivery --yes`, then
+`teamrig config set roles.<key> <id> --yes`, and ROLE-UNREACHABLE: the team leaves a role to a session on a team that
+is not above it, or one that does not hold that role on its own team; each is raised once a role while it stands.
 Each row names the check it came from; the
 lead fixes it, hands it on (`teamrig add --owner <session>`) or settles the check. The lead's `start` shows them
 too, and any session's `start` posts the lead one inbox line per warning it was not told of yet, at most 5 per
@@ -3695,7 +3700,12 @@ names are machine-wide.
 - Past its review day, `check` flags it REVIEW-DUE. While the team still needs it, keep it to a new review day: the
   same command on the session already on the team, `teamrig hire <id> --review <YYYY-MM-DD> --reason "<why>"`. Only
   a lead over it (the lead, or its sub-lead) keeps it, under every `hiring.policy`, and only the hire log changes;
-  `--scope`, `--name`, `--model`, `--effort`, `--approved-by` and `--burst` are refused, as its job and launch stay.
+  `--scope`, `--role`, `--name`, `--model`, `--effort`, `--approved-by` and `--burst` are refused, as its job and
+  launch stay.
+- A hire for an oversight role the team has no holder for (`--role security` or `--role delivery`) is written as
+  that role's holder (`roles.securityReviewer` or `roles.deliveryOwner`), with the role's brief as its job and "the
+  team has no <role>" as its reason unless `--scope` or `--reason` gives one. A role another session holds is
+  refused: free it first (`teamrig config set roles.<key> --unset`), or hire without `--role`.
 - A burst hire (`--burst`) is for the burst in force ([teamrig burst start](#teamrig-burst-start)), within that burst's
   `--hires`. It runs on the lead's model at no lower effort: another `--model` or a lower
   `--effort` is refused. Under `hiring.policy` `owner` the burst's approver approves it unless `--approved-by`
@@ -3711,8 +3721,9 @@ prompt sends it to that handover. The measure writes nothing, so the preview sho
 Flags:
 
 - `--session <id|name>`: the caller, the lead.
-- `--scope "<its job>"`: its job; required.
-- `--reason "<why>"`: why it is needed; required.
+- `--scope "<its job>"`: its job; required, unless `--role` gives it.
+- `--reason "<why>"`: why it is needed; required, unless `--role` gives it.
+- `--role security|delivery`: hire it as the team's unheld security reviewer or delivery owner.
 - `--name <name>`: its display and Claude Code session name.
 - `--model <model>`: the model it starts on; the lead's own by default. A name the host does not run is refused.
 - `--effort <level>`: the effort it starts at; the lead's own by default.
@@ -5214,7 +5225,9 @@ WROTE the changes below
 ### teamrig restore resume
 
 What the tab `restore run` opens for a session outside any team runs: it resumes that Claude Code session in its
-folder, as no teamrig session. You do not run it yourself.
+folder, as no teamrig session. You do not run it yourself. Like `launch`, the tab runs it through the session
+launcher (`bin/session-launch.mjs` in the kit home), so only that launcher stays in the tab while the session runs;
+when it cannot be written, `restore run` warns and the tab runs teamrig itself.
 
 Flags:
 
@@ -5222,6 +5235,9 @@ Flags:
 - `--home <dir>`: the kit home the session's hooks record to.
 - `--effort <level>`: the effort to resume on, the session's last.
 - `--encoded-prompt <text>`: the first prompt, as `restore run` encoded it; none reopens it idle.
+- `--step`: the session launcher's call: hand it the one start of the session's program to run, then exit.
+- `--ended <how>`: with `--step`, how that start ended, as the session launcher saw it.
+- `--started-at <ms>`: with `--ended`, when that start began, in milliseconds since 1970.
 
 Example:
 
@@ -6003,10 +6019,16 @@ The lead changes one key of the team config that `config get` marks editable. Th
 change and writes nothing. The whole new config is checked before it is written, and the old file is kept in
 `backups/`.
 
+An owner-gated key that holds one value (`budget.targetPct`, not a map or a list of records) stays read-only until the
+owner enrolled a key (`owner.proof`). From then on the owner, not the lead, sets it: without `--yes` any run
+shows the change; `--yes` runs only in the owner's own terminal (refused under `$CLAUDECODE` and where an agent's run
+cannot be told), shows the act on stderr and asks the key's gesture, and a declined, turned-down or unverified proof
+writes nothing. The gesture runs outside the config lock; a value changed meanwhile refuses the write.
+
 Flags:
 
 - `--unset`: removes the key, so it reads its default; takes no value.
-- `--yes`: writes the change.
+- `--yes`: writes the change; for an owner-gated key, after the owner's key signed it.
 - `--session <id|name>`: the caller, who must be the lead (default `$TEAMRIG_SESSION`).
 
 Example:

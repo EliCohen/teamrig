@@ -1,7 +1,7 @@
 import { DEFAULT_HEADROOM } from "../../config/defaults.js";
 import { ownLaunchOf } from "../../config/launch.js";
 import { errorMessage } from "../../core/guards.js";
-import { resolveKitHome } from "../../core/home.js";
+import { KIT_NAME, resolveKitHome } from "../../core/home.js";
 import { PlainLogFile } from "../../core/log-file.js";
 import { indexMarks } from "../../inbox/marks.js";
 import { JsonlMarkLog } from "../../inbox/store.js";
@@ -22,7 +22,7 @@ import { admitBusyText, admitTab, dropTabHold } from "../headroom.js";
 import { cacheBinOf, childEnvOf, launcherOf, transcriptsFolderOf, transcriptsOf } from "../host.js";
 import { runsHostSession } from "../session-process.js";
 import { loadTree } from "../tree.js";
-import { hostExit, hostSessionArg, effortFlag, encodedPromptFlag, homeArgs, homeRuntimeOf, hostProgramOf, openSessionTab, TERMINAL_LABELS, terminalFlag } from "./open.js";
+import { handStep, hostExit, hostSessionArg, effortFlag, encodedPromptFlag, homeArgs, homeRuntimeOf, hostProgramOf, openSessionTab, stepFlagsOf, tabScriptOf, TERMINAL_LABELS, terminalFlag } from "./open.js";
 /** The title of the tab `restore check` opens for the restore. */
 export const RESTORE_TAB_TITLE = 'Restore Claude sessions';
 /** How long the restore's own tab stays once it reopened every session: the last one starts meanwhile. */
@@ -133,9 +133,10 @@ async function openRestoredTab(runtime, tab, terminal) {
         });
         return reopenOutcomeOf(runtime, outcome, tab.folder, argv);
     }
+    // Through the session launcher too, so only it stays in the tab while the program runs (T5759).
     const argv = [
         runtime.self.node,
-        runtime.self.script,
+        await tabScriptOf(runtime),
         'restore',
         'resume',
         tab.hostSession,
@@ -293,14 +294,18 @@ async function runInTab(runtime, deps, since) {
     return run;
 }
 /**
- * `restore resume <claude-session> --project <dir> [--home <dir>] [--effort <level>] [--encoded-prompt <text>]`: what
- * the tab of a restored session outside any team runs. It resumes that Claude Code session in its folder, at its
+ * `restore resume <claude-session> --project <dir> [--home <dir>] [--effort <level>] [--encoded-prompt <text>] [--step [--ended <how> --started-at <ms>]]`:
+ * what the tab of a restored session outside any team runs. It resumes that Claude Code session in its folder, at its
  * last effort, with the restore's prompt or none, its input and output on this terminal, and none of the opener's
  * session variables, so it comes back as it ran before.
+ * With `--step`, the session launcher runs it and runs the program itself, so the whole CLI is not held in memory
+ * for the session's life (T5759); with `--ended` the program has ended, and the tab ends with its exit, as there is
+ * no restart outside a team.
  */
 export async function restoreResume(args, runtime) {
     const hostSession = hostSessionArg('claude-session', onePositional(args, 'claude-session'));
     const project = requiredFlag(args.flags, 'project');
+    const { step, ended } = stepFlagsOf(args);
     if ((await runtime.probe.kind(project)) !== 'folder') {
         throw new RefusedError(`the project folder ${project} does not exist`);
     }
@@ -309,10 +314,16 @@ export async function restoreResume(args, runtime) {
     const prompt = encoded === undefined ? undefined : encodedPromptFlag(encoded);
     const env = plainSessionEnv(runtime.env, args.flags.get('home'), runtime.platform, cacheBinOf(runtime), childEnvOf(runtime).session);
     const { command, prefix } = await hostProgramOf(runtime, env);
+    if (ended !== undefined) {
+        return hostExit(runtime, command, ended.result);
+    }
     const launcher = launcherOf(runtime);
     runtime.out.stdout(`Resuming ${launcher.programName} session ${hostSession} in ${project}${effort === undefined ? '' : ` at ${effort} effort`}`);
     // A session outside any team has no name, model or settings file of teamrig's: the host keeps its own.
     const start = { name: undefined, model: undefined, effort, resume: hostSession, settingsFile: undefined, prompt };
-    const claudeArgs = [...prefix, ...launcher.launchArgs(start)];
-    return hostExit(runtime, command, await runtime.processes.run({ command, args: claudeArgs, cwd: project, env }));
+    const run = { command, args: [...prefix, ...launcher.launchArgs(start)], cwd: project, env };
+    if (step) {
+        return handStep(runtime, run, 'restore resume', `${KIT_NAME} restore resume ${hostSession} --project ${project}`);
+    }
+    return hostExit(runtime, command, await runtime.processes.run(run));
 }

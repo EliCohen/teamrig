@@ -7,6 +7,7 @@ import { burstHireOf } from "../../hiring/burst-hire.js";
 import { planKeep } from "../../hiring/keep.js";
 import { HiringLog } from "../../hiring/log.js";
 import { activeHires, retiredSessions } from "../../hiring/record.js";
+import { isOversightWord, OVERSIGHT_ROLES, OVERSIGHT_WORDS } from "../../hiring/oversight.js";
 import { hirerProblem, planHire } from "../../hiring/plan.js";
 import { noRoomText } from "../../sessions/headroom.js";
 import { homeCloseOf, SessionLog } from "../../sessions/log.js";
@@ -44,6 +45,17 @@ function effortFlag(flags) {
     }
     return text;
 }
+/** The oversight role `--role` names (T5477), whose brief fills an unset --scope and --reason. */
+function roleFlag(flags) {
+    const text = flags.get('role');
+    if (text === undefined) {
+        return undefined;
+    }
+    if (!isOversightWord(text)) {
+        throw new UsageError(`--role "${text}" is not one of ${OVERSIGHT_WORDS.join(', ')}`);
+    }
+    return OVERSIGHT_ROLES[text];
+}
 /** The request the command line makes, by the caller, at the clock's now. */
 function requestOf(args, runtime, id, by) {
     const { flags } = args;
@@ -52,10 +64,12 @@ function requestOf(args, runtime, id, by) {
     const reviewBy = flags.get('review');
     const approvedBy = flags.get('approved-by');
     const effort = effortFlag(flags);
+    const oversight = roleFlag(flags);
     return {
         id,
-        scope: requiredFlag(flags, 'scope'),
-        reason: requiredFlag(flags, 'reason'),
+        scope: oversight === undefined ? requiredFlag(flags, 'scope') : (flags.get('scope') ?? oversight.brief),
+        reason: oversight === undefined ? requiredFlag(flags, 'reason') : (flags.get('reason') ?? `the team has no ${oversight.title} (roles.${oversight.role})`),
+        ...(oversight === undefined ? {} : { role: oversight.role }),
         ...(name === undefined ? {} : { name }),
         ...(model === undefined ? {} : { model }),
         ...(reviewBy === undefined ? {} : { reviewBy }),
@@ -112,7 +126,7 @@ function whenOpensOf(id, rehire, home, idle) {
     return idle === 'on' ? `the idle pass opens it once it has work and the host has room; or, ${byHand}` : byHand;
 }
 /** The flags a keep refuses: it changes only the review day, the job and launch stay as hired. */
-const HIRE_ONLY_FLAGS = ['scope', 'name', 'model', 'effort', 'approved-by'];
+const HIRE_ONLY_FLAGS = ['scope', 'role', 'name', 'model', 'effort', 'approved-by'];
 /** `hire <id> --review <YYYY-MM-DD> --reason "<why>" [--yes]` on a session already on the team: keep its hire. */
 async function keep(args, runtime, kit, config, id, by) {
     const { flags } = args;

@@ -69,6 +69,7 @@ import { ownerBatchOf } from "../owner-batch.js";
 import { rollUp } from "../roll-up.js";
 import { tabCapExcessOf } from "../tab-cap.js";
 import { tabCapWarnings } from "../tab-cap-check.js";
+import { oversightRoleWarnings } from "../oversight-role-check.js";
 import { splitUnowned } from "../unowned.js";
 import { EXIT, RefusedError } from "../runtime.js";
 import { addIssuePlan } from "../../sync/issue-at-add.js";
@@ -1064,8 +1065,9 @@ function withOverLimit(sections, fit) {
  * starts the restore and starts a file gone or something install did not set up (RESTORE-DEAD, RESTORE-STRAY,
  * src/cli/launcher-record-check.ts), each of its tabs held on a permission prompt (PROMPT-HELD,
  * src/cli/prompt-hold-page.ts), each file of its state or inbox near the task pane's read limit (LOG-SIZE,
- * src/cli/log-size-check.ts), a team past its tab cap (OVER-CAP, src/cli/tab-cap-check.ts) and each session left ready with no restart coming (RESTART-STALLED,
- * src/cli/restart-stalled-check.ts) are the unowned
+ * src/cli/log-size-check.ts), a team past its tab cap (OVER-CAP, src/cli/tab-cap-check.ts), each session left ready with no restart coming (RESTART-STALLED,
+ * src/cli/restart-stalled-check.ts) and each oversight role the team lacks or cannot reach (ROLE-MISSING,
+ * ROLE-UNREACHABLE, src/cli/oversight-role-check.ts) are the unowned
  * warnings, which go to the lead (src/cli/unowned.ts, T951).
  */
 export async function checkReport(args, runtime) {
@@ -1136,8 +1138,9 @@ export async function checkReport(args, runtime) {
     const sessionRuns = (pid) => runsHostSession(runtime, pid);
     const stalled = await restartStalledWarnings(transcriptsIfKept(runtime), runtime.files, sessionRuns, own.paths, own.config, zone, now.getTime());
     const autoMode = await autoModeStaleWarnings(runtime, own.paths, own.config);
+    const roles = oversightRoleWarnings(loaded.tree, own.team);
     const lead = own.config.roles.lead;
-    return { sections, scope, skills, skillsDir: own.paths.skills, hires, unowned: [...unowned, ...idle, ...hooks, ...stamps, ...off, ...drift, ...autoMode, ...fiveHour, ...resets, ...restore, ...late, ...holds, ...logs, ...overCap, ...stalled], lead, decisions };
+    return { sections, scope, skills, skillsDir: own.paths.skills, hires, unowned: [...unowned, ...idle, ...hooks, ...stamps, ...off, ...drift, ...autoMode, ...fiveHour, ...resets, ...restore, ...late, ...holds, ...logs, ...overCap, ...stalled, ...roles], lead, decisions };
 }
 /**
  * The batch of the owner's decisions a root team's lead asks next, over its register and every register under it; none

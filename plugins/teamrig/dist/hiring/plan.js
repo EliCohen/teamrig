@@ -61,7 +61,7 @@ function policyProblem(config, request) {
 }
 /**
  * The new session written into `sessions`, `names` and `launch`, and its hire record; or why not. A sub-lead's hire is
- * also listed under it in `leads`. It launches on the lead's own model and effort unless told otherwise, whoever hires
+ * also listed under it in `leads`, and a hire for an unheld oversight role (`role`) is written as its holder. It launches on the lead's own model and effort unless told otherwise, whoever hires
  * it, so a burst hire stays on the lead's (src/hiring/burst-hire.ts). It gets no fixed daily budget: like any session,
  * its part of the team's daily budget follows its share and its queued work (src/budget/parts.ts).
  */
@@ -78,6 +78,10 @@ export function planHire(file, config, request, host) {
     }
     if (config.sessions.includes(request.id)) {
         return { ok: false, problem: `${request.id} is already on the team` };
+    }
+    const holder = request.role === undefined ? undefined : config.roles[request.role];
+    if (request.role !== undefined && holder !== undefined) {
+        return { ok: false, problem: `roles.${request.role} is held by ${holder} already: hire without --role, or free the role first (config set roles.${request.role} --unset)` };
     }
     const sessions = file['sessions'];
     if (!Array.isArray(sessions)) {
@@ -104,6 +108,7 @@ export function planHire(file, config, request, host) {
         ...(request.name === undefined ? {} : { names: { ...recordAt(file, 'names'), [request.id]: request.name } }),
         launch: { ...recordAt(file, 'launch'), [request.id]: launch },
         ...(subLead === undefined ? {} : { leads: { ...recordAt(file, 'leads'), [subLead]: [...(config.leads[subLead] ?? []), request.id] } }),
+        ...(request.role === undefined ? {} : { roles: { ...recordAt(file, 'roles'), [request.role]: request.id } }),
     };
     const hire = {
         kind: 'hire',
