@@ -19,6 +19,7 @@ export class StaleGuardTracker {
     clocks;
     threadReads;
     reopen;
+    renames;
     inner;
     seen;
     now;
@@ -41,6 +42,9 @@ export class StaleGuardTracker {
         }
         if (inner.threadReads !== undefined) {
             this.threadReads = inner.threadReads;
+        }
+        if (inner.renames !== undefined) {
+            this.renames = inner.renames;
         }
         const reopen = inner.reopen;
         if (reopen !== undefined) {

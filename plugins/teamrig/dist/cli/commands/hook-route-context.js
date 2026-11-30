@@ -3,7 +3,7 @@ import { ClientInstalls, ShellPathSearch } from "../../exec/client-launch.js";
 import { gitContextOf } from "../../permissions/route-context.js";
 import { ownClientOf } from "../../permissions/route-kit.js";
 import { shellRouteOf } from "../../permissions/sanctioned.js";
-import { JsonlEventLog } from "../../register/store.js";
+import { registerTaskOf } from "../register-task.js";
 import { rosterOf } from "../kit.js";
 import { approversOf } from "../ship-approval.js";
 import { tabSessionOf } from "../tab-session.js";
@@ -53,7 +53,7 @@ export function routeContextOf(runtime, kit, config, event, cli) {
             home: runtime.userHome,
             git: runtime.git,
             caller: async () => teamSessionOf(runtime, kit, await rosterOf(runtime, kit, config), event.session ?? null),
-            ownerOf: async (task) => (await new JsonlEventLog(runtime.files, kit.paths.events).read()).state.tasks.get(task)?.owner,
+            ownerOf: async (task) => (await registerTaskOf(runtime.files, kit.paths.events)(task))?.owner,
             protectedBranches: config.pushGuard.protectedBranches,
             branches: config.delivery.branches,
             hasRef: (dir, ref) => runtime.mergeGit.sha(dir, ref) !== undefined,

@@ -188,7 +188,7 @@ function untilOf(text, times) {
 async function decideProof(runtime, target, answer, read) {
     const { paths } = target.kit;
     const { config } = target.team;
-    const state = await teamProofState(runtime, config);
+    const state = await teamProofState(runtime, paths, config);
     if (state.kind === 'on' && read === undefined) {
         throw new RefusedError(`${KIT_NAME} owner decide needs --read <cardDigest> while the owner proof is on: the proof signs the card that was read`);
     }

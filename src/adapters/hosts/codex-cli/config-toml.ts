@@ -63,11 +63,20 @@ interface KeyLine {
 /** The table name an array of tables gives the keys under it, which no `[table]` path can equal. */
 const ARRAY_TABLE = '[[array]]';
 
+/** A line holding nothing a reader loads: blank, or only a comment. */
+const QUIET_LINE = /^\s*(?:#.*)?$/u;
+
 /**
  * Calls `header` for each table header and `key` for each key line, skipping the lines inside a multi-line string,
- * which may hold text that only looks like a header or a key.
+ * which may hold text that only looks like a header or a key. `other` gets each remaining line that is neither blank
+ * nor only a comment: one this walk cannot read, such as a multi-line array's item or a header it cannot parse.
  */
-function walk(lines: readonly string[], header: (line: number, table: string) => void, key: (found: KeyLine) => void): void {
+function walk(
+  lines: readonly string[],
+  header: (line: number, table: string) => void,
+  key: (found: KeyLine) => void,
+  other: (line: number) => void = () => undefined,
+): void {
   let current = '';
   let open: Delimiter | undefined;
   lines.forEach((line, index) => {
@@ -86,9 +95,47 @@ function walk(lines: readonly string[], header: (line: number, table: string) =>
       const [, indent = '', written = '', value = ''] = pair;
       const path = current === '' ? keyPath(written) : `${current}.${keyPath(written)}`;
       key({ line: index, indent, written, value, table: current, path });
+    } else if (!QUIET_LINE.test(line)) {
+      other(index);
     }
     open = openAfter(line, undefined);
   });
+}
+
+/** A table header or a key line of a TOML file: its whole dotted path, and a key's text after `=`. */
+export interface TomlEntry {
+  readonly path: string;
+  /** The text after `=` on the key's line; undefined for a table header. */
+  readonly value: string | undefined;
+}
+
+/**
+ * Every table header and key line of `text`, in file order, each path whole and unquoted: `[a."b"]` then `c = 1`
+ * gives `a.b` and `a.b.c`. Lines inside a multi-line string are skipped; an array of tables reads as `[[array]]`.
+ */
+export function tomlEntries(text: string): readonly TomlEntry[] {
+  const entries: TomlEntry[] = [];
+  walk(
+    text.split(/\r?\n/u),
+    (_line, table) => entries.push({ path: table, value: undefined }),
+    ({ path, value }) => entries.push({ path, value }),
+  );
+  return entries;
+}
+
+/**
+ * The 1-based numbers of the lines of `text` that `tomlEntries` cannot read: neither a header, a key line, a line
+ * inside a multi-line string, a blank line nor a comment. A reader that must see every key fails closed on them.
+ */
+export function tomlUnreadLines(text: string): readonly number[] {
+  const unread: number[] = [];
+  walk(
+    text.split(/\r?\n/u),
+    () => undefined,
+    () => undefined,
+    (line) => unread.push(line + 1),
+  );
+  return unread;
 }
 
 function scan(lines: readonly string[], table: string, key: string): Found {

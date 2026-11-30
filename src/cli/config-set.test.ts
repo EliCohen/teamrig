@@ -88,6 +88,8 @@ describe('config set', () => {
       [['budget.targetPct', '90'], /budget\.targetPct is read-only: owner gate: budget; once the owner enrolled a key \(owner\.proof\), the owner sets it with config set and that key's proof$/],
       [['dbWriteGuard.writes', 'allow'], /dbWriteGuard\.writes is read-only: owner gate: permissions; once the owner enrolled a key/],
       [['dbWriteGuard.programs', '[]'], /dbWriteGuard\.programs is read-only: [^;]*$/],
+      // A session that could set it could loosen its own next start (T6012).
+      [['open.restriction.sandbox', 'none'], /open\.restriction\.sandbox is read-only: owner gate: permissions; once the owner enrolled a key/],
       [['sessions', 'lead,alpha'], /sessions is read-only: the roster: /],
       [['messages', '3'], /messages holds 2 keys; set one: messages\.maxLines, messages\.coldAfterMinutes$/],
       [['message', '3'], /the config has no key message; teamrig config get lists them$/],
@@ -195,6 +197,20 @@ describe("config set of an owner-gated key with the owner's proof (T5900 S4)", (
     assert.match(agent.stdout[0] ?? '', /budget\.targetPct is an owner gate, so teamrig config set of it is refused where an agent runs it \(CLAUDECODE is set: /);
     const untold = await kit.run(['config', 'set', 'budget.targetPct', '90', '--yes'], { ...options, host: NO_SESSION_HOST });
     assert.equal(untold.code, EXIT.refused);
+    assert.deepEqual(world.prompts, []);
+    assert.equal(await kit.files.read(CONFIG_PATH), before);
+  });
+
+  it('refuses a gated key as turned down, never read-only as if off, once a recorded enrolment lost its pins (T6042)', async () => {
+    const world = ownerProofWorld();
+    const { kit, options } = await provedTeam(world);
+    const seen = await kit.run(['config', 'set', 'budget.targetPct', '90'], options);
+    assert.equal(seen.code, EXIT.ok, 'the read that sees the pin records the enrolment');
+    await kit.files.write(CONFIG_PATH, JSON.stringify({ ...CURRENT_TEAM, budget: { targetPct: 95 }, owner: { proof: { adapter: 'windows-hello', ttlSeconds: 300, pins: [] } } }));
+    const before = await kit.files.read(CONFIG_PATH);
+    const emptied = await kit.run(['config', 'set', 'budget.targetPct', '90', '--yes'], options);
+    assert.equal(emptied.code, EXIT.refused);
+    assert.match(emptied.stdout[0] ?? '', /the owner proof is turned down: a key was enrolled but owner\.proof\.pins holds none now; budget\.targetPct is unchanged$/);
     assert.deepEqual(world.prompts, []);
     assert.equal(await kit.files.read(CONFIG_PATH), before);
   });

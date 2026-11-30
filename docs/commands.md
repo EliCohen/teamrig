@@ -16,10 +16,11 @@ This is what `teamrig help` prints:
 
 ```text
 teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION; every command takes --session <id|name> and --team <team>, and --host <id> for the host it runs in, else the first in hosts)
-  team create <team> --sessions <id,id> [--lead <id>] [--project <dir>] [--parent <team>] [--new] [--dry-run]
+  team create <team> --sessions <id,id> [--lead <id>] [--project <dir>] [--parent <team>] [--sandbox <kind>] [--approval <word>] [--network on|off] [--new] [--dry-run]
       writes the team config, ties the project folder to the team (the lead defaults to lead) and
       starts a root team's lead on its first task, setting the team up; --parent hangs it under
-      that team's lead in a tree of teams; --new refuses a team whose config is already there
+      that team's lead in a tree of teams; --new refuses a team whose config is already there;
+      --sandbox and --approval write the new team's open.restriction, refused when this AI CLI cannot pass them
   team export <team[,team]> --out <dir> [--subtree] [--include-private] [--skip <paths>] [--yes]
       the lead's dry run of a team move's bundle: walks each team's folder, never into a link, keeps
       the team's files, rewrites machine paths to tokens and prints what the bundle would hold;
@@ -90,6 +91,12 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       pane: a running idle tab gets an inbox line that wakes it at once to work its list (none more while
       that ask waits), a closed one opens in a new tab; refused on a tab in a turn, at a tool call or with
       a decision put to the person, where wake.enabled is false, and where Claude Code sets $CLAUDECODE
+  owner enrol --adapter <id> [--key <name>] [--yes]   the owner's one gesture makes the key that signs
+      their acts (owner.proof): the adapter (windows-hello, touch-id, polkit, security-key) makes the key
+      named --key (default teamrig-owner) and its public key is pinned in owner.proof.pins with
+      owner.proof.adapter, the old config kept; without --yes it shows what it would do and asks nothing;
+      refused when a key is pinned already or was ever enrolled, the adapter cannot make a key on this
+      system, the gesture is declined, and with --yes where Claude Code sets $CLAUDECODE
   restore                      what a restore would do now with each Claude Code session this machine
       recorded: RESTORE (how it comes back, at which effort), CLOSED (kept, reopened only on ask), HUNG
       (still running but mid-turn with its transcript unwritten 3 h, ended and reopened only on ask),
@@ -539,7 +546,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       stay small; finished tasks over 8 days old leave the working set (show, list --status done read them);
       checks every task first and writes nothing on a difference; also moves the hooks' shown, hint and
       prompt-answer records over 7 days old to the archive, as their writes do once a day. --from-history
-      folds the snapshot from the whole archive, not the old snapshot: the repair for one that lost fields
+      folds the snapshot from the whole archive, not the old snapshot: the repair for one that lost fields;
+      a run first copies each file it replaces to backups/compact-<UTC time>/ and prints it, else writes nothing
   issue sync [--repo <owner/name>] [--yes] [--auto]   adds a task for each open issue of github.repos
       written by the repository's people or accepted with github.acceptLabel, and keeps its title,
       description, priority and open or closed state as on GitHub; reads through gh only, never writes
@@ -939,7 +947,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       dependencyCheck), its afterPull hooks and command (one queued step in the ledger) and records
       the deploy; --repo defaults to the repository of this folder, else the only one with a deploy
       block. REFUSED for a main checkout off its default branch, dirty or ahead of origin, a
-      dependency change dependencyGate holds or a check that refuses, from
+      dependency change dependencyGate holds or a check that refuses, while the owner proof is not
+      off for a range with a commit of a t<n> task that waited on approval:<owner> unless the
+      owner's signed approve still verifies and the commit is that approve's own work, from
       delivery.schedule.queueCutoffUtc to midnight UTC and in the resetBlackoutHours before the
       weekly token reset; waits up to delivery.wait.maxMinutes for deploy freezes on its targets,
       its checks and the host lock (longer while its line moves); nothing pending is DONE with nothing run. A failed dependency

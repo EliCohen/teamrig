@@ -1348,7 +1348,22 @@ them (`add`, `set`, `inbox add` and the like) itself, as your session, and turns
 
 A lead's session may also set up its team this way: `team create` of a sub-team under its own team (`--parent`
 names its own team, and `--project` is not taken), `hire` (no `--approved-by` or `--burst`: under `hiring.policy`
-owner the owner approves the hire outside the sandbox) and `retire`. In a tab that is no session of any team yet,
+owner the owner approves the hire outside the sandbox) and `retire`, and `open` of one session of its own team or a
+team right under it (`--terminal` and `--resume` only, no `--project` or `--prompt`). None of them starts a session
+looser than the lead's own sandbox, approval and network, read by a fixed order (sandbox `read-only` before
+`workspace-write` before `none`; approval `untrusted` before `on-request` and `on-failure` before `never`):
+
+- `team create` gives the new team the lead's own `--sandbox`, `--approval` and, under `workspace-write`, `--network`
+  (off when the AI CLI does not say), so its sessions start no looser; a lead the order cannot rank (an approval word
+  off the table, a sandbox outside the AI CLI) is refused before anything runs.
+- `hire` names one session, and is refused while that session's [open.restriction] is unset or looser than the lead's:
+  `hire <id> would add a session that starts looser than this one: its sandbox none is looser than the caller's
+  workspace-write`. Set the key for the new session first.
+- `open` is refused the same way (`open <id> would start a session looser than this one: ...`), and runs on the AI
+  CLI the lead runs in. A network-off lead opens a `workspace-write` session only when its
+  `open.restriction.network` is false.
+
+In a tab that is no session of any team yet,
 the only line taken is `teamrig team create <new team>`, with no `--parent`, `--project`, `--session` or `--team`;
 once the new team is made, the tab becomes its lead. The team is tied to the folder the call runs in, which must be a
 git repository's top folder or an empty folder, never your home folder, a folder above it or a drive root. A tab
@@ -1463,6 +1478,11 @@ A tracker's list cut at its read limit makes the `REPO`, `HELD` and lead's lines
 On its own: with `github.repos` listed and `github.probeSeconds` above 0 (60 by default), the team's
 `teamrig issue watch` runs `teamrig issue sync --auto` within a probe of a change on GitHub. A new issue so reaches its
 owner while sessions work; a run by hand still works at any time.
+
+A repository renamed or moved keeps its issue numbers: when the sync would add an issue whose number a task holds under
+a repository the team does not list, it asks the tracker whether that name is now the listed one, and if so the issue
+matches that task (a `MOVED` line; `teamrig refs apply` points the refs at the new name). A task done or dropped
+that the import added gives way to an open task linking the same issue.
 
 A run that writes also times each open issue's and pull request's wait for an answer of ours (the targets are in
 [GitHub sync](https://github.com/teamrig/teamrig/blob/main/docs/github-sync.md#answer-times)): at 75% of its target
@@ -2750,6 +2770,13 @@ Flags:
 - `--lead <id>`: the lead's id; default `lead`.
 - `--project <dir>`: the project folder; default `$CLAUDE_PROJECT_DIR`, else the current folder.
 - `--parent <team>`: hang the new team under that team's lead, in a tree of teams.
+- `--sandbox <kind>`: the sandbox every session of the new team starts under (`read-only`, `workspace-write` or
+  `none`), written as `open.restriction.sandbox`; refused when the AI CLI this runs in cannot start a session under it.
+- `--approval <word>`: the approval word every session starts under, such as `never`, written as
+  `open.restriction.approval`; refused like `--sandbox`.
+- `--network on|off`: whether the commands of every session under a `workspace-write` sandbox reach the network,
+  written as `open.restriction.network`; refused like `--sandbox`. A repeat under another restriction is refused:
+  change a kept config by hand.
 - `--new`: refuse when the team's config is already there, so a success always means this run made the team.
 - `--dry-run`: print what it would write, and write nothing.
 
@@ -4743,6 +4770,31 @@ the same admit file queued steps take, so two opens at once never count the same
 steps keep it for 31 s, the open is refused with `the host's room could not be read to open ...: other tabs and
 queued steps were being admitted for all of 31 s; try again`.
 
+A team that sets [open.restriction] (unset by default: the AI CLI's own sandbox and approval) starts every session
+under it: `open`, a refresh restart, the idle pass's reopen and a restore all pass its `sandbox` (`read-only`,
+`workspace-write` or `none`) and `approval` (the AI CLI's own word, such as `on-request`), a session's own
+`open.restriction.sessions.<id>` entry winning for each part it sets. The Starting line names it (`, under sandbox
+read-only and approval never`). A start on an AI CLI that cannot pass a part set there is refused with `<program>
+cannot start a session under sandbox read-only, which open.restriction sets for <id>`: change the key, or open the
+session on an AI CLI that passes it. The key is the person's: it is owner-gated under permissions, so a session cannot
+loosen what its own next start runs under. A start is refused while the team config has a problem with `open` or any
+part of the key, never running on that part's default: `the team config's <problem>, so <id> would start with less
+restriction than open.restriction asks; fix it in the team config (teamrig config validate lists each), then open it
+again`.
+
+Under `workspace-write`, the key's network part, [open.restriction.network] (true or false), says whether the
+session's commands reach the network. An AI CLI that pins it starts with no extra write roots, its temp folders left
+out, and the network off unless the key says true, whatever its own config file widened. A network set without
+`sandbox: workspace-write` is pinned by nothing, so that start is refused (`... under network off without sandbox
+workspace-write ...`), and `team create --network` without `--sandbox workspace-write` too. A start under the key is
+refused while a project file the AI CLI would load, in the project or a folder above it, could loosen it past those
+flags: a config file holding any setting off the short list this start allows (the model and effort settings, the
+sandbox setting only when the key sets a sandbox, the approval setting only when it sets an approval, the pinned
+workspace-write keys only under `workspace-write`), a multi-line string quote anywhere, a comment too, a line the
+reader cannot read, or a project hooks file of any content (`<AI CLI> would load <file> over the restriction
+open.restriction sets for <id>: it sets <setting>, which this restricted start does not allow there (only ...)`).
+Remove the setting or the file, or open the session without the key.
+
 It refuses any session, the lead too, that already runs in a Claude Code, as [teamrig sessions](#teamrig-sessions)
 tells it (its recorded process still runs Claude Code, started before the record and bound to no other session
 since), naming that process: a second one would work beside it on the same tasks. Use its tab, or end it first.
@@ -4981,6 +5033,38 @@ Output:
 
 ```text
 WAKES shop-web (session web) within about 15 s: an inbox line from owner asks it to work its task list in plan order
+```
+
+### teamrig owner enrol
+
+The owner makes the key that signs their own acts (the owner proof, `owner.proof`) with one gesture:
+`teamrig owner enrol --adapter <id> --yes`. The adapter (`windows-hello`, `touch-id`, `polkit` or `security-key`)
+asks the owner's gesture and makes the key in the system's key store; its public key is then pinned in
+`owner.proof.pins` and `owner.proof.adapter` names the adapter, the old config kept as a backup. Without `--yes` it
+prints what it would do and asks no gesture. The gesture runs outside the config lock, as the owner may take long;
+the config is read again under the lock, so a key pinned meanwhile refuses this one. It is refused when a key is
+pinned already (replacing a pinned key is not supported yet), when a key was ever enrolled though the pins were
+emptied since (that would be an unsigned replacement), when the adapter cannot make a key on this system, when
+the owner declines the gesture, on a config of another layout, as `config set` refuses one, and, as `owner note` is,
+from an agent's tool call and under `$CLAUDECODE`.
+
+Flags:
+
+- `--adapter <id>`: the adapter that makes the key; `none` makes none, so it is refused.
+- `--key <name>`: the key's name in the key store, 1 to 64 letters, digits, dots, dashes or underscores; default
+  `teamrig-owner`.
+- `--yes`: asks the gesture, makes the key and writes the config.
+
+Example:
+
+```sh
+teamrig owner enrol --adapter windows-hello
+```
+
+Output:
+
+```text
+PREVIEW owner enrol: windows-hello makes the key teamrig-owner after the owner's gesture, and it is pinned as owner.proof.pins with owner.proof.adapter windows-hello; nothing asked or written (add --yes)
 ```
 
 ### teamrig launch
@@ -5915,6 +5999,11 @@ It also moves the hooks' records over 7 days old, from `state/inbox-shown.jsonl`
 and `state/archive/prompt-answers-YYYYMMDD.jsonl` (the run's UTC day), never deleted. Those logs' own writes do the
 same once their oldest record is over 8 days old, so a run by hand is rarely needed. Only the oldest lines move, up to
 the first record of the last 7 days.
+
+Before a run replaces a file (the log, the snapshot, a segment a stopped run left, a hook log it trims), it copies
+it into the team's `backups/compact-<UTC time>/` (`-1`, `-2` when a run that second took the name), reads the copy
+back, and prints `BACKUP N file(s) as they were before this run: <folder>`. A copy that fails refuses the run with
+nothing written: `FAILED the copy of <file> could not be kept, so nothing was written: <reason>`.
 
 Flags:
 
@@ -7766,6 +7855,15 @@ while a [pipeline freeze](#teamrig-pipeline-freeze) holds kind `deploy`, and whe
 the checks again, then pulls fast-forward to the sha they judged and runs the dependency steps, the afterPull hooks
 and the command, each killed after `delivery.queue.maxRunMinutes`, all one queued step in the ledger (kind
 `deploy`). Their lines show as they come.
+
+Owner approvals (the owner proof not off): a deploy names no task, so each commit of the range answers to the tasks
+its subject names (`(T<n>)`). Each such task the register has is weighed as `teamrig merge` weighs a branch's, once
+before the wait and again on the range read under the lock: a task that ever waited on `approval:<owner>` deploys
+only when the owner's signed approve still verifies and each of its commits in the range is that approve's own work.
+With the approved commit on origin, each must be an ancestor of it; after a rebase merge, each must carry a patch of
+the approved work over its merge base, and a merge commit never does. Else REFUSED, nothing pulled. A proved approval
+prints `owner approval of T<n>: proved by owner key <key>`; commits naming no task the register has are not weighed,
+and deploy prints how many.
 
 A range that changes `package-lock.json`, or a `package.json` field an install reads (as `dependencyGate` judges it),
 runs `dependencyInstall` in the main checkout right after the pull; with `dependencyGate`, `dependencyCheck` runs first, its `TEAMRIG_BASELINE_LOCK` a file

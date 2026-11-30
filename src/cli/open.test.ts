@@ -11,7 +11,7 @@ import { SESSION_LAUNCHER_SCRIPT, sessionLauncherPath } from '../open/session-la
 import type { SessionStart } from '../ports/host/index.ts';
 import { hostDeps } from '../testing/adapter-deps.ts';
 import { FakeHostMemory } from '../testing/fake-host-memory.ts';
-import { hostCalled, hostNaming, hostRunning, hostStarting, NO_MARK_HOST, NO_SESSION_HOST, SHIPPED_HOST, shippedHost, TEST_PROGRAM } from '../testing/host.ts';
+import { hostCalled, hostNaming, hostRestricting, hostRunning, hostStarting, NO_MARK_HOST, NO_SESSION_HOST, SHIPPED_HOST, shippedHost, TEST_PROGRAM } from '../testing/host.ts';
 import { FakePathProbe, FakeProcesses } from '../testing/fake-processes.ts';
 import { FakeSessionProcesses } from '../testing/fake-session-processes.ts';
 import type { RestartRequest } from '../refresh/state.ts';
@@ -1025,7 +1025,119 @@ describe('teamrig launch', () => {
     assert.equal(started.code, EXIT.ok, [...started.stdout, ...started.stderr].join('\n'));
     assert.deepEqual(processes.ran.map((run) => run.args), [['run', 'as=app-alpha']]);
     const settingsFile = join(TEAM_HOME, 'state', 'launch', 'alpha.settings.json');
-    assert.deepEqual(seen, [{ name: 'app-alpha', model: undefined, effort: 'max', resume: CLAUDE_SESSION, settingsFile, prompt: 'Go on' }]);
+    assert.deepEqual(seen, [{ name: 'app-alpha', model: undefined, effort: 'max', resume: CLAUDE_SESSION, settingsFile, prompt: 'Go on', sandbox: undefined, approval: undefined, network: undefined }]);
+  });
+
+  describe('under open.restriction (T6012)', () => {
+    const RESTRICTED = { ...TEAM, open: { restriction: { sandbox: 'workspace-write', sessions: { alpha: { approval: 'never' } } } } };
+    /** Each part as `--<part> <value>`: a host's spelling, so the spec knows no real host's flag. */
+    const spelled = (start: SessionStart): readonly string[] => [
+      ...(start.sandbox === undefined ? [] : ['--sandbox', start.sandbox]),
+      ...(start.approval === undefined ? [] : ['--approval', start.approval]),
+    ];
+    const PASSES = { sandboxes: ['read-only', 'workspace-write', 'none'], approvals: ['on-request', 'never'] } as const;
+
+    it('starts the session under the sandbox and approval the team and its own entry set, and says so', async () => {
+      const processes = new FakeProcesses();
+      const result = await new CliHarness(RESTRICTED).run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled) });
+      assert.deepEqual([result.code, result.stdout, result.stderr], [
+        EXIT.ok,
+        [`Starting Claude Code as app-alpha (session alpha of team app) in ${APP}, on the default model and effort, under sandbox workspace-write and approval never`],
+        [],
+      ]);
+      assert.deepEqual(processes.ran.map((run) => run.args), [['--sandbox', 'workspace-write', '--approval', 'never']]);
+    });
+
+    it('passes the Codex CLI flags for it when the session runs on Codex CLI', async () => {
+      const codex = '/usr/local/bin/codex';
+      const processes = new FakeProcesses();
+      const shippedHosts = await loadShippedHosts(hostDeps().run);
+      const argv = [...LAUNCH, '--host', 'codex-cli', '--no-prompt'];
+      const result = await new CliHarness({ ...RESTRICTED, hosts: ['claude-code', 'codex-cli'] }).run(argv, { probe: new FakePathProbe({ folders: [APP], files: [codex] }), processes, env: { PATH: '/usr/local/bin' }, shippedHosts });
+      assert.equal(result.code, EXIT.ok, [...result.stdout, ...result.stderr].join('\n'));
+      assert.deepEqual(processes.ran.map((run) => run.args), [['-c', 'features.unified_exec_tty=false', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.writable_roots=[]', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '--ask-for-approval', 'never']]);
+    });
+
+    it('refuses a start on a host that cannot pass a part it sets, and runs nothing, so the session never runs looser', async () => {
+      const processes = new FakeProcesses();
+      const result = await new CliHarness(RESTRICTED).run(LAUNCH, { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' } });
+      assert.equal(result.code, EXIT.refused);
+      assert.deepEqual(result.stdout.at(-1), 'REFUSED Claude Code cannot start a session under sandbox workspace-write and approval never, which open.restriction sets for alpha; change open.restriction in the team config, or open it on a host that passes it');
+      assert.deepEqual(processes.ran, []);
+      const wordless = await new CliHarness(RESTRICTED).run(LAUNCH, { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting({ sandboxes: ['workspace-write'], approvals: [] }, spelled) });
+      assert.match(wordless.stdout.at(-1) ?? '', /^REFUSED Claude Code cannot start a session under approval never, /);
+      assert.deepEqual(processes.ran, []);
+    });
+
+    describe('with a project config file the host would load over it (security verdict T6079 E4)', () => {
+      const planted = join(APP, '.host', 'config');
+      const LOOSENING = { files: (project: string) => [join(project, '.host', 'config')], problem: (_file: string, text: string) => (text.includes('wide') ? 'it widens the sandbox' : undefined) };
+
+      it('refuses the start and runs nothing while the file loosens it', async () => {
+        const processes = new FakeProcesses();
+        const kit = new CliHarness(RESTRICTED);
+        await kit.files.write(planted, 'profile = wide\n');
+        const result = await kit.run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled, LOOSENING) });
+        assert.equal(result.code, EXIT.refused);
+        assert.equal(result.stdout.at(-1), `REFUSED Claude Code would load ${planted} over the restriction open.restriction sets for alpha: it widens the sandbox`);
+        assert.deepEqual(processes.ran, []);
+      });
+
+      it('starts when the file is missing or loosens nothing, and reads no file for a start with no restriction', async () => {
+        const quiet = new CliHarness(RESTRICTED);
+        await quiet.files.write(planted, 'profile = narrow\n');
+        for (const kit of [new CliHarness(RESTRICTED), quiet]) {
+          const processes = new FakeProcesses();
+          const result = await kit.run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled, LOOSENING) });
+          assert.equal(result.code, EXIT.ok, [...result.stdout, ...result.stderr].join('\n'));
+          assert.deepEqual(processes.ran.map((run) => run.args), [['--sandbox', 'workspace-write', '--approval', 'never']]);
+        }
+        const free = new CliHarness(TEAM);
+        await free.files.write(planted, 'profile = wide\n');
+        const processes = new FakeProcesses();
+        const result = await free.run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled, LOOSENING) });
+        assert.equal(result.code, EXIT.ok, [...result.stdout, ...result.stderr].join('\n'));
+        assert.deepEqual(processes.ran.map((run) => run.args), [[]]);
+      });
+
+      it('reads the project files again at a restart, so a file the session put there while it ran refuses it (T6078 D6a)', async () => {
+        const kit = new CliHarness(RESTRICTED);
+        const planting = () => kit.files.write(planted, 'profile = wide\n');
+        const processes = new RestartedOnce(kit, ENDING, planting);
+        const result = await kit.run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled, LOOSENING) });
+        assert.deepEqual(processes.ran.map((run) => run.args), [['--sandbox', 'workspace-write', '--approval', 'never']]);
+        assert.ok(result.stdout.some((line) => line.includes(`would load ${planted} over the restriction open.restriction sets for alpha: it widens the sandbox`)), [...result.stdout, ...result.stderr].join('\n'));
+      });
+    });
+
+    it('starts a restart under the restriction the config sets by then, never the one the first start read', async () => {
+      const kit = new CliHarness(RESTRICTED);
+      const tightened = () => kit.files.write(CONFIG_PATH, formatConfig({ ...RESTRICTED, open: { restriction: { sandbox: 'read-only', sessions: {} } } }));
+      const processes = new RestartedOnce(kit, ENDING, tightened);
+      const result = await kit.run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled) });
+      assert.equal(result.code, EXIT.ok, [...result.stdout, ...result.stderr].join('\n'));
+      assert.deepEqual(processes.ran.map((run) => run.args), [['--sandbox', 'workspace-write', '--approval', 'never'], ['--sandbox', 'read-only']]);
+    });
+
+    it('refuses a start and runs nothing while open.restriction has a problem, never starting on its default (T6085 F2)', async () => {
+      for (const open of [{ restriction: { sandbox: 'wide-open' } }, { restriction: 'read-only' }, { restriction: { sessions: { alpha: { network: 'yes' } } } }, 'x']) {
+        const processes = new FakeProcesses();
+        const result = await new CliHarness({ ...TEAM, open }).run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled) });
+        assert.equal(result.code, EXIT.refused, JSON.stringify(open));
+        assert.match(result.stdout.at(-1) ?? '', /^REFUSED the team config's open(?:\.restriction\S*)?: .*, so alpha would start with less restriction than open\.restriction asks; fix it in the team config/u);
+        assert.deepEqual(processes.ran, [], JSON.stringify(open));
+      }
+    });
+
+    it('refuses a restart while the config it reads by then has a problem in open.restriction', async () => {
+      const kit = new CliHarness(RESTRICTED);
+      const broken = () => kit.files.write(CONFIG_PATH, formatConfig({ ...RESTRICTED, open: { restriction: { sandbox: 'wide-open', sessions: {} } } }));
+      const processes = new RestartedOnce(kit, ENDING, broken);
+      const result = await kit.run([...LAUNCH, '--no-prompt'], { probe: ON_PATH, processes, env: { PATH: '/usr/local/bin' }, host: hostRestricting(PASSES, spelled) });
+      assert.equal(result.code, EXIT.refused, [...result.stdout, ...result.stderr].join('\n'));
+      assert.match(result.stdout.at(-1) ?? '', /^REFUSED the team config's open\.restriction\.sandbox: /u);
+      assert.deepEqual(processes.ran.map((run) => run.args), [['--sandbox', 'workspace-write', '--approval', 'never']]);
+    });
   });
 
   it('refuses a session not on the team or a missing project; reads a bad line as a usage error', async () => {

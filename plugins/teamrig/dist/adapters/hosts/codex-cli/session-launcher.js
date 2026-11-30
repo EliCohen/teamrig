@@ -1,7 +1,8 @@
 import { CHILD_ENVIRONMENT } from "./child-env.js";
 import { declaration } from "./declaration.js";
-import { launchArgs, PROGRAM } from "./launch-args.js";
+import { launchArgs, PROGRAM, RESTRICTIONS } from "./launch-args.js";
 import { backgroundJobSession, isForkOf, sessionPlaceOf } from "./session-command-lines.js";
+import { projectLoosening } from "./project-config.js";
 import { isCodexSessionProcess } from "./session-process.js";
 import { newestRestriction } from "./turn-context.js";
 import { AGENT_MARK } from "./session-variables.js";
@@ -16,11 +17,13 @@ function told(env, name) {
  * id, its mark, which is the session's id here. It tells no start folder, start word, kind or forced effort in the
  * environment, so those stay undefined.
  */
-export function sessionLauncher(env) {
+export function sessionLauncher(env, platform) {
     return {
         programName: declaration.name,
         program: PROGRAM,
         launchArgs,
+        restrictions: RESTRICTIONS,
+        projectLoosening: projectLoosening(env, platform),
         variables: declaration.sessionVariables,
         childEnv: CHILD_ENVIRONMENT,
         identity: () => ({

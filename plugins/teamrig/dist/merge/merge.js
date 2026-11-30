@@ -22,7 +22,7 @@ import { withSshKeepalive } from "./ssh-keepalive.js";
 import { gatedVerdict } from "./gated-step.js";
 import { ORIGIN } from "./git.js";
 import { LOCKFILE } from "./manifest.js";
-import { ownerApprovalVerdict } from "./owner-approval.js";
+import { ownerApprovalVerdict, rebasedCarry } from "./owner-approval.js";
 import { readPendingMerge, removePendingMerge, writePendingMerge } from "./pending-merges.js";
 import { checkExitCode, runReviewCheck } from "./review-check.js";
 import { reviewGateVerdict, taskOfBranch } from "./review-gate-step.js";
@@ -195,8 +195,8 @@ async function ownerApprovalRefusal(setup, ports, plan, base, head) {
     if (task === undefined) {
         return undefined;
     }
-    const approvalPorts = { ...ports.ownerProof, workCommits: (from, to) => ports.git.workCommits(plan.top, from, to) };
-    const verdict = await ownerApprovalVerdict(setup.ownerApproval, approvalPorts, task, base, head);
+    const carry = rebasedCarry((from, to) => ports.git.workCommits(plan.top, from, to), base, head);
+    const verdict = await ownerApprovalVerdict(setup.ownerApproval, ports.ownerProof, task, carry);
     switch (verdict.kind) {
         case 'clear':
             return undefined;

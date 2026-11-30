@@ -8,7 +8,7 @@ import { JiraTracker } from "./tracker.js";
 /** The tracker's place of each project the section names, `<site>/<key>` in lowercase; none while it names no site. */
 function targetsOf(config) {
     const { site } = config;
-    return site === undefined ? [] : config.projects.map((key) => `${site}/${key.toLowerCase()}`);
+    return site === undefined ? [] : config.projects.map(({ key }) => `${site}/${key.toLowerCase()}`);
 }
 /**
  * The Jira adapter: the tracker of a Jira Cloud project, reached over Jira's REST API with the credential saved for

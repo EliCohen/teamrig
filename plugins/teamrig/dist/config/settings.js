@@ -33,6 +33,8 @@ const GATED_KEYS = new Map([
     ['delivery.queue', 'resource changes'],
     ['open.headroom', 'resource changes'],
     ['open.idle', 'resource changes'],
+    // The sandbox and approval each session starts under: a looser one widens what the session may do (T6012).
+    ['open.restriction', 'permissions'],
 ]);
 /** Folders teamrig keeps state, ledgers, handovers and skills in: moving one leaves its records behind. */
 const FOLDER_KEYS = new Set(['paths.state', 'paths.inbox', 'paths.skills', 'delivery.dir', 'refresh.handoverDir']);

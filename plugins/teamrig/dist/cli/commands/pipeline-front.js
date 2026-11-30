@@ -1,6 +1,6 @@
 import { lineFrontPath, LineFrontStore } from "../../delivery/line-front-store.js";
 import { ACTIVE_STATUSES, TASK_ID } from "../../register/model.js";
-import { JsonlEventLog } from "../../register/store.js";
+import { registerTaskOf } from "../register-task.js";
 import { UsageError } from "../args.js";
 import { callerOf } from "../inputs.js";
 import { leadOnly, openTeamKit, requireConfig, rosterOf } from "../kit.js";
@@ -30,7 +30,7 @@ export async function pipelineFront(args, runtime) {
         runtime.out.stdout(was === undefined ? 'OFF none: no task was at the front of the host line' : `OFF ${was.task}: its queued steps wait in the line's usual order again`);
         return EXIT.ok;
     }
-    const found = (await new JsonlEventLog(runtime.files, kit.paths.events).read()).state.tasks.get(task);
+    const found = await registerTaskOf(runtime.files, kit.paths.events)(task);
     if (found === undefined) {
         throw new RefusedError(`the register has no ${task}`);
     }

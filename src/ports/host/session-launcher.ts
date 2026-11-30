@@ -101,7 +101,60 @@ export interface SessionStart {
   readonly settingsFile: string | undefined;
   /** The first prompt, sent as the session starts; undefined waits for the person. */
   readonly prompt: string | undefined;
+  /**
+   * The sandbox the session's commands run in; undefined keeps the host's own config. The core asks only for one the
+   * launcher's `restrictions` names, and refuses the start otherwise.
+   */
+  readonly sandbox: StartSandbox | undefined;
+  /** When the host asks the person before a step, in the host's own word; undefined keeps the host's own config. */
+  readonly approval: string | undefined;
+  /**
+   * Whether the session's commands reach the network under a workspace-write sandbox; undefined keeps the host's own
+   * config. The core asks for it only from a launcher whose `restrictions` pins the network.
+   */
+  readonly network: boolean | undefined;
 }
+
+/** A sandbox a start can ask for: every kind but `external`, which a sandbox outside the host sets, not a flag. */
+export type StartSandbox = Exclude<SandboxKind, 'external'>;
+
+/**
+ * The sandboxes and approval words a host's start passes. A part a team sets that the host does not name here is
+ * refused at start, so a session never runs looser than its team asked.
+ */
+export interface StartRestrictions {
+  readonly sandboxes: readonly StartSandbox[];
+  readonly approvals: readonly string[];
+  /**
+   * Whether `launchArgs` pins the network a start asks for over every config the host reads, a project's too. Left
+   * out, it does not, so a start that sets the network is refused.
+   */
+  readonly network?: boolean;
+}
+
+/**
+ * The host's config files a project folder may hold that can loosen a restricted start past what `launchArgs` pins,
+ * and the reader telling why one does. A project's files sit in the session's own workspace, so a session could plant
+ * one for the next start there.
+ */
+export interface ProjectLoosening {
+  /**
+   * The files the host may load for a session started in `project`, the person's home folder being `userHome`: each
+   * one teamrig reads before a restricted start. The person's own config file is not one: it is theirs, not the
+   * workspace's.
+   */
+  files(project: string, userHome: string): readonly string[];
+  /**
+   * Why `file`, one of `files` that is there, loosens a start under `pinned` that `launchArgs` cannot pin, its text
+   * being `text`; undefined when it does not. A key is pinned only where the start sets the part it belongs to, so a
+   * key of a part the start leaves to the host's config loosens it. A kind of file the host loads whatever it holds
+   * answers a problem on sight.
+   */
+  problem(file: string, text: string, pinned: PinnedStart): string | undefined;
+}
+
+/** The parts of a start that `launchArgs` pins over the host's config: each one undefined is left to that config. */
+export type PinnedStart = Pick<SessionStart, 'sandbox' | 'approval' | 'network'>;
 
 export interface SessionLauncher {
   /**
@@ -119,6 +172,16 @@ export interface SessionLauncher {
    * is handed to the program as it is, through no shell.
    */
   launchArgs(start: SessionStart): readonly string[];
+  /**
+   * The sandbox and approval `launchArgs` passes. Left out, the host passes neither, so a start asking for either is
+   * refused: a launcher built before restrictions existed never drops one silently.
+   */
+  readonly restrictions?: StartRestrictions;
+  /**
+   * The project config files that can loosen a restricted start past `launchArgs`: teamrig refuses a start under any
+   * restriction while one of them reads so. Left out, the host reads no such file.
+   */
+  readonly projectLoosening?: ProjectLoosening;
   /** The variables the host tells a run about its session by, the ones its declaration names. */
   readonly variables: SessionVariables;
   /** The variables the host sets for a session, by what a new session or a queued step may inherit of them. */

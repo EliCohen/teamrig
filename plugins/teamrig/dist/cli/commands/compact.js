@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import { HOOK_LOG_AGE } from "../../core/aged-log.js";
 import { KIT_NAME } from "../../core/home.js";
 import { RETAIN_DAYS } from "../../register/compaction.js";
+import { CompactBackup } from "../../register/compact-backup.js";
 import { layoutPaths, segmentName, ARCHIVE_DIR, SNAPSHOT_FILE } from "../../register/layout.js";
 import { applyRotation, planRotation, RotationRefusedError } from "../../register/rotate.js";
 import { noPositionals } from "../args.js";
@@ -37,6 +38,10 @@ function rebuildLines(rebuild) {
         ...differences.map((difference) => `REPAIR ${difference}`),
     ];
 }
+/** The state files a rotation replaces: the tail, the snapshot, and a segment a stopped rotation left. */
+function replacedBy(plan, paths) {
+    return [paths.tail, paths.snapshot, ...(plan.leftover ? [paths.segment(plan.segment)] : [])];
+}
 /** What an aged log's archive run moves and keeps, in one line. */
 export function agedLine(plan, keepDays) {
     const { movedLines, keptLines } = plan.split;
@@ -51,6 +56,8 @@ export function agedLine(plan, keepDays) {
  * any difference refuses it with nothing written, and one the history check found points to `--from-history`,
  * which folds the new snapshot from the whole history instead of the old snapshot. Then the hooks' aged logs
  * move their records older than a week to the archive, as their writes do when due (cli/hook-logs.ts).
+ * Before it replaces a file, a run keeps a copy of it in a dated folder of the team's backups and prints that
+ * folder; a copy that fails refuses the write it guards (register/compact-backup.ts, T6072).
  * `--dry-run` takes no lock and writes nothing.
  */
 export async function compact(args, runtime) {
@@ -63,11 +70,13 @@ export async function compact(args, runtime) {
     const paths = layoutPaths(kit.paths.events);
     const zone = teamZone(config, runtime);
     const options = () => ({ now: new Date(clock.now()), zone, retainDays: RETAIN_DAYS, keep: new Set(), checkHistory: true, fromHistory });
+    const backup = new CompactBackup(files, kit.paths.backups, new Date(clock.now()));
     const plan = dryRun
         ? await planRotation(files, paths, options())
         : await fileLockOf(runtime, kit.paths.eventsLock, config.lock).run(async () => {
             const planned = await planRotation(files, paths, options());
             if (planned.problems.length === 0 && !planned.idle) {
+                await backup.keep(replacedBy(planned, paths));
                 await applyRotation(files, paths, planned);
             }
             return planned;
@@ -83,9 +92,16 @@ export async function compact(args, runtime) {
     const aged = [];
     for (const name of HOOK_LOGS) {
         const log = hookLogOf(runtime, kit.paths, name);
-        aged.push(dryRun ? await log.plan() : await log.archive());
+        const planned = await log.plan();
+        if (!dryRun && planned.split.moved !== '') {
+            await backup.keep([log.livePath]);
+        }
+        aged.push(dryRun ? planned : await log.archive());
     }
     aged.forEach((agedPlan) => runtime.out.stdout(agedLine(agedPlan, keepDays)));
+    if (backup.folder !== undefined) {
+        runtime.out.stdout(`BACKUP ${backup.copied.length} file(s) as they were before this run: ${backup.folder}`);
+    }
     const agedIdle = aged.every((agedPlan) => agedPlan.split.moved === '');
     if (plan.idle && agedIdle) {
         runtime.out.stdout(`NOTHING TO DO: no event since the last rotation, no task to retire and no hook record over ${keepDays} days old; nothing was written`);

@@ -10,9 +10,12 @@ export const DEFAULT_CAPS = { maxOpen: 200, maxNewPerSync: 50 };
 function lower(values) {
     return new Set(values.map((value) => value.toLowerCase()));
 }
-/** Whether `issue` is in `request`'s scope: a held one always is. */
+/**
+ * Whether `issue` is in `request`'s scope: a held one always is, and so is every one a place's pick listed, since
+ * the pick, not the people and labels, chose them (the core's place check still drops another place's).
+ */
 export function inScope(issue, request) {
-    if (request.scope.all || request.held.includes(issue.number)) {
+    if (request.scope.all || request.pick !== undefined || request.held.includes(issue.number)) {
         return true;
     }
     const labels = lower(request.scope.labels);

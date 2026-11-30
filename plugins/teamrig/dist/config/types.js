@@ -177,6 +177,14 @@ export const IDLE_LEADER_KEEPS = ['root', 'all'];
 export function isIdleLeaderKeep(value) {
     return IDLE_LEADER_KEEPS.some((keep) => keep === value);
 }
+/**
+ * The sandboxes a start can ask a host for, in teamrig's words: commands write only where the host lets them read
+ * (`read-only`), in the workspace too (`workspace-write`), or anywhere (`none`). A host spells each its own way.
+ */
+export const LAUNCH_SANDBOXES = ['read-only', 'workspace-write', 'none'];
+export function isLaunchSandbox(value) {
+    return LAUNCH_SANDBOXES.some((sandbox) => sandbox === value);
+}
 /** What the WIP rule does to a start it holds (`focus.wip.mode`): refuse it, let it through with a warning, or nothing. */
 export const WIP_MODES = ['refuse', 'warn', 'off'];
 export function isWipMode(value) {

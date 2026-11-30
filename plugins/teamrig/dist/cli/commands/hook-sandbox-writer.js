@@ -1,7 +1,9 @@
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { ENV, KIT_NAME, resolveKitHome } from "../../core/home.js";
 import { bindByEnv } from "../../hooks/bind.js";
-import { bootstrapLineOf, writerLineOf, writerRefusal } from "../../hooks/sandbox-writer.js";
+import { bootstrapLineOf, hireTargetOf, openTargetOf, writerLineOf, writerRefusal } from "../../hooks/sandbox-writer.js";
+import { restrictionOf } from "../../config/launch.js";
+import { splitAddress } from "../../core/address.js";
 import { isCallId, resultsFolder, WriterResults } from "../../hooks/writer-results.js";
 import { posixQuote, powershellQuote } from "../../open/quote.js";
 import { cmdShimPath, shShimPath } from "../../restore/cli-launcher.js";
@@ -12,6 +14,7 @@ import { markedSessionOf, teamSessionOf } from "./hook-input.js";
 import { inboxDepsOf } from "./inbox.js";
 import { loadTree } from "../tree.js";
 import { restrictionOfEvent } from "./hook-restriction.js";
+import { looserThan, pinnedRestrictionOf } from "../../hooks/restriction-order.js";
 /** The sandboxes whose shell cannot write outside the project, so the writer runs for them. */
 const WRITER_SANDBOXES = new Set(['read-only', 'workspace-write']);
 /** The command whose run would bind the tab to a session, which the writer never does for an unbound tab (C3). */
@@ -45,10 +48,84 @@ function programsOf(kitHome) {
     const shims = [cmdShimPath(kitHome), shShimPath(kitHome)];
     return [...new Set(shims.flatMap((shim) => [shim, shim.replaceAll('\\', '/')]))];
 }
-/** True when the call runs in a session whose sandbox keeps its shell from writing the kit home. */
-async function sandboxed(runtime, event) {
+/** The restriction of the call's session when its sandbox keeps its shell from writing the kit home, else undefined. */
+async function writerRestrictionOf(runtime, event) {
     const restriction = await restrictionOfEvent(runtime, event);
-    return restriction !== undefined && WRITER_SANDBOXES.has(restriction.sandbox);
+    return restriction !== undefined && WRITER_SANDBOXES.has(restriction.sandbox) ? restriction : undefined;
+}
+/** The command whose new team's sessions start under its maker's restriction (security verdict T6079 E2). */
+const TEAM_CREATE = 'team create';
+/**
+ * The words the writer runs for `line`: a `team create` carries the caller's own sandbox, approval and network, so the team it
+ * makes never starts its sessions looser than its maker; the model never sets them (E6, off the line's flag list). A
+ * caller whose restriction cannot be ranked is refused before anything runs, so the keys are never left unset.
+ */
+function writerRunOf(line, caller) {
+    if (line.command !== TEAM_CREATE) {
+        return { ok: true, argv: line.argv };
+    }
+    const pinned = pinnedRestrictionOf(caller);
+    if (!pinned.ok) {
+        return { ok: false, reply: refuse(writerRefusal(`${TEAM_CREATE} gives the new team its caller's restriction, but ${pinned.problem}`).reason) };
+    }
+    const { sandbox, approval, network } = pinned.restriction;
+    const networkArgs = network === undefined ? [] : ['--network', network ? 'on' : 'off'];
+    return { ok: true, argv: [...line.argv, '--sandbox', sandbox, '--approval', approval, ...networkArgs] };
+}
+/** The command that starts a session, whose start the writer holds to its caller's restriction (security verdict T6079 E3). */
+const OPEN = 'open';
+/** The config and roster of `team` when the caller may open its sessions through the writer: its own team or a direct child. */
+async function openableTeamOf(runtime, own, team) {
+    if (team === own.team) {
+        return own;
+    }
+    const child = (await loadTree(runtime)).teams.get(team);
+    if (child === undefined || child.config.team?.parent !== own.team) {
+        return `team ${team} is not a team directly under ${own.team}; through the writer a lead opens only its own team's sessions or a child team's`;
+    }
+    return child;
+}
+/**
+ * Why the writer will not run `line`'s `open` for a caller under `caller`, or undefined when it may: the session must
+ * be on the caller's own team or a direct child, and start under a restriction no looser than the caller's (E3).
+ */
+async function openProblemOf(runtime, own, line, caller) {
+    const target = openTargetOf(line.argv.slice(1)) ?? '';
+    const address = splitAddress(target);
+    if (address === undefined) {
+        return `${target} is not a session to open`;
+    }
+    const team = await openableTeamOf(runtime, own, address.team ?? own.team);
+    if (typeof team === 'string') {
+        return team;
+    }
+    const found = team.roster.lookup(address.session);
+    if (!found.ok) {
+        return found.error;
+    }
+    const looser = looserThan(restrictionOf(team.config, found.id), caller);
+    return looser === undefined ? undefined : `${OPEN} ${target} would start a session looser than this one: ${looser}`;
+}
+/** The command that adds a session, which starts under its team's restriction (security verdict T6079 E1). */
+const HIRE = 'hire';
+/**
+ * A hire's new session starts on its team's restriction (`open.restriction`), so the writer refuses one that would
+ * start looser than its caller, or under what the AI CLI leaves unpinned (E1). A sessions entry left for an id before
+ * its hire is no way round it: the config then has a problem, and hire refuses to run on it. The new session's host
+ * is its first start's: a writer `open` runs on the caller's host, as the writer's run keeps the caller's `--host`
+ * (D2), and a start on a host that cannot pass the pinned keys is refused (src/open/session-start.ts).
+ */
+function hireProblemOf(own, line, caller) {
+    const id = hireTargetOf(line.argv.slice(1)) ?? '';
+    const looser = looserThan(restrictionOf(own.config, id), caller);
+    return looser === undefined ? undefined : `${HIRE} ${id} would add a session that starts looser than this one: ${looser}`;
+}
+/** Why the writer will not run a line that starts or adds a session, or undefined when it may, or the line does neither. */
+async function startProblemOf(runtime, own, line, caller) {
+    if (line.command === OPEN) {
+        return openProblemOf(runtime, own, line, caller);
+    }
+    return line.command === HIRE ? hireProblemOf(own, line, caller) : undefined;
 }
 /** The line that reads call `id`'s result, by the program the model ran, quoted for its shell. */
 export function resultLine(dialect, program, id, session) {
@@ -105,7 +182,8 @@ export async function sandboxWriterReplyOf(runtime, guard, event, deps) {
     if (call === undefined || kit === undefined || kit.load.status !== 'loaded') {
         return undefined;
     }
-    if (!(await sandboxed(runtime, event))) {
+    const restriction = await writerRestrictionOf(runtime, event);
+    if (restriction === undefined) {
         return undefined;
     }
     const roster = await rosterOf(runtime, kit, kit.load.config);
@@ -129,13 +207,21 @@ export async function sandboxWriterReplyOf(runtime, guard, event, deps) {
     if (line.command === BINDING_COMMAND && (await markedSessionOf(runtime, kit, roster, event.session ?? null)) !== session) {
         return refuse(writerRefusal(`${BINDING_COMMAND} would bind this tab to ${session}; run it outside the sandbox once`).reason);
     }
+    const startProblem = await startProblemOf(runtime, { team: kit.paths.team, config: kit.load.config, roster }, line, restriction);
+    if (startProblem !== undefined) {
+        return refuse(writerRefusal(startProblem).reason);
+    }
+    const run = writerRunOf(line, restriction);
+    if (!run.ok) {
+        return run.reply;
+    }
     const kept = withId(call);
     if (kept === undefined) {
         return refuse(writerRefusal(NO_ID).reason);
     }
     const results = new WriterResults(runtime.files, runtime.clock, resultsFolder(kit.paths.state, session));
     if ((await results.read(kept.id)) === undefined) {
-        await results.write(kept.id, await runAs(runtime, event, session, line.argv, deps));
+        await results.write(kept.id, await runAs(runtime, event, session, run.argv, deps));
     }
     return rewriteTo(kept, line, session);
 }
@@ -187,7 +273,8 @@ function unmadeReply(line, run) {
  */
 export async function sandboxBootstrapReplyOf(runtime, event, deps) {
     const call = writerCallOf(runtime, event);
-    if (call === undefined || !(await sandboxed(runtime, event))) {
+    const restriction = call === undefined ? undefined : await writerRestrictionOf(runtime, event);
+    if (call === undefined || restriction === undefined) {
         return undefined;
     }
     const programs = programsOf(resolveKitHome(runtime.env, runtime.userHome));
@@ -218,7 +305,11 @@ export async function sandboxBootstrapReplyOf(runtime, event, deps) {
     if (unfit !== undefined) {
         return refuse(writerRefusal(unfit).reason);
     }
-    const run = await runWith(runtime, event, runtime.env, [...line.argv, '--new', '--project', folder], deps);
+    const pinned = writerRunOf(line, restriction);
+    if (!pinned.ok) {
+        return pinned.reply;
+    }
+    const run = await runWith(runtime, event, runtime.env, [...pinned.argv, '--new', '--project', folder], deps);
     const made = await openKit(runtime, line.team);
     if (run.code !== EXIT.ok || made.load.status !== 'loaded') {
         return unmadeReply(line, run);

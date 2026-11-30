@@ -75,6 +75,7 @@ const openCommands = () => import("./commands/open.js");
 const meetCommands = () => import("./commands/meet.js");
 const ownerCommands = () => import("./commands/owner.js");
 const ownerWakeCommands = () => import("./commands/owner-wake.js");
+const ownerEnrolCommands = () => import("./commands/owner-enrol.js");
 const restartCommands = () => import("./commands/restart.js");
 const idleActCommands = () => import("./commands/idle-act.js");
 const budgetCommands = () => import("./commands/budget.js");
@@ -184,7 +185,7 @@ const COMMANDS = {
     'exec escalate': { effect: 'write', flags: ['session', 'note', 'team'], load: async () => (await execCommands()).escalate },
     'exec run': { effect: 'write', flags: [], load: async () => (await execCommands()).run },
     'exec status': { effect: 'read', flags: ['team'], load: async () => (await execCommands()).status },
-    'team create': { effect: 'write', flags: ['sessions', 'lead', 'parent', 'project'], switches: ['new', 'dry-run'], load: async () => (await setupCommands()).teamCreate },
+    'team create': { effect: 'write', flags: ['sessions', 'lead', 'parent', 'project', 'sandbox', 'approval', 'network'], switches: ['new', 'dry-run'], load: async () => (await setupCommands()).teamCreate },
     'team export': { effect: 'write', flags: ['session', 'out', 'skip'], switches: ['subtree', 'include-private', 'yes'], load: async () => (await teamExportCommand()).teamExport },
     'team import': { effect: 'write', flags: ['session', 'layout', 'map', 'manifest-sha'], switches: ['yes'], load: async () => (await teamImportCommand()).teamImport },
     'team detach': { effect: 'write', flags: ['session', 'role'], switches: ['yes'], load: async () => (await teamDetachCommand()).teamDetach },
@@ -220,6 +221,7 @@ const COMMANDS = {
     'owner decide': { effect: 'write', flags: ['option', 'read'], switches: ['approve', 'decline'], load: async () => (await ownerCommands()).ownerDecide },
     'owner later': { effect: 'write', flags: ['until'], load: async () => (await ownerCommands()).ownerLater },
     'owner wake': { effect: 'write', flags: ['terminal', 'project'], load: async () => (await ownerWakeCommands()).ownerWake },
+    'owner enrol': { effect: 'write', flags: ['adapter', 'key'], switches: ['yes'], load: async () => (await ownerEnrolCommands()).ownerEnrol },
     launch: { effect: 'internal', flags: ['team', 'project', 'home', 'encoded-prompt', 'resume', 'effort', 'ended', 'started-at'], switches: ['no-prompt', 'step'], load: async () => (await openCommands()).launch },
     restore: { effect: 'read', flags: [], load: async () => (await restoreCommands()).restorePreview },
     'restore run': { effect: 'write', flags: ['since', 'terminal', 'home'], switches: ['tab'], load: async () => (await restoreCommands()).restoreRun },
@@ -436,10 +438,11 @@ export const COMMAND_REST = new Set(Object.entries(COMMANDS).flatMap(([name, spe
 /** The table a line is read with, and each command's effect: what `/teamrig` plans a line from (src/slash/plan.ts). */
 export const COMMAND_TABLE = { flags: COMMAND_FLAGS, switches: COMMAND_SWITCHES, renamed: RENAMED, rest: COMMAND_REST, effects: COMMAND_EFFECTS };
 export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|name>, else $${ENV.session}; every command takes --session <id|name> and --team <team>, and --host <id> for the host it runs in, else the first in hosts)
-  team create <team> --sessions <id,id> [--lead <id>] [--project <dir>] [--parent <team>] [--new] [--dry-run]
+  team create <team> --sessions <id,id> [--lead <id>] [--project <dir>] [--parent <team>] [--sandbox <kind>] [--approval <word>] [--network on|off] [--new] [--dry-run]
       writes the team config, ties the project folder to the team (the lead defaults to lead) and
       starts a root team's lead on its first task, setting the team up; --parent hangs it under
-      that team's lead in a tree of teams; --new refuses a team whose config is already there
+      that team's lead in a tree of teams; --new refuses a team whose config is already there;
+      --sandbox and --approval write the new team's open.restriction, refused when this AI CLI cannot pass them
   team export <team[,team]> --out <dir> [--subtree] [--include-private] [--skip <paths>] [--yes]
       the lead's dry run of a team move's bundle: walks each team's folder, never into a link, keeps
       the team's files, rewrites machine paths to tokens and prints what the bundle would hold;
@@ -510,6 +513,12 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       pane: a running idle tab gets an inbox line that wakes it at once to work its list (none more while
       that ask waits), a closed one opens in a new tab; refused on a tab in a turn, at a tool call or with
       a decision put to the person, where wake.enabled is false, and where Claude Code sets $CLAUDECODE
+  owner enrol --adapter <id> [--key <name>] [--yes]   the owner's one gesture makes the key that signs
+      their acts (owner.proof): the adapter (windows-hello, touch-id, polkit, security-key) makes the key
+      named --key (default teamrig-owner) and its public key is pinned in owner.proof.pins with
+      owner.proof.adapter, the old config kept; without --yes it shows what it would do and asks nothing;
+      refused when a key is pinned already or was ever enrolled, the adapter cannot make a key on this
+      system, the gesture is declined, and with --yes where Claude Code sets $CLAUDECODE
   restore                      what a restore would do now with each Claude Code session this machine
       recorded: RESTORE (how it comes back, at which effort), CLOSED (kept, reopened only on ask), HUNG
       (still running but mid-turn with its transcript unwritten 3 h, ended and reopened only on ask),
@@ -959,7 +968,8 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       stay small; finished tasks over 8 days old leave the working set (show, list --status done read them);
       checks every task first and writes nothing on a difference; also moves the hooks' shown, hint and
       prompt-answer records over 7 days old to the archive, as their writes do once a day. --from-history
-      folds the snapshot from the whole archive, not the old snapshot: the repair for one that lost fields
+      folds the snapshot from the whole archive, not the old snapshot: the repair for one that lost fields;
+      a run first copies each file it replaces to backups/compact-<UTC time>/ and prints it, else writes nothing
   issue sync [--repo <owner/name>] [--yes] [--auto]   adds a task for each open issue of github.repos
       written by the repository's people or accepted with github.acceptLabel, and keeps its title,
       description, priority and open or closed state as on GitHub; reads through gh only, never writes
@@ -1359,7 +1369,9 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       dependencyCheck), its afterPull hooks and command (one queued step in the ledger) and records
       the deploy; --repo defaults to the repository of this folder, else the only one with a deploy
       block. REFUSED for a main checkout off its default branch, dirty or ahead of origin, a
-      dependency change dependencyGate holds or a check that refuses, from
+      dependency change dependencyGate holds or a check that refuses, while the owner proof is not
+      off for a range with a commit of a t<n> task that waited on approval:<owner> unless the
+      owner's signed approve still verifies and the commit is that approve's own work, from
       delivery.schedule.queueCutoffUtc to midnight UTC and in the resetBlackoutHours before the
       weekly token reset; waits up to delivery.wait.maxMinutes for deploy freezes on its targets,
       its checks and the host lock (longer while its line moves); nothing pending is DONE with nothing run. A failed dependency

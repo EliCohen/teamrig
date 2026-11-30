@@ -11,8 +11,28 @@ const OTHER_SESSION = 'session-9b2c';
 const PARTS = ['projectDir', 'startedAs', 'sessionKind', 'sessionId', 'forcedEffort'];
 const NONE = { projectDir: undefined, startedAs: undefined, sessionKind: undefined, sessionId: undefined, forcedEffort: undefined };
 /** A start that sets every part, the prompt with spaces in it. */
-const FULL = { name: 'tr-dev', model: 'model-one', effort: 'high', resume: 'session-7f3a', settingsFile: '/home/me/settings.json', prompt: 'read your handover' };
-const EMPTY = { name: undefined, model: undefined, effort: undefined, resume: undefined, settingsFile: undefined, prompt: undefined };
+const FULL = {
+    name: 'tr-dev',
+    model: 'model-one',
+    effort: 'high',
+    resume: 'session-7f3a',
+    settingsFile: '/home/me/settings.json',
+    prompt: 'read your handover',
+    sandbox: undefined,
+    approval: undefined,
+    network: undefined,
+};
+const EMPTY = {
+    name: undefined,
+    model: undefined,
+    effort: undefined,
+    resume: undefined,
+    settingsFile: undefined,
+    prompt: undefined,
+    sandbox: undefined,
+    approval: undefined,
+    network: undefined,
+};
 /** Processes of the system's own and of other programs, a runtime among them running a script of no host. */
 const STRANGERS = [
     { name: 'explorer.exe', commandLine: 'C:\\Windows\\explorer.exe' },
@@ -99,6 +119,34 @@ const CASES = [
             const asked = Object.values(FULL).filter((value) => value !== undefined);
             assert.ok(empty.every((word) => !asked.includes(word)), `a start that asks nothing passes ${JSON.stringify(empty)}`);
             assert.notDeepEqual(launchArgs({ ...EMPTY, model: 'model-two' }), launchArgs({ ...EMPTY, model: FULL.model }), 'two models start alike');
+        },
+    },
+    {
+        id: 'launcher.restrictions',
+        title: 'passes each sandbox and approval it says it passes, each apart from the others, and neither when a start asks none',
+        features: ['sessions.open'],
+        run: ({ port }) => {
+            // The core refuses a start whose team restriction the launcher does not name, so a launcher that names one and
+            // drops it would start the session looser than its team asked (T6012).
+            const { launchArgs, restrictions } = port({});
+            const none = JSON.stringify(launchArgs(EMPTY));
+            const sandboxes = (restrictions?.sandboxes ?? []).map((sandbox) => JSON.stringify(launchArgs({ ...EMPTY, sandbox })));
+            const approvals = (restrictions?.approvals ?? []).map((approval) => launchArgs({ ...EMPTY, approval }));
+            for (const [index, args] of sandboxes.entries()) {
+                assert.notEqual(args, none, `the sandbox ${restrictions?.sandboxes[index]} passes nothing`);
+            }
+            assert.equal(new Set(sandboxes).size, sandboxes.length, `two sandboxes start alike: ${JSON.stringify(sandboxes)}`);
+            for (const [index, args] of approvals.entries()) {
+                const approval = restrictions?.approvals[index] ?? '';
+                assert.ok(args.includes(approval), `the approval ${approval} is not one argument of ${JSON.stringify(args)}`);
+                assert.ok(!launchArgs(EMPTY).includes(approval), `a start that asks no approval passes ${approval}`);
+            }
+            // A launcher that says it pins the network starts workspace-write apart with the network on and off.
+            if (restrictions?.network === true) {
+                const on = JSON.stringify(launchArgs({ ...EMPTY, sandbox: 'workspace-write', network: true }));
+                const off = JSON.stringify(launchArgs({ ...EMPTY, sandbox: 'workspace-write', network: false }));
+                assert.notEqual(on, off, 'the network on and off start alike under workspace-write');
+            }
         },
     },
     {

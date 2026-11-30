@@ -12,6 +12,7 @@ import { samePath } from "../core/paths.js";
 import { runDependencyCheck } from "../merge/dependencies.js";
 import { LOCKFILE } from "../merge/manifest.js";
 import { askChecks, shownLine } from "./checks.js";
+import { deployApprovalVerdict } from "./owner-approval.js";
 import { hookEndText, hookExitCode, succeeded } from "./hooks.js";
 import { deployRepos, plural, readPending, short } from "./pending.js";
 /**
@@ -276,7 +277,25 @@ function dependencyEnd(repo, pending, run) {
                 : { kind: 'failed', reason: `${step}, and installing ${head}'s dependencies again ${hookEndText(run.undo.end)}: the node_modules every worktree links to may be broken; ${byHand}` };
     }
 }
-/** Deploys what was pushed to a repository's default branch (see the module comment). */
+/** The owner-approval verdict on the range `pending` would pull into the repository's main checkout. */
+function approvalOf(setup, ports, repo, pending) {
+    return deployApprovalVerdict(setup.ownerApproval, ports, { main: repo.main, head: pending.head, target: pending.target });
+}
+/** Says the key that proved each task's owner approval, and how many pulled commits no approval weighed. */
+function sayApproval(ports, verdict) {
+    for (const { task, keyId } of verdict.proved) {
+        ports.say(`owner approval of ${task}: proved by owner key ${keyId}`);
+    }
+    const { unweighed } = verdict;
+    if (unweighed > 0) {
+        ports.say(`${plural(unweighed, 'pulled commit')} ${unweighed === 1 ? 'names' : 'name'} no task the register has: no owner approval weighed ${unweighed === 1 ? 'it' : 'them'}`);
+    }
+}
+/**
+ * Deploys what was pushed to a repository's default branch (see the module comment). The owner approval of the tasks
+ * the range names is weighed before the wait, so a refused range never waits for the lock, and again on the range read
+ * under the lock, the one pulled.
+ */
 export async function deployRepo(setup, ports, request) {
     const chosen = chosenRepo(setup, ports, request);
     if (chosen.kind === 'refused') {
@@ -290,6 +309,10 @@ export async function deployRepo(setup, ports, request) {
     }
     if (early.kind !== 'pending') {
         return early;
+    }
+    const first = await approvalOf(setup, ports, repo, early.pending);
+    if (first.kind === 'refused') {
+        return first;
     }
     ports.say(`${plural(early.pending.commits.length, 'commit')} pending in ${repo.name} (${early.pending.range})`);
     const view = { read: undefined, tag: undefined, range: early.pending };
@@ -316,6 +339,13 @@ export async function deployRepo(setup, ports, request) {
             return latest;
         }
         const { pending } = latest;
+        const approval = await approvalOf(setup, ports, repo, pending);
+        if (approval.kind === 'refused') {
+            return approval;
+        }
+        if (approval.kind === 'clear') {
+            sayApproval(ports, approval);
+        }
         const { tag } = view;
         const startedAt = new Date(ports.clock.now()).toISOString();
         ports.say(`clear; pulling ${plural(pending.commits.length, 'commit')} (${pending.range}) into ${repo.main}`);

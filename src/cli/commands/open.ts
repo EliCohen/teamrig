@@ -1,8 +1,9 @@
 import { resolve } from 'node:path';
 import { DEFAULT_HOST } from '../../composition/adapters.ts';
-import { describeLaunch, launchModelProblem, launchOf, terminalOf } from '../../config/launch.ts';
+import { describeLaunch, describeRestriction, launchModelProblem, launchOf, restrictionOf, terminalOf } from '../../config/launch.ts';
+import type { ConfigIssue } from '../../config/reader.ts';
 import type { Roster } from '../../config/roster.ts';
-import { isEffortLevel, isTerminalChoice, TERMINALS, type EffortLevel, type KitConfig, type LaunchConfig, type TerminalChoice } from '../../config/types.ts';
+import { isEffortLevel, isTerminalChoice, TERMINALS, type EffortLevel, type KitConfig, type LaunchConfig, type LaunchRestriction, type TerminalChoice } from '../../config/types.ts';
 import { splitAddress } from '../../core/address.ts';
 import { errorMessage } from '../../core/guards.ts';
 import { ENV, KIT_NAME, resolveKitHome, type Env, type TeamPaths } from '../../core/home.ts';
@@ -14,7 +15,7 @@ import { rehiredFrom, type RetireRecord } from '../../hiring/record.ts';
 import type { ResumeVerdict } from '../../hiring/rehire.ts';
 import { findProgram, type HostProgram } from '../../open/host-program.ts';
 import type { FocusOutcome } from '../../open/focus.ts';
-import { sessionStartOf } from '../../open/session-start.ts';
+import { looseningFileOf, restrictionIssueOf, sessionStartOf, unpassedRestriction } from '../../open/session-start.ts';
 import { openTab, type OpenOutcome } from '../../open/open-tab.ts';
 import { decodePrompt, defaultPrompt, encodePrompt, PROMPT_MAX, promptProblem, recoverPrompt, refreshPrompt, rehirePrompt, reopenPrompt, resumePrompt } from '../../open/prompt.ts';
 import { shellCommand } from '../../open/quote.ts';
@@ -32,7 +33,7 @@ import { WakePrompts } from '../../wake/prompts.ts';
 import { onePositional, requiredFlag, UsageError, type ParsedArgs } from '../args.ts';
 import { admitBusyText, admitTab, dropTabHold } from '../headroom.ts';
 import { cacheBinOf, childEnvOf, launcherOf, launchHostOf } from '../host.ts';
-import { findTeam, openKit, reloadTeamConfig, requireConfig, rosterOf, sessionIdOf, teamZone, type Kit } from '../kit.ts';
+import { findTeam, issueText, loadedConfig, openKit, reloadTeamConfig, requireConfig, rosterOf, sessionIdOf, teamZone, type Kit } from '../kit.ts';
 import { liveRunOf, liveRunText } from '../live-run.ts';
 import { EXIT, RefusedError, type CliRuntime, type ExitCode } from '../runtime.ts';
 import { launchListing, type LaunchListing } from '../skill-listing.ts';
@@ -557,9 +558,12 @@ interface LaunchContext {
   readonly sent: WakePrompts;
 }
 
-/** One start of the host program: its settings, first prompt and the host session it resumes. */
+/** One start of the host program: its settings and restriction, first prompt and the host session it resumes. */
 interface LaunchStart {
   readonly settings: LaunchConfig;
+  readonly restriction: LaunchRestriction;
+  /** The config's first problem in `open.restriction` as this start read it, which `runOf` refuses the start over. */
+  readonly restrictionIssue: ConfigIssue | undefined;
   readonly first: string | undefined;
   readonly resuming: string | undefined;
   readonly listing: LaunchListing;
@@ -630,8 +634,11 @@ async function firstStartOf(ctx: LaunchContext, flags: FirstStartFlags): Promise
   const { programName } = ctx.launcher;
   const resumed = resume === undefined ? '' : `, resuming ${programName} session ${resume}`;
   const listing = await launchListing(ctx.sessionRuntime, ctx.kit, ctx.config, ctx.roster, id);
-  runtime.out.stdout(`Starting ${programName} as ${ctx.name} (session ${id} of team ${team}) in ${ctx.project}, on ${describeLaunch(settings)}${resumed}${listing.note}`);
-  return { settings, first: prompt, resuming: resume, listing };
+  const restriction = restrictionOf(ctx.config, id);
+  runtime.out.stdout(
+    `Starting ${programName} as ${ctx.name} (session ${id} of team ${team}) in ${ctx.project}, on ${describeLaunch(settings)}${describeRestriction(restriction)}${resumed}${listing.note}`,
+  );
+  return { settings, restriction, restrictionIssue: restrictionIssueOf(loadedConfig(ctx.kit).issues), first: prompt, resuming: resume, listing };
 }
 
 /**
@@ -642,17 +649,38 @@ async function restartOf(ctx: LaunchContext): Promise<LaunchStart> {
   const { runtime, id, team } = ctx;
   runtime.out.stdout(`Starting ${ctx.launcher.programName} again as ${ctx.name} with a fresh context: it reads its handover first`);
   const reload = await reloadTeamConfig(ctx.sessionRuntime, ctx.kit);
-  const settings = launchOf(reload.status === 'loaded' ? reload.config : ctx.config, id, ctx.leadDefault);
+  const { config, issues } = reload.status === 'loaded' ? reload : { config: ctx.config, issues: loadedConfig(ctx.kit).issues };
+  const settings = launchOf(config, id, ctx.leadDefault);
   const listing = await launchListing(ctx.sessionRuntime, ctx.kit, ctx.config, ctx.roster, id);
-  return { settings, first: refreshPrompt(team, id, ctx.store.handoverPath(id)), resuming: undefined, listing };
+  // The restriction as the config sets it now, so a restart never runs looser than the team's newest word.
+  const restriction = restrictionOf(config, id);
+  return { settings, restriction, restrictionIssue: restrictionIssueOf(issues), first: refreshPrompt(team, id, ctx.store.handoverPath(id)), resuming: undefined, listing };
 }
 
-/** The program a start runs, refused while the session runs in another host program. */
+/**
+ * The program a start runs, refused while the session runs in another host program, and refused when the host cannot
+ * pass a part of its restriction: run on the host's own config instead, it could run looser than its team asked.
+ */
 async function runOf(ctx: LaunchContext, start: LaunchStart): Promise<RunRequest> {
   const { id } = ctx;
+  if (start.restrictionIssue !== undefined) {
+    throw new RefusedError(
+      `the team config's ${issueText(start.restrictionIssue)}, so ${id} would start with less restriction than open.restriction asks; fix it in the team config (${KIT_NAME} config validate lists each), then open it again`,
+    );
+  }
+  const unpassed = unpassedRestriction(start.restriction, ctx.launcher.restrictions);
+  if (unpassed.length > 0) {
+    throw new RefusedError(
+      `${ctx.launcher.programName} cannot start a session under ${unpassed.join(' and ')}, which open.restriction sets for ${id}; change open.restriction in the team config, or open it on a host that passes it`,
+    );
+  }
+  const loosening = await looseningFileOf(start.restriction, ctx.launcher.projectLoosening, { project: ctx.project, userHome: ctx.runtime.userHome }, (file) => ctx.runtime.files.read(file));
+  if (loosening !== undefined) {
+    throw new RefusedError(`${ctx.launcher.programName} would load ${loosening.file} over the restriction open.restriction sets for ${id}: ${loosening.problem}`);
+  }
   await refuseLiveRun(ctx.runtime, ctx.kit, ctx.roster, id, ctx.name);
   // The host spells its own flags: this start only says what the session is to be.
-  const session = sessionStartOf(start.settings, { name: ctx.name, resume: start.resuming, settingsFile: start.listing.settingsFile, prompt: start.first });
+  const session = sessionStartOf(start.settings, start.restriction, { name: ctx.name, resume: start.resuming, settingsFile: start.listing.settingsFile, prompt: start.first });
   // teamrig wrote this first prompt, not the person: kept like a wake's text, so the turn log marks it teamrig's and
   // the UI does not follow it (T5388). A fresh start's tab id is unknown until Claude Code starts, so any tab matches.
   if (start.first !== undefined) {

@@ -2,11 +2,13 @@ import { snapshotDirOf } from "../../budget/snapshot.js";
 import { deliveryPlaces, teamPlace } from "../../delivery/places.js";
 import { SecretScanner } from "../../core/secrets.js";
 import { redeployTargets } from "../../deploy/deploy.js";
+import { registerTaskOf } from "../register-task.js";
 import { deployRepo } from "../../deploy/run.js";
 import { requiredFlag, UsageError } from "../args.js";
 import { hostLockOf, logLineOf, nextResetFrom, teamAdmissionOf } from "../delivery-ports.js";
 import { callerOf, commandWordsOf, listOf } from "../inputs.js";
 import { findTeam, openKit, reloadTeamConfig, requireConfig, rosterOf, sessionIdOf, teamZone } from "../kit.js";
+import { ownerProofReader, teamProofState } from "../owner-proof-act.js";
 import { refuseUnderParentLock } from "../parent-lock.js";
 import { EXIT, RefusedError } from "../runtime.js";
 import { credentialFreeHooks } from "../../deploy/hooks.js";
@@ -28,7 +30,8 @@ function redeployPartsOf(args) {
  * hooks then its command, one queued step in the ledger, and records the deploy. With `--targets <a,b> --what "<why>"
  * -- <command>` it pulls nothing and runs that command instead, a deploy of those targets (src/deploy/deploy.ts). Refused
  * for a main checkout it must not pull into, from `delivery.schedule.queueCutoffUtc` to midnight UTC, in the
- * `resetBlackoutHours` before the weekly token reset and when a check refuses; it waits up to
+ * `resetBlackoutHours` before the weekly token reset, when a check refuses and, while the owner proof is not off, when
+ * the owner approval of a task the pulled range names does not hold (src/deploy/owner-approval.ts); it waits up to
  * `delivery.wait.maxMinutes` for deploy freezes on its targets, its checks and the host lock. Once the shell that
  * started it ends, it stops waiting, or kills the hook it runs (exit 129) and frees the lock. Exit 0 deployed or nothing
  * pending, 1 failed or stopped, 2 refused.
@@ -49,7 +52,7 @@ export async function deploy(args, runtime) {
     const watching = await watchStarters(runtime, say);
     try {
         const { stop } = watching;
-        const setup = { team, delivery, places, zone, inTeam: (path) => teamPlace(kit.paths, path), focus: config.focus };
+        const setup = { team, delivery, places, zone, inTeam: (path) => teamPlace(kit.paths, path), focus: config.focus, ownerApproval: { team: kit.paths.team, owner: config.register.ownerSource, state: await teamProofState(runtime, kit.paths, config) } };
         const ports = {
             git: runtime.mergeGit,
             hooks: credentialFreeHooks(stoppableHooks(runtime.hooks, stop), delivery.passEnv),
@@ -65,6 +68,8 @@ export async function deploy(args, runtime) {
             nextReset: nextResetFrom(runtime, budget, snapshotDirOf(budget, kit.paths)),
             newId: () => runtime.newId(),
             say,
+            taskOf: registerTaskOf(runtime.files, kit.paths.events),
+            ownerProof: ownerProofReader(runtime, kit.paths, config),
         };
         const request = { session, repo: args.flags.get('repo'), dir: runtime.cwd };
         const end = await unlessStopped(stop, redeploy === undefined ? deployRepo(setup, ports, request) : redeployTargets(setup, ports, { ...request, ...redeploy }));

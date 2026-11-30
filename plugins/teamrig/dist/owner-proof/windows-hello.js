@@ -2,6 +2,7 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { win32 } from 'node:path';
 import { isHex64 } from "./challenge-shape.js";
 import { pinKeyProblem } from "./pin.js";
+import { driveFolderProblem } from "./system-root.js";
 /**
  * The one script the Windows Hello adapter runs (T4758 security read, C5). It reads its verb, key name and digest only
  * from the environment, checks each again before any prompt, and prints one JSON line. Windows Hello's
@@ -130,11 +131,12 @@ function pemOf(spkiBase64) {
  */
 export function windowsHelloOwnerProof(ports) {
     const script = ports.script ?? WINDOWS_HELLO_SCRIPT;
-    const root = ports.systemRoot.replace(/[\\/]+$/u, '');
+    const root = (ports.systemRoot ?? '').replace(/[\\/]+$/u, '');
+    const rootProblem = ports.systemRoot === undefined ? 'it could not be read' : driveFolderProblem(root);
     const program = win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const ask = async (verb, keyId, digestHex) => {
-        if (!win32.isAbsolute(root))
-            return unavailable('SystemRoot is not an absolute folder, so PowerShell cannot be found in System32');
+        if (rootProblem !== undefined)
+            return unavailable(`the Windows folder PowerShell is taken from is not in form: ${rootProblem}`);
         if (createHash('sha256').update(script, 'utf8').digest('hex') !== WINDOWS_HELLO_SCRIPT_SHA256) {
             return unavailable('the Windows Hello script does not match its pinned sha256');
         }

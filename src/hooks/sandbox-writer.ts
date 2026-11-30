@@ -40,6 +40,40 @@ function teamCreateRule(tail: readonly string[], caller: WriterCaller): string |
   return parent === caller.team ? undefined : `--parent ${parent} is not the team this session leads (${caller.team})`;
 }
 
+/** What `open` may carry through the writer (security verdict T6079 "Accepted"): no `--project` (D1), no `--prompt` (D5). */
+const OPEN_COMMAND = { flags: ['terminal'], switches: ['resume'] } as const;
+
+/**
+ * `open` through the writer: only a team's lead runs it, and only for one session. Which team that session is on, and
+ * whether it would start looser than its caller, the hook decides, as it reads the team configs (security E3).
+ */
+function openRule(tail: readonly string[], caller: WriterCaller): string | undefined {
+  if (!caller.lead) {
+    return `open runs through the writer for a team's lead only; ask your lead to open the session`;
+  }
+  return openTargetOf(tail) === undefined ? 'open takes one session' : undefined;
+}
+
+/** The one session an `open` line's words name, or undefined when they name none or more than one. */
+export function openTargetOf(tail: readonly string[]): string | undefined {
+  const [target, extra] = positionalsOf({ flags: [...OPEN_COMMAND.flags, ...Object.values(CALLER_FLAGS)], switches: OPEN_COMMAND.switches }, tail);
+  return extra === undefined ? target : undefined;
+}
+
+/** What `hire` may carry through the writer. */
+const HIRE_COMMAND = { flags: ['session', 'scope', 'reason', 'name', 'model', 'effort', 'review'], switches: ['yes'] } as const;
+
+/** `hire` through the writer names one new session, whose restriction the hook then holds to its caller's (security E1). */
+function hireRule(tail: readonly string[]): string | undefined {
+  return hireTargetOf(tail) === undefined ? 'hire takes one session id' : undefined;
+}
+
+/** The one session id a `hire` line's words name, or undefined when they name none or more than one. */
+export function hireTargetOf(tail: readonly string[]): string | undefined {
+  const [target, extra] = positionalsOf({ flags: [...HIRE_COMMAND.flags, ...Object.values(CALLER_FLAGS)], switches: HIRE_COMMAND.switches }, tail);
+  return extra === undefined ? target : undefined;
+}
+
 /** The task fields `add` and `update` share (src/cli/run.ts TASK_FIELDS). */
 const TASK_FIELDS = ['title', 'description', 'owner', 'ref', 'priority', 'due', 'goals', 'week', 'after', 'size', 'type', 'class', 'level'];
 
@@ -74,13 +108,15 @@ export const WRITER_COMMANDS: Readonly<Record<string, WriterCommand>> = {
   approve: { flags: ['session', 'note'], switches: ['decline'] },
   'team create': { flags: ['sessions', 'lead', 'parent'], switches: ['dry-run'], rule: teamCreateRule },
   /**
-   * `hire` checks its caller is a lead, its policy and that the caller's host runs its model (src/hiring/plan.ts), so
-   * the writer adds no rule (D2, D3). Off the list: `--approved-by`, which stands for the owner's approval under
-   * `hiring.policy` owner and so is the owner's to give, never a model's; `--burst`, a hire on the burst's budget (D5).
+   * `hire` checks its caller is a lead, its policy and that the caller's host runs its model (src/hiring/plan.ts)
+   * (D2, D3); the hook refuses one whose new session would start looser than its caller (E1). Off the list:
+   * `--approved-by`, which stands for the owner's approval under `hiring.policy` owner and so is the owner's to give,
+   * never a model's; `--burst`, a hire on the burst's budget (D5).
    */
-  hire: { flags: ['session', 'scope', 'reason', 'name', 'model', 'effort', 'review'], switches: ['yes'] },
+  hire: { ...HIRE_COMMAND, rule: hireRule },
   /** `retire` refuses a role holder and any caller but a lead over the session (src/hiring/retire.ts, D3). */
   retire: { flags: ['session', 'to', 'no-handover', 'reason'], switches: ['yes'] },
+  open: { ...OPEN_COMMAND, rule: openRule },
 };
 
 /** The flags every command reads for its caller (src/cli/args.ts COMMON_FLAGS): through the writer, only the caller's own. */

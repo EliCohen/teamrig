@@ -1,11 +1,35 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SessionStart } from '../../../plugin-api/index.ts';
-import { CodexLaunchRefusedError, launchArgs, PROGRAM } from './launch-args.ts';
+import { CodexLaunchRefusedError, launchArgs, PROGRAM, RESTRICTIONS } from './launch-args.ts';
 
-const NEW: SessionStart = { name: undefined, model: undefined, effort: undefined, resume: undefined, settingsFile: undefined, prompt: undefined };
+const NEW: SessionStart = {
+  name: undefined,
+  model: undefined,
+  effort: undefined,
+  resume: undefined,
+  settingsFile: undefined,
+  prompt: undefined,
+  sandbox: undefined,
+  approval: undefined,
+  network: undefined,
+};
 /** The override every start carries, so no guard is passed by a line sent into an interactive shell (T5270 C2). */
 const NO_TTY = ['-c', 'features.unified_exec_tty=false'];
+
+/** The workspace-write keys a project's config could widen, pinned with the network off or on (T6079 E4). */
+function pinned(network: boolean): readonly string[] {
+  return [
+    '-c',
+    'sandbox_workspace_write.writable_roots=[]',
+    '-c',
+    `sandbox_workspace_write.network_access=${network}`,
+    '-c',
+    'sandbox_workspace_write.exclude_tmpdir_env_var=true',
+    '-c',
+    'sandbox_workspace_write.exclude_slash_tmp=true',
+  ];
+}
 
 describe("Codex CLI's launch arguments", () => {
   it("names npm's `codex` program", () => {
@@ -50,5 +74,42 @@ describe("Codex CLI's launch arguments", () => {
 
   it('passes nothing for a shown name or a settings file, since Codex has no flag for either', () => {
     assert.deepEqual(launchArgs({ ...NEW, name: 'tr-dev', settingsFile: 'team-settings.json' }), NO_TTY);
+  });
+
+  it("passes the sandbox with --sandbox in Codex's word, none as danger-full-access (T6012)", () => {
+    assert.deepEqual(launchArgs({ ...NEW, sandbox: 'read-only' }), [...NO_TTY, '--sandbox', 'read-only']);
+    assert.deepEqual(launchArgs({ ...NEW, sandbox: 'workspace-write' }), [...NO_TTY, '--sandbox', 'workspace-write', ...pinned(false)]);
+    assert.deepEqual(launchArgs({ ...NEW, sandbox: 'none' }), [...NO_TTY, '--sandbox', 'danger-full-access']);
+  });
+
+  it("pins workspace-write's write roots, temp folders and network over a project's config, the network off unless the start turns it on (T6079 E4)", () => {
+    assert.deepEqual(launchArgs({ ...NEW, sandbox: 'workspace-write', network: false }), [...NO_TTY, '--sandbox', 'workspace-write', ...pinned(false)]);
+    assert.deepEqual(launchArgs({ ...NEW, sandbox: 'workspace-write', network: true }), [...NO_TTY, '--sandbox', 'workspace-write', ...pinned(true)]);
+    // The keys are workspace-write's own: no other sandbox, and no start that leaves the sandbox to Codex, reads them.
+    for (const sandbox of ['read-only', 'none', undefined] as const) {
+      const args = launchArgs({ ...NEW, sandbox, network: true });
+      assert.ok(!args.some((arg) => arg.startsWith('sandbox_workspace_write.')), JSON.stringify(args));
+    }
+  });
+
+  it('passes the approval with --ask-for-approval, on a resume too, before the prompt (T6012)', () => {
+    assert.deepEqual(launchArgs({ ...NEW, resume: 't', sandbox: 'workspace-write', approval: 'on-request', prompt: 'go' }), [
+      'resume',
+      't',
+      ...NO_TTY,
+      '--sandbox',
+      'workspace-write',
+      ...pinned(false),
+      '--ask-for-approval',
+      'on-request',
+      '--',
+      'go',
+    ]);
+  });
+
+  it('declares every sandbox and the approval words its flag takes, granular not among them', () => {
+    assert.deepEqual(RESTRICTIONS.sandboxes, ['read-only', 'workspace-write', 'none']);
+    assert.deepEqual(RESTRICTIONS.approvals, ['untrusted', 'on-request', 'on-failure', 'never']);
+    assert.equal(RESTRICTIONS.network, true);
   });
 });

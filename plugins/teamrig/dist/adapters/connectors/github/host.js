@@ -1,5 +1,5 @@
 import { exitText, isLogin, isRecord, LABEL_FILE, MAX_COMMENT, parseLabelFile, plainLine, targetText, withStampFooter, } from "../../../plugin-api/index.js";
-import { assigneeReadArgs, blockedByAddArgs, commentsReadArgs, fieldValueSetArgs, pullFilesArgs, issueAssignArgs, issueAssigneeReadArgs, issueUnassignArgs, issueBodyCall, issueCloseArgs, issueReopenArgs, issueCommentCall, issueCreateCall, issueLabelAddArgs, issueLabelRemoveArgs, issueReadArgs, issueSearchArgs, searchTerms, widensSearch, issueTypeSetArgs, jobLogArgs, pullApproveArgs, pullEnqueueArgs, pullMergeArgs, pullReadArgs, pullStandArgs, reviewListArgs, BASE_BRANCH, commitReadArgs, pullCompareArgs, runReadArgs, runRerunArgs, labelReadArgs, labelCreateArgs, labelFileReadArgs, subIssueAddArgs, PULL_FILES_PAGE, WATCH_PATHS, watchProbeArgs, userReadArgs, viewerReadArgs, } from "./gh.js";
+import { assigneeReadArgs, blockedByAddArgs, commentsReadArgs, fieldValueSetArgs, pullFilesArgs, issueAssignArgs, issueAssigneeReadArgs, issueUnassignArgs, issueBodyCall, issueCloseArgs, issueReopenArgs, issueCommentCall, issueCreateCall, issueLabelAddArgs, issueLabelRemoveArgs, issueReadArgs, issueSearchArgs, searchTerms, widensSearch, issueTypeSetArgs, jobLogArgs, pullApproveArgs, pullEnqueueArgs, pullMergeArgs, pullReadArgs, pullStandArgs, reviewListArgs, BASE_BRANCH, commitReadArgs, pullCompareArgs, runReadArgs, runRerunArgs, labelReadArgs, labelCreateArgs, labelFileReadArgs, subIssueAddArgs, PULL_FILES_PAGE, WATCH_PATHS, watchProbeArgs, userReadArgs, viewerReadArgs, isRepoName, repoReadArgs, } from "./gh.js";
 import { probeAnswerOf } from "./probe.js";
 import { createdNumber, failureText, ghFailureKind, ISSUE_LIMIT, latestIssues, listIssues, readCommentsIn, readPullFilesIn, runRead, startFailureText, unreachableText } from "./issues.js";
 import { readFields } from "./fields.js";
@@ -299,6 +299,16 @@ export class GitHubIssueHost {
     }
     /** The whole read of a thread the stale-write check marks (T3211). */
     threadReads = { threadRead: (target) => this.wholeRead(target) };
+    /** The name a repository goes by now: GitHub answers a read of a renamed or moved one under its new name (#1496). */
+    renames = { repoName: (via, repo) => this.repoNameRead(via, repo) };
+    async repoNameRead(via, repo) {
+        const read = await this.read(via, repoReadArgs(repo), `the repository ${repo}`);
+        if (read.kind !== 'found') {
+            return read;
+        }
+        const name = fullNameIn(read.stdout);
+        return name === undefined ? { kind: 'failed', reason: `gh printed no repository name for ${repo}` } : { kind: 'found', name };
+    }
     /**
      * Reads one issue or pull request whole (T3211): the issue read, then for a pull request its own read and one page
      * of its reviews. Missing on Not Found of the issue; a pull request whose own reads end any other way than found,
@@ -872,6 +882,21 @@ function namesIn(list, key) {
         names.push(name);
     }
     return names;
+}
+/** The `full_name` of a repository as GitHub's REST API prints it, when it is a repository name, else undefined. */
+export function fullNameIn(stdout) {
+    let parsed;
+    try {
+        parsed = JSON.parse(stdout);
+    }
+    catch {
+        return undefined;
+    }
+    if (!isRecord(parsed)) {
+        return undefined;
+    }
+    const name = parsed['full_name'];
+    return typeof name === 'string' && isRepoName(name) ? name : undefined;
 }
 /** The `id` of an issue as GitHub's REST API prints it: a positive safe integer, else undefined. */
 export function issueIdIn(stdout) {

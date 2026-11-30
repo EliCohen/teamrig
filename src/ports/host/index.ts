@@ -56,6 +56,8 @@ export type { FolderSettings, HostPaths } from './paths.ts';
 export type { HostSecrets } from './secrets.ts';
 export type {
   ChildEnvironment,
+  PinnedStart,
+  ProjectLoosening,
   RunningProgram,
   SessionIdentity,
   SessionLauncher,
@@ -63,6 +65,8 @@ export type {
   SessionPlace,
   SessionRestriction,
   SessionStart,
+  StartRestrictions,
+  StartSandbox,
   SessionVariables,
   SessionWake,
   WakeDelivery,

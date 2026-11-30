@@ -5,7 +5,7 @@ import { teamPlace } from "../delivery/places.js";
 import { takesShipSlot } from "../delivery/process-request.js";
 import { FALLBACK_BRANCH, ORIGIN, pathInCheckout } from "../merge/git.js";
 import { taskBranchOf } from "../permissions/route-git.js";
-import { JsonlEventLog } from "../register/store.js";
+import { registerTaskOf } from "./register-task.js";
 import { isOlder, MIN_GIT, parseVersion, versionText } from "../requirements/requirements.js";
 import { moduleSpecifiersOf } from "./module-specifiers.js";
 import { branchPatternRefusal } from "../worktree/branch-name.js";
@@ -401,7 +401,7 @@ function catchUpRead(git, kit, config, tool, state, remoteHead) {
 }
 /** The owner of task `task` in the team's register. */
 async function ownerOf(runtime, kit, task) {
-    return (await new JsonlEventLog(runtime.files, kit.paths.events).read()).state.tasks.get(task)?.owner;
+    return (await registerTaskOf(runtime.files, kit.paths.events)(task))?.owner;
 }
 /**
  * What a release merge acts on, `release T<id>`, when `holder` may run it: the line names the repository's main checkout

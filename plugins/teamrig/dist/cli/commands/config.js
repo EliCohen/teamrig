@@ -129,7 +129,7 @@ export async function set(args, runtime) {
     const config = requireConfig(kit, runtime, 'read');
     const load = rewritableConfig(kit);
     const row = keyRowOf(await settingRowsOf(runtime, load), key);
-    const proof = isOwnerSettable(row) ? await teamProofState(runtime, config) : undefined;
+    const proof = isOwnerSettable(row) ? await teamProofState(runtime, kit.paths, config) : undefined;
     if (row.readOnly !== undefined && (proof === undefined || proof.kind === 'off')) {
         const enrol = proof === undefined ? '' : `; once the owner enrolled a key (owner.proof), the owner sets it with config set and that key's proof`;
         throw new RefusedError(`${key} is read-only: ${row.readOnly}${enrol}`);

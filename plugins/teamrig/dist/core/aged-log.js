@@ -44,6 +44,10 @@ export class AgedLogFile {
         this.paths = paths;
         this.policy = policy;
     }
+    /** The file the log's writes append to, which an archive run rewrites. */
+    get livePath() {
+        return this.paths.live;
+    }
     read() {
         return this.deps.files.read(this.paths.live);
     }

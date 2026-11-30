@@ -7,7 +7,7 @@ import { GateHolds } from "../../merge/gate-holds.js";
 import { mergeBranch } from "../../merge/merge.js";
 import { MergeLog } from "../../merge/merge-log.js";
 import { ReviewHolds } from "../../merge/review-holds.js";
-import { JsonlEventLog } from "../../register/store.js";
+import { registerTaskOf } from "../register-task.js";
 import { hostLockOf, logLineOf, nextResetFrom, teamAdmissionOf } from "../delivery-ports.js";
 import { callerOf } from "../inputs.js";
 import { openTeamKit, reloadTeamConfig, requireConfig, rosterOf, sessionIdOf, teamZone } from "../kit.js";
@@ -52,7 +52,7 @@ export async function merge(args, runtime) {
             gated: config.pushGuard.pushToProtected === 'gated' ? { tree, roles: config.roles, commits: config.commits } : undefined,
             tasksFolder: kit.paths.tasks,
             focus: config.focus,
-            ownerApproval: { team: kit.paths.team, owner: config.register.ownerSource, state: await teamProofState(runtime, config) },
+            ownerApproval: { team: kit.paths.team, owner: config.register.ownerSource, state: await teamProofState(runtime, kit.paths, config) },
         }, {
             git: runtime.mergeGit,
             steps: stoppableSteps(runtime.steps, stop),
@@ -65,7 +65,7 @@ export async function merge(args, runtime) {
             gateHolds: new GateHolds(runtime.files, places.gateHolds),
             merges: new MergeLog(runtime.files, places.merges),
             commitLog: runtime.commitLog,
-            taskOf: async (id) => (await new JsonlEventLog(runtime.files, kit.paths.events).read()).state.tasks.get(id),
+            taskOf: registerTaskOf(runtime.files, kit.paths.events),
             ownerProof: ownerProofReader(runtime, kit.paths, config),
             clock: runtime.clock,
             sleep: stoppableSleep(runtime.sleep, stop),

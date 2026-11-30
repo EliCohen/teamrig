@@ -49,12 +49,37 @@ export function teamSpecOf(team, sessionList, lead, parent) {
 function sameHosts(hosts, others) {
     return hosts.length === others.length && hosts.every((id, index) => others[index] === id);
 }
+/** Whether the restriction sets any part, so the host's own config does not hold all of it. */
+function setsAny(restriction) {
+    return restriction.sandbox !== undefined || restriction.approval !== undefined || restriction.network !== undefined;
+}
+/** The restriction's parts as `open.restriction` holds them; none when it sets none, so the host's own config holds. */
+function restrictionRecordOf(restriction) {
+    const { sandbox, approval, network } = restriction;
+    if (!setsAny(restriction)) {
+        return {};
+    }
+    return {
+        open: {
+            restriction: {
+                ...(sandbox === undefined ? {} : { sandbox }),
+                ...(approval === undefined ? {} : { approval }),
+                ...(network === undefined ? {} : { network }),
+            },
+        },
+    };
+}
+/** Whether a kept config's team restriction is the one asked for: a repeat never leaves a team looser than its line said. */
+function sameRestriction(kept, asked) {
+    return kept.sandbox === asked.sandbox && kept.approval === asked.approval && kept.network === asked.network;
+}
 /**
  * The smallest config that runs a team, with its place in a tree and tab status on: every other setting takes its default.
  * `hosts` are the hosts its sessions run on; a list other than the default is written, so a team created from another
- * AI CLI installs and opens on that CLI rather than the default one.
+ * AI CLI installs and opens on that CLI rather than the default one. `restriction` is the team's `open.restriction`,
+ * written only for a part it sets.
  */
-export function configRecordOf(spec, hosts = DEFAULT_HOSTS) {
+export function configRecordOf(spec, hosts = DEFAULT_HOSTS, restriction = {}) {
     const team = spec.parent === undefined ? { id: spec.team } : { id: spec.team, parent: spec.parent };
     const record = {
         configVersion: CONFIG_VERSION,
@@ -63,6 +88,7 @@ export function configRecordOf(spec, hosts = DEFAULT_HOSTS) {
         roles: { lead: spec.lead },
         ...(sameHosts(hosts, DEFAULT_HOSTS) ? {} : { hosts: [...hosts] }),
         tabStatus: { ...NEW_TEAM_TAB_STATUS },
+        ...restrictionRecordOf(restriction),
     };
     const [issue] = parseConfig(record).issues;
     if (issue !== undefined) {
@@ -81,17 +107,20 @@ function sameTeam(spec, sessions, lead, parent) {
 function parentText(parent) {
     return parent === undefined ? 'no parent' : `parent ${parent}`;
 }
-async function configStep(files, home, format, spec, hosts, path) {
+async function configStep(files, home, format, spec, hosts, restriction, path) {
     const load = await loadConfig(files, path, home, format.migrations, format.version);
     switch (load.status) {
         case 'missing':
-            return ok({ file: { kind: 'create', path, text: formatConfig(configRecordOf(spec, hosts)) }, tabStatus: NEW_TEAM_TAB_STATUS.enabled });
+            return ok({ file: { kind: 'create', path, text: formatConfig(configRecordOf(spec, hosts, restriction)) }, tabStatus: NEW_TEAM_TAB_STATUS.enabled });
         case 'unreadable':
             return fail(`team ${spec.team} already has a config at ${path}, and it cannot be read (${load.issue.message}); choose another team name`);
         case 'loaded':
             break;
     }
-    const { sessions, roles, team, tabStatus } = load.config;
+    const { sessions, roles, team, tabStatus, open } = load.config;
+    if (setsAny(restriction) && !sameRestriction(open.restriction, restriction)) {
+        return fail(`team ${spec.team} already exists at ${path} under another open.restriction; --sandbox, --approval and --network are written only for a new team, so change that config by hand`);
+    }
     if (sameTeam(spec, sessions, roles.lead, team?.parent)) {
         return ok({ file: { kind: 'keep', path, why: `team ${spec.team} already has these sessions` }, tabStatus: tabStatus.enabled });
     }
@@ -154,11 +183,11 @@ async function pointerStep(files, team, project, tree) {
 }
 /**
  * Checks the config (its `~` paths read from `home`, the user's home folder), the team's place in the tree of every team
- * in the kit home, and the project's pointer; nothing is written. A new config names `hosts` ({@link configRecordOf});
- * a kept one keeps its own.
+ * in the kit home, and the project's pointer; nothing is written. A new config names `hosts` and `restriction`
+ * ({@link configRecordOf}); a kept one keeps its own, and is refused when it holds another restriction than one asked.
  */
-export async function planTeamSetup(files, home, format, spec, hosts, configPath, project, tree) {
-    const config = await configStep(files, home, format, spec, hosts, configPath);
+export async function planTeamSetup(files, home, format, spec, hosts, restriction, configPath, project, tree) {
+    const config = await configStep(files, home, format, spec, hosts, restriction, configPath);
     if (!config.ok) {
         return config;
     }

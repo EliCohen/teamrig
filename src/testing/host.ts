@@ -14,12 +14,14 @@ import {
   type HookReply,
   type HostPaths,
   type HostSecrets,
+  type ProjectLoosening,
   type RunningProgram,
   type SessionIdentity,
   type SessionLauncher,
   type SessionRestriction,
   type SessionVariables,
   type ShellCall,
+  type StartRestrictions,
   type TitleSwitch,
 } from '../ports/host/index.ts';
 import { hostDeps } from './adapter-deps.ts';
@@ -101,10 +103,11 @@ export function hostReadingTranscriptWeek(read: (tail: string) => DatedRateLimit
 
 /**
  * The shipped host whose session launcher also reads the restriction a session runs under from a transcript's tail by
- * `read`, as Codex CLI's does from a rollout's `turn_context`: every other port is the shipped one.
+ * `read`, as Codex CLI's does from a rollout's `turn_context`, passing the sandboxes
+ * and approvals `restrictions` names when given: every other port is the shipped one.
  */
-export function hostReadingRestriction(read: (tail: string) => SessionRestriction | undefined): HostSource {
-  return (given) => ({ ...SHIPPED_HOST(given), launcher: { ...shippedLauncher(), restrictionReading: read } });
+export function hostReadingRestriction(read: (tail: string) => SessionRestriction | undefined, restrictions?: StartRestrictions): HostSource {
+  return (given) => ({ ...SHIPPED_HOST(given), launcher: { ...shippedLauncher(), restrictionReading: read, ...(restrictions === undefined ? {} : { restrictions }) } });
 }
 
 /** Who a run is when the host tells none of it: each part untold. */
@@ -147,6 +150,15 @@ export function hostRunning(program: string): HostSource {
  */
 export function hostStarting(program: string, launchArgs: SessionLauncher['launchArgs'] = shippedLauncher().launchArgs): HostSource {
   return (given) => ({ ...SHIPPED_HOST(given), launcher: { ...shippedLauncher(), program, launchArgs } });
+}
+
+/**
+ * The shipped host, its sessions started with the arguments `launchArgs` spells, passing the sandboxes and approvals
+ * `restrictions` names: for a spec of a start under `open.restriction` that must know no host's flag itself.
+ * `projectLoosening`, where given, is the project files it refuses a restricted start over.
+ */
+export function hostRestricting(restrictions: StartRestrictions, launchArgs: SessionLauncher['launchArgs'], projectLoosening?: ProjectLoosening): HostSource {
+  return (given) => ({ ...SHIPPED_HOST(given), launcher: { ...shippedLauncher(), launchArgs, restrictions, ...(projectLoosening === undefined ? {} : { projectLoosening }) } });
 }
 
 /**

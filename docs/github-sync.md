@@ -167,6 +167,16 @@ repositories are read on. A `LEFT OUT` line names, by number only, the open issu
 that no one accepted yet (at most 20, then how many more); their text is never printed. `teamrig issue sync --repo
 acme/web` reads one repository only.
 
+A repository renamed or moved to another owner keeps its issue numbers, and GitHub answers its old name with the new
+one. When the sync would add an issue whose number a task holds under a repository not in `github.repos`, it reads
+that name once a run; when it is now the listed repository, the issue matches that task and adds none:
+
+```text
+MOVED acme/old is now acme/web: its issues match the 12 task(s) holding refs under acme/old; teamrig refs apply points them at acme/web
+```
+
+A read that fails fails that repository, so no issue the sync could not tell apart is added.
+
 The same run first imports any other tracker your team config has a `connectors` section for: today Jira's projects
 (`connectors.jira`), each with its own `ACCESS`, `REPO` and `PREVIEW` lines and tasks of source `jira`. A Jira section
 that is wrong or cannot be read gets its own `REFUSED` or `FAILED` line, and GitHub is read on; `--repo` reads GitHub
@@ -218,6 +228,20 @@ dropped, and until a person takes a place's scope, another says what it reads an
 issue. `sync.maxOpen` (200) caps the open tasks one tracker's import holds and
 `sync.maxNewPerSync` (50) the adds of one run, across its repositories or projects; past either, a `CAPPED` line says
 how many wait for a later run. To import every open issue, as before, set `"sync": { "scope": { "all": true } }`.
+
+A Jira project whose work sits with no one assigned and no label can name its own pick in place of the people and
+labels: write it in `connectors.jira.projects` as `{ "key", "pick": { "jql": "<text>" } }` beside the plain keys.
+
+```json
+"projects": ["WEB", { "key": "ENG", "pick": { "jql": "component = Platform AND status != Done" } }, { "key": "OPS", "pick": { "jql": "filter = 10042" } }]
+```
+
+The import then reads `project = "ENG" AND (<text>)`, so a pick never reaches another project, and the `SCOPE` line
+names it. Its quotes and parentheses must balance, and it may hold no `ORDER BY`, `;` or line break; a pick that
+breaks a rule is refused by its place (`projects[1].pick.jql`) and the project is left out. To read a board, name the
+board's filter (`filter = <the filter's id>`, shown on the board's settings): a `{ "board": <id> }` pick is refused,
+since reading a board needs a Jira Software scope the sign-in does not ask for. A new or changed pick is a new
+scope, so an automatic run holds it until a person's `--yes`. `sync.scope.all` still reads the whole project.
 
 A person takes each place's scope: an automatic run (`--auto`) adds no task at a place whose scope is new or wider
 than the one last taken, says `HELD` with how many issues wait, and gives the lead one inbox line per scope; the

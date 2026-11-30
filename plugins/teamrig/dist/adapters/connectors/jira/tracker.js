@@ -1,5 +1,6 @@
 import { isClaim, isRecord, isStringArray, NO_TRUST_RULE, recordField, resolveTrust, SEARCH_PAGE, stampCredit, stringField, } from "../../../plugin-api/index.js";
 import { adfText, textAdf } from "./adf.js";
+import { pickText } from "./config.js";
 import { NOT_BUILT } from "./declaration.js";
 import { openableNames, openingType } from "./issue-type.js";
 import { stateReasonOf } from "./resolution.js";
@@ -242,6 +243,8 @@ export class JiraTracker {
     trust;
     /** The public-project guard's read of each project by `site/key`, one a run (trust.ts). */
     exposures = new Map();
+    /** Each project's own import pick by key (`connectors.jira.projects`); a project with none keeps the scope's. */
+    picks = new Map();
     constructor(client, stamp, config = {}) {
         this.client = client;
         this.stamp = stamp;
@@ -249,6 +252,11 @@ export class JiraTracker {
         this.site = config.site;
         this.people = config.people ?? [];
         this.trust = config.trust ?? NO_TRUST_RULE;
+        for (const { key, pick } of config.projects ?? []) {
+            if (pick !== undefined) {
+                this.picks.set(key, pick);
+            }
+        }
     }
     /**
      * The rule `project`'s issues are judged by, and the line to print with it. A project counts as one anyone may
@@ -349,8 +357,18 @@ export class JiraTracker {
     async judged(project, rule, issue, value) {
         return { ...issue, ruled: await judgeIssue(this.client, rule, project, issueKey(project, issue.number), reporterOf(value)) };
     }
-    /** The scoped half of `list`: one search of the scope's issues, the held ones it left out read by key. */
+    /**
+     * The scoped half of `list`: one search of the scope's issues, the held ones it left out read by key. A project
+     * whose config names a pick is searched by the pick in place of the scope's people and labels (T5917), wrapped in
+     * the project's own clause so it can never reach another project (config.ts jqlProblem).
+     */
     async scopedList(repo, project, rule, jql, closedFrom, request) {
+        const pick = this.picks.get(project.key);
+        if (pick !== undefined) {
+            const searched = await this.searchPages(repo, project, rule, `${jql} AND (${pick.jql})`, closedFrom);
+            const listed = await this.withHeld(repo, project, rule, searched, request);
+            return listed.kind === 'failed' ? listed : { ...listed, pick: pickText(pick) };
+        }
         const viewer = await this.viewerOn(project.site);
         if (viewer.kind === 'failed') {
             return viewer;
@@ -361,6 +379,11 @@ export class JiraTracker {
             return clause;
         }
         const searched = clause.kind === 'none' ? { kind: 'searched', issues: [], notes: [], cut: false } : await this.searchPages(repo, project, rule, `${jql} AND (${clause.jql})`, closedFrom);
+        const listed = await this.withHeld(repo, project, rule, searched, request);
+        return listed.kind === 'failed' ? listed : { ...listed, people };
+    }
+    /** `searched` with the request's held issues it left out, read by key; failed when either read failed. */
+    async withHeld(repo, project, rule, searched, request) {
         if (searched.kind === 'failed') {
             return searched;
         }
@@ -369,7 +392,7 @@ export class JiraTracker {
         if (held.kind === 'failed') {
             return held;
         }
-        return { kind: 'listed', issues: [...searched.issues, ...held.issues], notes: [...searched.notes, ...held.notes], cut: searched.cut, people };
+        return { kind: 'listed', issues: [...searched.issues, ...held.issues], notes: [...searched.notes, ...held.notes], cut: searched.cut };
     }
     /** The pages of one search of `jql`: the issues read, the closed ones cut to `closedFrom`, and what the list says of its read. */
     async searchPages(repo, project, rule, jql, closedFrom) {

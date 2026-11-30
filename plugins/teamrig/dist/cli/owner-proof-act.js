@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readHostId } from "../core/host-id.js";
+import { enrolmentRecorded } from "../owner-proof/enrolment.js";
 import { NonceLedger } from "../owner-proof/nonce-store.js";
 import { proveAct } from "../owner-proof/prove.js";
 import { proofState } from "../owner-proof/state.js";
@@ -8,12 +9,14 @@ import { fileLockOf } from "./file-locks.js";
 export const NONCE_GRACE_MS = 86_400_000;
 /**
  * Whether the team's owner-only acts ask for a proof. The adapter is asked whether it is ready only when a pin is
- * there to sign with. Until the pin history is written at enrol (T4758 C4 b) an enrolment is known from the pins alone.
+ * there to sign with. The team's enrolment record (written at the first read that sees a pin) keeps a config that
+ * lost its pins turned down rather than off (security T5908 G1).
  */
-export async function teamProofState(runtime, config) {
+export async function teamProofState(runtime, paths, config) {
     const { proof } = config.owner;
+    const recorded = await enrolmentRecorded({ files: runtime.files, path: paths.ownerProofEnrolment, now: () => runtime.clock.now() }, proof.pins);
     const adapterAvailable = proof.pins.length > 0 && (await runtime.ownerProof(proof.adapter).available());
-    return proofState({ proof, adapterAvailable, enrolmentRecorded: false });
+    return proofState({ proof, adapterAvailable, enrolmentRecorded: recorded });
 }
 /** This machine's host id under the kit home, written at its first read: the one a proof signed here names. */
 export function ownerProofHostId(runtime, paths) {

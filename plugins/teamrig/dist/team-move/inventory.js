@@ -42,6 +42,8 @@ export const TEAM_FILES = {
     stepBackupsLock: machine(),
     ownerProofNonces: machine(),
     ownerProofNoncesLock: machine(),
+    // It travels with the config's pins, so a moved team whose pins are later emptied still reads turned down.
+    ownerProofEnrolment: team(),
     skills: team(true),
     refresh: machine(true),
     handover: team(true),

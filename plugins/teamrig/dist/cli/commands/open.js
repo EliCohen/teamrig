@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { DEFAULT_HOST } from "../../composition/adapters.js";
-import { describeLaunch, launchModelProblem, launchOf, terminalOf } from "../../config/launch.js";
+import { describeLaunch, describeRestriction, launchModelProblem, launchOf, restrictionOf, terminalOf } from "../../config/launch.js";
 import { isEffortLevel, isTerminalChoice, TERMINALS } from "../../config/types.js";
 import { splitAddress } from "../../core/address.js";
 import { errorMessage } from "../../core/guards.js";
@@ -11,7 +11,7 @@ import { samePath } from "../../core/paths.js";
 import { HiringLog } from "../../hiring/log.js";
 import { rehiredFrom } from "../../hiring/record.js";
 import { findProgram } from "../../open/host-program.js";
-import { sessionStartOf } from "../../open/session-start.js";
+import { looseningFileOf, restrictionIssueOf, sessionStartOf, unpassedRestriction } from "../../open/session-start.js";
 import { openTab } from "../../open/open-tab.js";
 import { decodePrompt, defaultPrompt, encodePrompt, PROMPT_MAX, promptProblem, recoverPrompt, refreshPrompt, rehirePrompt, reopenPrompt, resumePrompt } from "../../open/prompt.js";
 import { shellCommand } from "../../open/quote.js";
@@ -27,7 +27,7 @@ import { WakePrompts } from "../../wake/prompts.js";
 import { onePositional, requiredFlag, UsageError } from "../args.js";
 import { admitBusyText, admitTab, dropTabHold } from "../headroom.js";
 import { cacheBinOf, childEnvOf, launcherOf, launchHostOf } from "../host.js";
-import { findTeam, openKit, reloadTeamConfig, requireConfig, rosterOf, sessionIdOf, teamZone } from "../kit.js";
+import { findTeam, issueText, loadedConfig, openKit, reloadTeamConfig, requireConfig, rosterOf, sessionIdOf, teamZone } from "../kit.js";
 import { liveRunOf, liveRunText } from "../live-run.js";
 import { EXIT, RefusedError } from "../runtime.js";
 import { launchListing } from "../skill-listing.js";
@@ -486,8 +486,9 @@ async function firstStartOf(ctx, flags) {
     const { programName } = ctx.launcher;
     const resumed = resume === undefined ? '' : `, resuming ${programName} session ${resume}`;
     const listing = await launchListing(ctx.sessionRuntime, ctx.kit, ctx.config, ctx.roster, id);
-    runtime.out.stdout(`Starting ${programName} as ${ctx.name} (session ${id} of team ${team}) in ${ctx.project}, on ${describeLaunch(settings)}${resumed}${listing.note}`);
-    return { settings, first: prompt, resuming: resume, listing };
+    const restriction = restrictionOf(ctx.config, id);
+    runtime.out.stdout(`Starting ${programName} as ${ctx.name} (session ${id} of team ${team}) in ${ctx.project}, on ${describeLaunch(settings)}${describeRestriction(restriction)}${resumed}${listing.note}`);
+    return { settings, restriction, restrictionIssue: restrictionIssueOf(loadedConfig(ctx.kit).issues), first: prompt, resuming: resume, listing };
 }
 /**
  * The start after the automatic restart ended the host program: fresh, sent to its handover, at the config's level as
@@ -497,16 +498,33 @@ async function restartOf(ctx) {
     const { runtime, id, team } = ctx;
     runtime.out.stdout(`Starting ${ctx.launcher.programName} again as ${ctx.name} with a fresh context: it reads its handover first`);
     const reload = await reloadTeamConfig(ctx.sessionRuntime, ctx.kit);
-    const settings = launchOf(reload.status === 'loaded' ? reload.config : ctx.config, id, ctx.leadDefault);
+    const { config, issues } = reload.status === 'loaded' ? reload : { config: ctx.config, issues: loadedConfig(ctx.kit).issues };
+    const settings = launchOf(config, id, ctx.leadDefault);
     const listing = await launchListing(ctx.sessionRuntime, ctx.kit, ctx.config, ctx.roster, id);
-    return { settings, first: refreshPrompt(team, id, ctx.store.handoverPath(id)), resuming: undefined, listing };
+    // The restriction as the config sets it now, so a restart never runs looser than the team's newest word.
+    const restriction = restrictionOf(config, id);
+    return { settings, restriction, restrictionIssue: restrictionIssueOf(issues), first: refreshPrompt(team, id, ctx.store.handoverPath(id)), resuming: undefined, listing };
 }
-/** The program a start runs, refused while the session runs in another host program. */
+/**
+ * The program a start runs, refused while the session runs in another host program, and refused when the host cannot
+ * pass a part of its restriction: run on the host's own config instead, it could run looser than its team asked.
+ */
 async function runOf(ctx, start) {
     const { id } = ctx;
+    if (start.restrictionIssue !== undefined) {
+        throw new RefusedError(`the team config's ${issueText(start.restrictionIssue)}, so ${id} would start with less restriction than open.restriction asks; fix it in the team config (${KIT_NAME} config validate lists each), then open it again`);
+    }
+    const unpassed = unpassedRestriction(start.restriction, ctx.launcher.restrictions);
+    if (unpassed.length > 0) {
+        throw new RefusedError(`${ctx.launcher.programName} cannot start a session under ${unpassed.join(' and ')}, which open.restriction sets for ${id}; change open.restriction in the team config, or open it on a host that passes it`);
+    }
+    const loosening = await looseningFileOf(start.restriction, ctx.launcher.projectLoosening, { project: ctx.project, userHome: ctx.runtime.userHome }, (file) => ctx.runtime.files.read(file));
+    if (loosening !== undefined) {
+        throw new RefusedError(`${ctx.launcher.programName} would load ${loosening.file} over the restriction open.restriction sets for ${id}: ${loosening.problem}`);
+    }
     await refuseLiveRun(ctx.runtime, ctx.kit, ctx.roster, id, ctx.name);
     // The host spells its own flags: this start only says what the session is to be.
-    const session = sessionStartOf(start.settings, { name: ctx.name, resume: start.resuming, settingsFile: start.listing.settingsFile, prompt: start.first });
+    const session = sessionStartOf(start.settings, start.restriction, { name: ctx.name, resume: start.resuming, settingsFile: start.listing.settingsFile, prompt: start.first });
     // teamrig wrote this first prompt, not the person: kept like a wake's text, so the turn log marks it teamrig's and
     // the UI does not follow it (T5388). A fresh start's tab id is unknown until Claude Code starts, so any tab matches.
     if (start.first !== undefined) {

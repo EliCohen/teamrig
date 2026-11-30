@@ -695,7 +695,7 @@ async function noteBelow(args, runtime, caller, below, id) {
     const target = await teamOf(runtime, await openKit(runtime, below), 'write');
     const by = formatAddress(from);
     if (decided) {
-        const proof = await teamProofState(runtime, target.config);
+        const proof = await teamProofState(runtime, target.paths, target.config);
         return report(runtime, await target.register.decideFrom(by, id, note, proof.kind), 'UPDATED', target, below);
     }
     const later = laterOf(args, typedTimes(runtime, target.zone));
@@ -712,7 +712,7 @@ export async function update(args, runtime) {
     const team = await openTeam(runtime, 'write');
     const by = sessionIdOf(team.roster, caller);
     if (decidedOf(args)) {
-        const proof = await teamProofState(runtime, team.config);
+        const proof = await teamProofState(runtime, team.paths, team.config);
         return report(runtime, await team.register.decide(by, id, args.flags.get('note'), proof.kind), 'UPDATED', team);
     }
     const later = laterOf(args, typedTimes(runtime, team.zone));
