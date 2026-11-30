@@ -14,7 +14,7 @@ function provedOnWindows(feature) {
     };
 }
 export const declaration = {
-    apiVersion: '0.11.0',
+    apiVersion: '0.13.0',
     id: 'github',
     name: 'GitHub',
     kinds: ['tracker', 'codehost'],
@@ -33,6 +33,7 @@ export const declaration = {
     manifest: {
         'tracker.issue-import': provedOnWindows('tracker.issue-import'),
         'tracker.issue-read': SUPPORTED,
+        'tracker.thread-read': SUPPORTED,
         'tracker.accept-label': SUPPORTED,
         'tracker.watch': provedOnWindows('tracker.watch'),
         'tracker.issue-open': SUPPORTED,

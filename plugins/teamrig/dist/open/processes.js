@@ -215,6 +215,24 @@ function runAttached(request, interrupts) {
         child.once('exit', (code) => settle({ kind: 'exited', code: code ?? 1 }));
     });
 }
+/**
+ * A helper run with no window: Node's windowsHide makes libuv add CREATE_NO_WINDOW only when no stdio slot is an
+ * inherited handle, so every slot is ignored here.
+ */
+function runWithoutWindow(request) {
+    return new Promise((resolve) => {
+        let child;
+        try {
+            child = spawn(request.command, request.args, { cwd: request.cwd, env: { ...request.env }, stdio: 'ignore', windowsHide: true });
+        }
+        catch (error) {
+            resolve(outcomeOfError(error));
+            return;
+        }
+        child.once('error', (error) => resolve(outcomeOfError(error)));
+        child.once('exit', (code) => resolve({ kind: 'exited', code: code ?? 1 }));
+    });
+}
 /** Real child processes, each started with no shell. */
 export function nodeProcesses(options = {}) {
     const waitMs = options.exitWaitMs ?? EXIT_WAIT_MS;
@@ -222,6 +240,7 @@ export function nodeProcesses(options = {}) {
     return {
         start: (request) => (request.mode === 'exit' ? startUntilExit(request, waitMs) : startDetached(request)),
         run: (request) => runAttached(request, interrupts),
+        runHidden: runWithoutWindow,
         startHidden: startHiddenProgram,
     };
 }

@@ -9,7 +9,7 @@ import { tabStatusLine } from "../../setup/tab-status-note.js";
 import { applyTeamSetup, planTeamSetup, teamSpecOf } from "../../setup/team-create.js";
 import { onePositional, requiredFlag, UsageError } from "../args.js";
 import { pointerTeam, resolveTeam } from "../../core/team.js";
-import { identityOf, pathsIfKnown } from "../host.js";
+import { hostIdOf, identityOf, pathsIfKnown } from "../host.js";
 import { openKit, requireConfig, teamFolders, teamProjectOf } from "../kit.js";
 import { EXIT, RefusedError } from "../runtime.js";
 import { teamRegister } from "../team-register.js";
@@ -124,9 +124,15 @@ export async function teamCreate(args, runtime) {
     const configPath = teamConfigFile(resolveKitHome(runtime.env, runtime.userHome), team);
     const format = runtime.configFormat ?? SHIPPED_CONFIG_FORMAT;
     const { tree } = await loadTree(runtime);
-    const planned = await planTeamSetup(runtime.files, runtime.userHome, format, spec.value, configPath, project, tree);
+    // The team runs where it was created: its sessions open, and its files install, on the host this run works in.
+    const planned = await planTeamSetup(runtime.files, runtime.userHome, format, spec.value, [hostIdOf(runtime)], configPath, project, tree);
     if (!planned.ok) {
         throw new RefusedError(planned.problem);
+    }
+    // A caller that must know this run made the team (the sandbox writer binds a tab to its lead) asks for --new; the
+    // config's create is exclusive (applyTeamSetup), so one that appears after this check still fails the run.
+    if (args.switches.has('new') && planned.value.config.kind === 'keep') {
+        throw new RefusedError(`team ${team} already exists at ${configPath}; --new creates a team only where none is`);
     }
     const ignore = ignoreStep(runtime.pointerGit, planned.value.pointer.path);
     const dryRun = args.switches.has('dry-run');

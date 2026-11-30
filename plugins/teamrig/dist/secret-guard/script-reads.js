@@ -1,0 +1,85 @@
+import { extname } from 'node:path';
+import { onLocalDrive } from "../core/local-drive.js";
+import { NODE_CODE, NODE_NO_SCRIPT, NODE_VALUED } from "../core/node-options.js";
+import { bashDrivePath, resolveDir } from "../push-guard/location.js";
+import { scriptCredentialFindings } from "./credential-reads.js";
+/** For a line run somewhere else (a container, a remote host), whose script files are not on this host. */
+export const NO_SCRIPTS = { text: () => undefined };
+const NODES = new Set(['node', 'tsx', 'ts-node']);
+const NODE_STOPS = new Set([...NODE_NO_SCRIPT, ...NODE_CODE, '-']);
+const PYTHONS = new Set(['python', 'python3', 'py']);
+const PYTHON_VALUED = new Set(['-W', '-X']);
+const PYTHON_STOPS = new Set(['-c', '-m', '-', '--version', '-V', '--help', '-h']);
+const BUN_DENO = new Set(['bun', 'deno']);
+/** What a script a program word names ends in; a program word with no extension is a script only by its `#!` line. */
+const SCRIPT_EXTENSIONS = new Set([
+    '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.py', '.sh', '.bash', '.zsh', '.ps1', '.psm1', '.cmd', '.bat', '.rb', '.pl',
+]);
+/**
+ * The first word of `args` that is no option, skipping each option in `valued` with its value; undefined at an option
+ * in `stops`, which runs no script file (inline code the line's own text holds, a module, a test run, stdin).
+ */
+function firstOperand(args, valued, stops) {
+    for (let index = 0; index < args.length; index += 1) {
+        const text = args[index]?.text ?? '';
+        if (stops.has(text) || /^--(?:eval|print)=/.test(text)) {
+            return undefined;
+        }
+        if (text === '--') {
+            return args[index + 1];
+        }
+        if (valued.has(text)) {
+            index += 1;
+        }
+        else if (!text.startsWith('-') && !text.startsWith('+')) {
+            return args[index];
+        }
+    }
+    return undefined;
+}
+/** The script `bun x.ts`, `bun run x.ts` or `deno run x.ts` runs: the first operand with a script's extension. */
+function runnerScript(run) {
+    return run.args.find((arg) => !arg.text.startsWith('-') && SCRIPT_EXTENSIONS.has(extname(arg.text).toLowerCase()));
+}
+/** The script file a run starts by an interpreter, or as its program when the word is a path to one. */
+function scriptEntryOf(run) {
+    const byInterpreter = NODES.has(run.name)
+        ? firstOperand(run.args, NODE_VALUED, NODE_STOPS)
+        : PYTHONS.has(run.name)
+            ? firstOperand(run.args, PYTHON_VALUED, PYTHON_STOPS)
+            : BUN_DENO.has(run.name)
+                ? runnerScript(run)
+                : undefined;
+    if (byInterpreter !== undefined) {
+        return { word: byInterpreter, dialect: run.dialect, dir: run.dir, needsShebang: false };
+    }
+    const program = run.program.text;
+    if (!/[\\/]/.test(program)) {
+        return undefined;
+    }
+    const extension = extname(program).toLowerCase();
+    const asProgram = { word: run.program, dialect: run.dialect, dir: run.dir };
+    return extension === '' ? { ...asProgram, needsShebang: true } : SCRIPT_EXTENSIONS.has(extension) ? { ...asProgram, needsShebang: false } : undefined;
+}
+/**
+ * The saved credentials the script files a line starts read (T3038): the entry file each program run hands an
+ * interpreter or runs as its program, and each file a shell runs (`bash x.sh`, `pwsh -File x.ps1`), read through
+ * `scripts` and matched for the store commands, store APIs and teamrig's token names. A word only known when the line
+ * runs, a relative path from a folder only known then, a path off this host's drives (`onLocalDrive`) and a file
+ * `scripts` cannot read hold no finding.
+ */
+export function scriptReadFindings(runs, scripts, home) {
+    const entries = [
+        ...runs.programs.flatMap((run) => scriptEntryOf(run) ?? []),
+        ...runs.files.map((run) => ({ word: run.file, dialect: run.dialect, dir: run.dir, needsShebang: false })),
+    ];
+    return entries.flatMap((entry) => {
+        if (entry.word.dynamic) {
+            return [];
+        }
+        const written = entry.dialect === 'bash' ? bashDrivePath(entry.word.text, home) : entry.word.text;
+        const path = resolveDir(entry.dir, written, home);
+        const text = path === undefined || !onLocalDrive(path) ? undefined : scripts.text(path);
+        return text === undefined || (entry.needsShebang && !text.startsWith('#!')) ? [] : scriptCredentialFindings(text, entry.word.text);
+    });
+}

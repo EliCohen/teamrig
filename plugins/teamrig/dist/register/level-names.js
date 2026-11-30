@@ -31,6 +31,8 @@ export const LEVEL_PRESETS = {
 export const LEVEL_PRESET_NAMES = ['default', 'youtrack', 'jira', 'azure-devops', 'linear', 'github', 'asana', 'clickup'];
 /** The set shown when nothing names one: no key, `auto` with no tracker that names its levels. */
 export const DEFAULT_LEVEL_PRESET = 'default';
+/** The labels of {@link DEFAULT_LEVEL_PRESET}: what output shows when its caller reads no setting. */
+export const DEFAULT_LEVEL_NAMES = LEVEL_PRESETS[DEFAULT_LEVEL_PRESET];
 /** `auto`: the names of the one tracker in use that declares them (composition/team-connectors.ts), else the default set. */
 export const AUTO_LEVEL_NAMES = 'auto';
 /** The longest label printed; one line, so a name never breaks a row. */

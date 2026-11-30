@@ -12,7 +12,7 @@ import { checkImport } from "../../team-move/import-checks.js";
 import { planImport } from "../../team-move/import-plan.js";
 import { IMPORT_RECORD_PATH, importWrites } from "../../team-move/import-writes.js";
 import { onePositional, UsageError } from "../args.js";
-import { callerOf, listOf } from "../inputs.js";
+import { callerOf, pairsOf } from "../inputs.js";
 import { leadOnly, openTeamKit, requireConfig, rosterOf, teamZone } from "../kit.js";
 import { EXIT, RefusedError } from "../runtime.js";
 import { teamsFolderOf } from "../tree.js";
@@ -30,23 +30,6 @@ import { configSchemaPathOf } from "./config.js";
 export const IMPORT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 /** The `--layout` word that makes a team a root team. */
 const ROOT_WORD = 'root';
-/** `<key>=<value>` pairs of a comma list flag, each key once; the value may hold `=` (a path), never a comma. */
-function pairsOf(flag, text) {
-    const pairs = new Map();
-    for (const item of text === undefined ? [] : listOf(`--${flag}`, text)) {
-        const at = item.indexOf('=');
-        const key = at < 0 ? '' : item.slice(0, at).trim();
-        const value = at < 0 ? '' : item.slice(at + 1).trim();
-        if (key === '' || value === '') {
-            throw new UsageError(`--${flag} "${item}" is no <name>=<value>`);
-        }
-        if (pairs.has(key)) {
-            throw new UsageError(`--${flag} names ${key} twice`);
-        }
-        pairs.set(key, value);
-    }
-    return pairs;
-}
 /** The owner's layout: each named team's new parent, or undefined for `root`. */
 function layoutOf(text) {
     return new Map([...pairsOf('layout', text)].map(([team, parent]) => [team, parent === ROOT_WORD ? undefined : parent]));

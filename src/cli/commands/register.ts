@@ -16,7 +16,6 @@ import { hireFlags } from '../../hiring/due.ts';
 import { HiringLog } from '../../hiring/log.ts';
 import { activeHires } from '../../hiring/record.ts';
 import { scaleOutFlags } from '../../hiring/scale-out.ts';
-import { postLine } from '../../inbox/inbox.ts';
 import { formatTaskLines, taskLinesOf } from '../../inbox/task-lines.ts';
 import { WakeAsks } from '../../wake/asks.ts';
 import { teamDayStartAt } from '../../wake/day-start.ts';
@@ -95,8 +94,9 @@ import { markBoundary } from './refresh.ts';
 import { markKeepWorkingAsk } from './keep-working.ts';
 import { markLastTaskAsk } from './last-task-ask.ts';
 import { readSpentClasses } from '../class-share.ts';
-import { openTeam, postNamed, teamOf, tellAnswer, tellAssigned, tellLine, wakeWaitedOn, type Team } from './register-team.ts';
+import { openTeam, postNamed, postNotice, teamOf, tellAnswer, tellAssigned, tellLine, wakeWaitedOn, type Team } from './register-team.ts';
 import { askTeam, treeCallerOf } from './team-ask.ts';
+import { levelLabelsFor, type LevelLabelSources } from '../level-labels.ts';
 
 /** What a time the caller types is read against: this moment and the zone of the caller's own team. */
 function typedTimes(runtime: CliRuntime, zone: TimeZone): TypedTimes {
@@ -693,7 +693,7 @@ async function tellVerifiers(runtime: CliRuntime, team: Team, caller: string, { 
       continue;
     }
     const text = met === null ? heldStartNotice(task, held) : metStartNotice(task, held, met);
-    const problem = await postLine(inboxes, secrets, { to: held.owner, from: caller, text, now });
+    const problem = await postNotice(inboxes, secrets, { to: held.owner, from: caller, text, now });
     if (problem === undefined) {
       await told.record(key, now);
       runtime.out.stderr(`NOTE ${held.owner} has an inbox line: ${text}`);
@@ -948,23 +948,31 @@ function switchedFilter(args: ParsedArgs, filter: ListFilter, { config, above }:
  * has its own sessions, so a roll-up has no one owner. A setup tab, which has no `$TEAMRIG_SESSION`,
  * reads its tree this way.
  */
-async function treeRows(args: ParsedArgs, runtime: CliRuntime): Promise<TaskRow[]> {
+async function treeRows(args: ParsedArgs, runtime: CliRuntime): Promise<ListedRows> {
   const up = await rollUp(runtime, callerOf(args.flags, runtime.env));
   const filter = listFilterOf(new Map([...args.flags].filter(([name]) => name !== 'session')), typedTimes(runtime, teamZone(up.own.config, runtime)));
-  const { teams } = await settle(runtime, up, selectsFinished(filter));
-  return teams.flatMap((rolled) => {
+  const { own, teams } = await settle(runtime, up, selectsFinished(filter));
+  const rows = teams.flatMap((rolled) => {
     const { team, roster, snapshot } = rolled;
     const tree = taskTreeOf(rolled, runtime);
     return selectTasks(snapshot.state.tasks.values(), switchedFilter(args, treeFilterOf(roster, filter), rolled), tree).map((task) => ({ task, team, tree }));
   });
+  return { rows, own };
 }
 
-async function ownRows(args: ParsedArgs, runtime: CliRuntime): Promise<TaskRow[]> {
+async function ownRows(args: ParsedArgs, runtime: CliRuntime): Promise<ListedRows> {
   const up = await ownRegister(runtime);
   const filter = listFilterOf(args.flags, typedTimes(runtime, teamZone(up.own.config, runtime)));
   const { own } = await settle(runtime, up, selectsFinished(filter));
   const tree = taskTreeOf(own, runtime);
-  return selectTasks(own.snapshot.state.tasks.values(), switchedFilter(args, filterIds(own.roster, filter), own), tree).map((task) => ({ task, team: undefined, tree }));
+  const rows = selectTasks(own.snapshot.state.tasks.values(), switchedFilter(args, filterIds(own.roster, filter), own), tree).map((task) => ({ task, team: undefined, tree }));
+  return { rows, own };
+}
+
+/** The rows a `list` prints, with the caller's own team, whose config and kit home give their level labels. */
+interface ListedRows {
+  readonly rows: TaskRow[];
+  readonly own: RolledTeam;
 }
 
 /**
@@ -977,8 +985,9 @@ export async function list(args: ParsedArgs, runtime: CliRuntime): Promise<ExitC
   if (args.switches.has('parked') && args.switches.has('untriaged')) {
     throw new UsageError('--parked and --untriaged exclude each other: a parked task holds a class, an untriaged one has none');
   }
-  const rows = args.switches.has('tree') ? await treeRows(args, runtime) : await ownRows(args, runtime);
-  listLines(rows, args.switches.has('all')).forEach((line) => runtime.out.stdout(line));
+  const { rows, own } = args.switches.has('tree') ? await treeRows(args, runtime) : await ownRows(args, runtime);
+  const names = await levelLabelsFor(runtime, labelSourcesOf(own), rows.map(({ task }) => task));
+  listLines(rows, args.switches.has('all'), names).forEach((line) => runtime.out.stdout(line));
   return EXIT.ok;
 }
 
@@ -1025,6 +1034,11 @@ interface ShowView {
   readonly allHistory: boolean;
 }
 
+/** Where the caller's level labels come from: its own team's config and kit home (cli/level-labels.ts). */
+function labelSourcesOf({ config, paths }: Pick<RolledTeam, 'config' | 'paths'>): LevelLabelSources {
+  return { config, kitHome: paths.kitHome };
+}
+
 /** One task of {@link show} that its own register holds. */
 async function showOwn(task: Task, own: RolledTeam, view: ShowView, runtime: CliRuntime): Promise<void> {
   const { withTree, allHistory } = view;
@@ -1032,14 +1046,16 @@ async function showOwn(task: Task, own: RolledTeam, view: ShowView, runtime: Cli
   const { id } = task;
   const tree = taskTreeOf(own, runtime);
   if (withTree) {
-    [formatTask(task, undefined, tree), ...formatTaskTree(task, tree, SHORT_TITLE_CHARS)].forEach((line) => runtime.out.stdout(line));
+    const names = await levelLabelsFor(runtime, labelSourcesOf(own), snapshot.state.tasks.values());
+    [formatTask(task, undefined, tree, names), ...formatTaskTree(task, tree, SHORT_TITLE_CHARS, undefined, names)].forEach((line) => runtime.out.stdout(line));
     return;
   }
   const events = snapshot.read.events.filter((event) => event.id === id);
   const wPerPct = task.size === null ? undefined : await readWPerPct(runtime, own.paths, own.config, runtime.clock.now());
   const sizeCost = (pct: number) => (wPerPct === undefined ? undefined : `about ${formatW(pct * wPerPct)} W`);
   const files = await taskFilesLine(runtime, own.paths.kitHome, own.team, id);
-  runtime.out.stdout(formatTaskDetail(task, events, tree, { sizeCost, files, runFiles: await readRunFiles(runtime, [task]), allHistory }));
+  const levelNames = await levelLabelsFor(runtime, labelSourcesOf(own), [task]);
+  runtime.out.stdout(formatTaskDetail(task, events, tree, { sizeCost, files, runFiles: await readRunFiles(runtime, [task]), allHistory, levelNames }));
   const named = await taskLinesOf(inboxDepsOf(runtime, own.paths).inboxes, id);
   formatTaskLines(id, named, tree.zone).forEach((line) => runtime.out.stdout(line));
 }

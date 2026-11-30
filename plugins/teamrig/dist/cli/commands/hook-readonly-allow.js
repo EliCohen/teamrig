@@ -2,6 +2,7 @@ import { readonlyRulesOf, readonlyShellReply } from "../../hooks/readonly-shell.
 import { secretFindingsOf } from "../../hooks/secret-guard.js";
 import { newestSnapshotExports, UNREAD_SNAPSHOT } from "../../readonly-shell/snapshot.js";
 import { secretRulesOf } from "../../secret-guard/rules.js";
+import { diskScriptTexts } from "../../secret-guard/script-files.js";
 import { noPositionals } from "../args.js";
 import { pathsIfKnown, secretFilesOf } from "../host.js";
 import { openKit } from "../kit.js";
@@ -12,9 +13,10 @@ export async function readonlyCheckOf(runtime, config) {
     const snapshots = pathsIfKnown(runtime)?.shellSnapshots(runtime.userHome);
     const snapshot = snapshots === undefined ? UNREAD_SNAPSHOT : await newestSnapshotExports(runtime.files, snapshots);
     const secrets = secretRulesOf(config.secretGuard, runtime.userHome, runtime.platform, secretFilesOf(runtime), config.register.secretPatterns);
+    const scripts = diskScriptTexts();
     return {
         rules: readonlyRulesOf(config.readonlyShell, runtime.env, snapshot),
-        printsSecret: (event) => secretFindingsOf(event, runtime.cwd, secrets).length > 0,
+        printsSecret: (event) => secretFindingsOf(event, runtime.cwd, secrets, scripts).length > 0,
     };
 }
 /**

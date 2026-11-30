@@ -171,6 +171,16 @@ describe('runsOf', () => {
     assert.deepEqual(bare('cd sub && git status'), []);
   });
 
+  it('starts a shell handed a script file at the shell, past the wrappers before it (T1302)', () => {
+    const bare = (command: string, dialect: ShellDialect = 'bash'): string[] =>
+      runsOf(command, context(dialect)).bare.map((run) => run.words.map((word) => word.text).join(' '));
+    assert.deepEqual(bare('env -u FOO sh run'), ['sh run']);
+    assert.deepEqual(bare('nohup env -C dir bash -x run a'), ['bash -x run a']);
+    assert.deepEqual(bare('env -u FOO pwsh -File a.ps1'), ['pwsh -File a.ps1']);
+    assert.deepEqual(bare('env -u FOO pwsh a.ps1'), ['pwsh a.ps1']);
+    assert.deepEqual(bare('env -u FOO'), ['env -u FOO']);
+  });
+
   it('keeps each program word as the line writes it, after its literal variables', () => {
     const words = (command: string): string[] => runsOf(command, context('bash')).programs.map((run) => `${run.name}: ${run.program.text}`);
     assert.deepEqual(words('C:/nodejs/npx.cmd tsc && teamrig list'), ['npx: C:/nodejs/npx.cmd', 'tsc: tsc', 'teamrig: teamrig']);
@@ -315,6 +325,20 @@ describe('runsOf', () => {
     assert.deepEqual(edits("$env:A = ''; ${env:B}=1; [string]$env:C = git rev-parse HEAD", 'powershell'), ['set A', 'set B', 'set C']);
     assert.deepEqual(edits('$x = 1; git status', 'powershell'), []);
     assert.deepEqual(edits('git status && echo "$A"'), []);
+  });
+
+  it('keeps each script file a shell runs, in the folder the shell starts in, and none for a command line or stdin (T3038)', () => {
+    const files = (command: string, dialect: ShellDialect = 'bash'): (readonly [string, ShellDialect, string | undefined])[] =>
+      runsOf(command, context(dialect)).files.map(({ file, dialect: named, dir }) => [file.text, named, dir] as const);
+    assert.deepEqual(files('bash x.sh'), [['x.sh', 'bash', APP]]);
+    assert.deepEqual(files('cd sub && sh -e x.sh'), [['x.sh', 'bash', resolve(APP, 'sub')]]);
+    assert.deepEqual(files('env -C sub bash x.sh'), [['x.sh', 'bash', resolve(APP, 'sub')]]);
+    assert.deepEqual(files('pwsh -NoProfile -File x.ps1', 'powershell'), [['x.ps1', 'powershell', APP]]);
+    assert.deepEqual(files('bash -c "pwsh x.ps1"'), [['x.ps1', 'bash', APP]]);
+    assert.deepEqual(files('cd "$D" && bash x.sh'), [['x.sh', 'bash', undefined]]);
+    assert.deepEqual(files('bash -c "git status"'), []);
+    assert.deepEqual(files('bash -s x.sh'), []);
+    assert.deepEqual(files('pwsh -File', 'powershell'), []);
   });
 
   it('marks a program whose output a PowerShell assignment takes', () => {

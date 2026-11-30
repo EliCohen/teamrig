@@ -8,11 +8,13 @@ import { KIT_INSTALL_ENTRIES, resolveKitHome } from '../../core/home.ts';
 import { checkClient, clientRootOf } from '../../exec/client-integrity.ts';
 import { ClientInstalls, ShellPathSearch } from '../../exec/client-launch.ts';
 import { dbWriteGuardOf, dbWriteGuardReply } from '../../hooks/db-write-guard.ts';
+import { deliveryWriteGuardReply, deliveryWritePlacesOf, writesAFile } from '../../hooks/delivery-write-guard.ts';
 import { execGuardReply, type TabIdentity } from '../../hooks/exec-guard.ts';
 import { githubReposOf } from '../../hooks/gh-write-refusals.ts';
 import { remoteReposOf } from '../../hooks/gh-writes.ts';
 import { installGuardReply, type GuardedPlace } from '../../hooks/install-guard.ts';
 import { packageGuardOf, packageGuardReply } from '../../hooks/package-guard.ts';
+import { passRecordGuardReply } from '../../hooks/pass-record-guard.ts';
 import { commitsOf, protectedBranchesOf, pushGuardReply, pushToProtectedOf, skipHooksOf, type PushClearance } from '../../hooks/push-guard.ts';
 import { secretGuardOf, secretGuardReply, secretPatternsOf } from '../../hooks/secret-guard.ts';
 import { serviceRoleGuardReply } from '../../hooks/service-role-guard.ts';
@@ -20,6 +22,7 @@ import type { HookEvent, HookReply } from '../../ports/host/index.ts';
 import { approvedTaskOf } from '../../register/approval.ts';
 import { JsonlEventLog } from '../../register/store.ts';
 import { secretRulesOf } from '../../secret-guard/rules.ts';
+import { diskScriptTexts } from '../../secret-guard/script-files.ts';
 import { STAGING_FOLDER } from '../../team-move/import-apply.ts';
 import { IMPORT_RECORD_PATH } from '../../team-move/import-writes.ts';
 import { runBy } from '../agent-run.ts';
@@ -147,6 +150,7 @@ export function secretGuardReplyOf(runtime: CliRuntime, guard: GuardLoad, event:
     rules: secretRulesOf(config, runtime.userHome, runtime.platform, secretFilesOf(runtime), secretPatternsOf(guard.load)),
     secretReads: config.secretReads,
     writes: config.writes,
+    scripts: diskScriptTexts(),
   });
 }
 
@@ -219,6 +223,29 @@ export function serviceRoleGuardReplyOf(runtime: CliRuntime, guard: GuardLoad, e
 }
 
 /**
+ * The delivery write guard's reply (T4265): a refusal of a file tool writing one of the queue's own files; none when
+ * it lets the call go. Its places come from the team's delivery config, its defaults when the config did not load, so
+ * a broken config is no way around it; a team whose folders could not be opened has no places to guard.
+ */
+export function deliveryWriteGuardReplyOf(guard: GuardLoad | undefined, event: HookEvent): HookReply | undefined {
+  if (guard?.kit === undefined) {
+    return undefined;
+  }
+  const delivery = guard.load?.status === 'loaded' ? guard.load.config.delivery : { queue: {} };
+  return deliveryWriteGuardReply(event, deliveryWritePlacesOf(delivery, guard.kit.paths));
+}
+
+/**
+ * The pass record guard's reply, as `hook pass-record-guard` and its member of `hook guards` both give it: a refusal
+ * of a session's own write of a tree's pass record, else of a file tool's write of the delivery queue's own files
+ * (T4265). Only a file tool's call opens the team config.
+ */
+export async function passRecordGuardReplyOf(event: HookEvent, guard: () => Promise<GuardLoad | undefined>): Promise<HookReply | undefined> {
+  const passRecord = passRecordGuardReply(event);
+  return passRecord === undefined && writesAFile(event) ? deliveryWriteGuardReplyOf(await guard(), event) : passRecord;
+}
+
+/**
  * The import record of each team in the kit's teams folder (T5950): an undo removes the files it lists at the sha256
  * it names, so only `team import` writes it, never a session.
  */
@@ -261,4 +288,21 @@ export async function installGuardReplyOf(runtime: CliRuntime, event: HookEvent)
     places: [install, staging, ...hookFilePlacesOf(runtime), ...(await importRecordPlacesOf(runtime))],
     canonical: (path) => runtime.worktrees.files.canonical(path),
   });
+}
+
+/**
+ * Every Bash guard's answer for one call, as plugins/teamrig/hooks/hooks.json runs them on PreToolUse Bash: push,
+ * package, exec, db-write, service-role, install, secret and pass-record. One list, so a check that must know they
+ * all passed (the route allow, a queued step's re-check) never misses a guard its hook runs.
+ */
+export async function bashGuardAnswersOf(runtime: CliRuntime, guard: GuardLoad, event: HookEvent): Promise<readonly (HookReply | undefined)[]> {
+  const answers = await Promise.all([
+    pushGuardReplyOf(runtime, guard, event),
+    packageGuardReplyOf(runtime, guard, event),
+    execGuardReplyOf(runtime, guard, event),
+    dbWriteGuardReplyOf(runtime, guard, event),
+    serviceRoleGuardReplyOf(runtime, guard, event),
+    installGuardReplyOf(runtime, event),
+  ]);
+  return [...answers, secretGuardReplyOf(runtime, guard, event), passRecordGuardReply(event)];
 }

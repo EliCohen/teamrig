@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { runGit as runKitGit } from "../core/git-run.js";
 import { COMMIT_LOG_FORMAT, parseCommitLog } from "./commit-size.js";
+import { commitLogOnLocalDrives, onLocalDrivesOnly } from "./local-git.js";
 import { scaledLimitMs } from "../core/time-limit.js";
 /** The limit on one state read (branch, head, push target, a config value), stretched by `$TEAMRIG_TIME_SCALE`. */
 const STATE_READ_TIMEOUT_MS = 5_000;
@@ -28,15 +29,15 @@ function readConfig(dir, key) {
         return error instanceof Error && 'status' in error && error.status === 1 ? { kind: 'unset' } : { kind: 'unreadable' };
     }
 }
-/** Repository state from the git CLI. */
-export const GIT_CLI = {
+/** Repository state from the git CLI, read only in a folder on this host's drives (T3339). */
+export const GIT_CLI = onLocalDrivesOnly({
     // symbolic-ref names a branch before its first commit, and nothing on a detached HEAD.
     branch: (dir) => readGit(dir, ['symbolic-ref', '--short', '-q', 'HEAD']),
     head: (dir) => readGit(dir, ['rev-parse', '--short', '-q', '--verify', 'HEAD']),
     // A name starting with `-` would read as an option, so it has no push target the guard can ask for.
     pushTarget: (dir, branch) => (branch?.startsWith('-') === true ? undefined : readGit(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch ?? ''}@{push}`])),
     config: readConfig,
-};
+});
 /**
  * The limit on one commit-log query. The push guard runs it, once per update a Bash line pushes, inside its own 12 s
  * limit (guard-runner.ts), so it gets less than the kit's query limit.
@@ -61,5 +62,5 @@ export function commitLogWith(run) {
         },
     };
 }
-/** Commits from the git CLI. */
-export const GIT_COMMIT_LOG = commitLogWith(runKitGit);
+/** Commits from the git CLI, read only in a folder on this host's drives (T3339). */
+export const GIT_COMMIT_LOG = commitLogOnLocalDrives(commitLogWith(runKitGit));

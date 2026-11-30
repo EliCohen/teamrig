@@ -13,7 +13,6 @@ import { hireFlags } from "../../hiring/due.js";
 import { HiringLog } from "../../hiring/log.js";
 import { activeHires } from "../../hiring/record.js";
 import { scaleOutFlags } from "../../hiring/scale-out.js";
-import { postLine } from "../../inbox/inbox.js";
 import { formatTaskLines, taskLinesOf } from "../../inbox/task-lines.js";
 import { WakeAsks } from "../../wake/asks.js";
 import { teamDayStartAt } from "../../wake/day-start.js";
@@ -87,8 +86,9 @@ import { markBoundary } from "./refresh.js";
 import { markKeepWorkingAsk } from "./keep-working.js";
 import { markLastTaskAsk } from "./last-task-ask.js";
 import { readSpentClasses } from "../class-share.js";
-import { openTeam, postNamed, teamOf, tellAnswer, tellAssigned, tellLine, wakeWaitedOn } from "./register-team.js";
+import { openTeam, postNamed, postNotice, teamOf, tellAnswer, tellAssigned, tellLine, wakeWaitedOn } from "./register-team.js";
 import { askTeam, treeCallerOf } from "./team-ask.js";
+import { levelLabelsFor } from "../level-labels.js";
 /** What a time the caller types is read against: this moment and the zone of the caller's own team. */
 function typedTimes(runtime, zone) {
     return { nowMs: runtime.clock.now(), zone };
@@ -617,7 +617,7 @@ async function tellVerifiers(runtime, team, caller, { task, holds }, met) {
             continue;
         }
         const text = met === null ? heldStartNotice(task, held) : metStartNotice(task, held, met);
-        const problem = await postLine(inboxes, secrets, { to: held.owner, from: caller, text, now });
+        const problem = await postNotice(inboxes, secrets, { to: held.owner, from: caller, text, now });
         if (problem === undefined) {
             await told.record(key, now);
             runtime.out.stderr(`NOTE ${held.owner} has an inbox line: ${text}`);
@@ -851,19 +851,21 @@ function switchedFilter(args, filter, { config, above }) {
 async function treeRows(args, runtime) {
     const up = await rollUp(runtime, callerOf(args.flags, runtime.env));
     const filter = listFilterOf(new Map([...args.flags].filter(([name]) => name !== 'session')), typedTimes(runtime, teamZone(up.own.config, runtime)));
-    const { teams } = await settle(runtime, up, selectsFinished(filter));
-    return teams.flatMap((rolled) => {
+    const { own, teams } = await settle(runtime, up, selectsFinished(filter));
+    const rows = teams.flatMap((rolled) => {
         const { team, roster, snapshot } = rolled;
         const tree = taskTreeOf(rolled, runtime);
         return selectTasks(snapshot.state.tasks.values(), switchedFilter(args, treeFilterOf(roster, filter), rolled), tree).map((task) => ({ task, team, tree }));
     });
+    return { rows, own };
 }
 async function ownRows(args, runtime) {
     const up = await ownRegister(runtime);
     const filter = listFilterOf(args.flags, typedTimes(runtime, teamZone(up.own.config, runtime)));
     const { own } = await settle(runtime, up, selectsFinished(filter));
     const tree = taskTreeOf(own, runtime);
-    return selectTasks(own.snapshot.state.tasks.values(), switchedFilter(args, filterIds(own.roster, filter), own), tree).map((task) => ({ task, team: undefined, tree }));
+    const rows = selectTasks(own.snapshot.state.tasks.values(), switchedFilter(args, filterIds(own.roster, filter), own), tree).map((task) => ({ task, team: undefined, tree }));
+    return { rows, own };
 }
 /**
  * `list [--parked|--untriaged] [--tree] [--all]`: the short form (src/cli/reports.ts), or with `--all` every field of
@@ -875,8 +877,9 @@ export async function list(args, runtime) {
     if (args.switches.has('parked') && args.switches.has('untriaged')) {
         throw new UsageError('--parked and --untriaged exclude each other: a parked task holds a class, an untriaged one has none');
     }
-    const rows = args.switches.has('tree') ? await treeRows(args, runtime) : await ownRows(args, runtime);
-    listLines(rows, args.switches.has('all')).forEach((line) => runtime.out.stdout(line));
+    const { rows, own } = args.switches.has('tree') ? await treeRows(args, runtime) : await ownRows(args, runtime);
+    const names = await levelLabelsFor(runtime, labelSourcesOf(own), rows.map(({ task }) => task));
+    listLines(rows, args.switches.has('all'), names).forEach((line) => runtime.out.stdout(line));
     return EXIT.ok;
 }
 /**
@@ -909,6 +912,10 @@ export async function show(args, runtime) {
     }
     return EXIT.ok;
 }
+/** Where the caller's level labels come from: its own team's config and kit home (cli/level-labels.ts). */
+function labelSourcesOf({ config, paths }) {
+    return { config, kitHome: paths.kitHome };
+}
 /** One task of {@link show} that its own register holds. */
 async function showOwn(task, own, view, runtime) {
     const { withTree, allHistory } = view;
@@ -916,14 +923,16 @@ async function showOwn(task, own, view, runtime) {
     const { id } = task;
     const tree = taskTreeOf(own, runtime);
     if (withTree) {
-        [formatTask(task, undefined, tree), ...formatTaskTree(task, tree, SHORT_TITLE_CHARS)].forEach((line) => runtime.out.stdout(line));
+        const names = await levelLabelsFor(runtime, labelSourcesOf(own), snapshot.state.tasks.values());
+        [formatTask(task, undefined, tree, names), ...formatTaskTree(task, tree, SHORT_TITLE_CHARS, undefined, names)].forEach((line) => runtime.out.stdout(line));
         return;
     }
     const events = snapshot.read.events.filter((event) => event.id === id);
     const wPerPct = task.size === null ? undefined : await readWPerPct(runtime, own.paths, own.config, runtime.clock.now());
     const sizeCost = (pct) => (wPerPct === undefined ? undefined : `about ${formatW(pct * wPerPct)} W`);
     const files = await taskFilesLine(runtime, own.paths.kitHome, own.team, id);
-    runtime.out.stdout(formatTaskDetail(task, events, tree, { sizeCost, files, runFiles: await readRunFiles(runtime, [task]), allHistory }));
+    const levelNames = await levelLabelsFor(runtime, labelSourcesOf(own), [task]);
+    runtime.out.stdout(formatTaskDetail(task, events, tree, { sizeCost, files, runFiles: await readRunFiles(runtime, [task]), allHistory, levelNames }));
     const named = await taskLinesOf(inboxDepsOf(runtime, own.paths).inboxes, id);
     formatTaskLines(id, named, tree.zone).forEach((line) => runtime.out.stdout(line));
 }

@@ -35,7 +35,7 @@ const isUtcTime = (time) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? undefined 
 /** A repository as GitHub names it: an owner login, a slash, then letters, digits, `.`, `_` or `-`. */
 const isRepoName = (repo) => /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100}$/i.test(repo) ? undefined : 'expected a GitHub repository as owner/name';
 /** A GitHub login: letters, digits or -, starting with a letter or digit, at most 39 characters. */
-const GITHUB_LOGIN = /^[a-z0-9][a-z0-9-]{0,38}$/i;
+const isGithubLogin = (login) => (/^[a-z0-9][a-z0-9-]{0,38}$/i.test(login) ? undefined : 'expected a GitHub login: letters, digits or -, at most 39 characters');
 const BRANCH_NAME = (name) => (/^[^\s~^:?*[\\]+$/.test(name) ? undefined : 'not a valid branch name');
 /**
  * A path absolute from a drive or the root (`C:/tools`, `C:\tools`, `/usr/bin`, `\srv\app`, `\\host\share`) on any
@@ -831,9 +831,8 @@ function readServiceHolders(read, entry, path, sessions, commands) {
 }
 /** `github.designAssignees` (T5461): GitHub logins kept in lowercase, as GitHub matches them; one listed twice is reported and kept once. */
 function readDesignAssignees(read, raw) {
-    const login = (value) => (GITHUB_LOGIN.test(value) ? undefined : 'expected a GitHub login: letters, digits or -, at most 39 characters');
     const logins = [];
-    for (const listed of read.stringList(raw, 'designAssignees', 'github', DEFAULT_GITHUB.designAssignees, login, CONFIG_LIMITS.githubDesignAssignees.maxItems)) {
+    for (const listed of read.stringList(raw, 'designAssignees', 'github', DEFAULT_GITHUB.designAssignees, isGithubLogin, CONFIG_LIMITS.githubDesignAssignees.maxItems)) {
         const key = listed.toLowerCase();
         if (logins.includes(key)) {
             read.report('github.designAssignees', `${describe(listed)} is listed twice`);
@@ -848,8 +847,9 @@ function readGithubOwners(read, raw, sessions) {
     const owners = {};
     for (const login of Object.keys(raw)) {
         const path = `github.owners.${login}`;
-        if (!GITHUB_LOGIN.test(login)) {
-            read.report(path, 'expected a GitHub login: letters, digits or -, at most 39 characters');
+        const wrong = isGithubLogin(login);
+        if (wrong !== undefined) {
+            read.report(path, wrong);
             continue;
         }
         const session = read.optionalString(raw, login, 'github.owners', isSessionName);

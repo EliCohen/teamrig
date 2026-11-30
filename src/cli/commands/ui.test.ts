@@ -309,6 +309,21 @@ describe('teamrig ui', () => {
       assert.deepEqual([argsRun(processes), processes.ran[0]?.env['TEAMRIG_TEAM']], [[[ENTRY]], 'app']);
     });
 
+    it('from a folder of no team and no usable last-typed record, refuses naming each fix, and starts nothing (T6011)', async () => {
+      const fixes = /^REFUSED no team here: create one with teamrig team create <team> .*set \$TEAMRIG_TEAM.*\.teamrig\.json/;
+      for (const record of [undefined, '{"v":1,"team":"../app","session":"alpha","tab":"t","at":"2026-11-23T16:00:00.000Z"}\n']) {
+        const kit = new CliHarness(TEAM, null);
+        if (record !== undefined) {
+          kit.files.write(join(KIT, 'last-typed.json'), record);
+        }
+        const processes = new FakeProcesses();
+        const result = await runUi(kit, ['ui'], { processes, cwd: resolve('/', 'elsewhere') });
+        assert.equal(result.code, EXIT.refused);
+        assert.match(result.stdout.join('\n'), fixes);
+        assert.deepEqual([processes.ran, processes.started], [[], []]);
+      }
+    });
+
     it('window opens a terminal window running the UI in terminal mode, on the session named, and runs nothing here', async () => {
       const { processes } = opening();
       const result = await starting(IN_TMUX).run(['ui', '--mode', 'window', '--session', 'alpha'], { processes });
@@ -421,7 +436,7 @@ describe('teamrig ui', () => {
         const config = { ...TEAM, open: { terminal: 'gnome-terminal' } };
         const result = await starting(config).run(['ui', '--mode', 'window'], { processes, env: { WT_SESSION: 'guid' }, interactive: false });
         assert.deepEqual(result.stdout, ['NOTE no terminal window opened (gnome-terminal: gnome-terminal is not installed); the UI shows beside the session', 'OPENED the UI in a new tab of this windows-terminal window']);
-        assert.equal(processes.ran.length, 1, 'only the script that opens the tab runs; no UI runs here');
+        assert.deepEqual([processes.ran.length, processes.ranHidden.length], [0, 1], 'only the script that opens the tab runs; no UI runs here');
       });
 
       describe("in Windows Terminal, whose split-pane splits the focused tab, not the session's (T5831)", () => {
@@ -432,7 +447,7 @@ describe('teamrig ui', () => {
           const result = await starting(TEAM).run(['ui', '--session', 'alpha'], { processes, env: WT_ENV, interactive: false });
           assert.deepEqual(result, { code: 0, stdout: ['OPENED the UI in a new tab of this windows-terminal window'], stderr: [] });
           assert.deepEqual(processes.started, [], 'wt.exe starts only through the keep-focus script');
-          const launches = processes.ran.map((ran) => ran.env?.[KEEP_FOCUS_ARGS_VAR] ?? '');
+          const launches = processes.ranHidden.map((ran) => ran.env?.[KEEP_FOCUS_ARGS_VAR] ?? '');
           assert.equal(launches.length, 1);
           assert.match(launches[0] ?? '', /^-w 0 new-tab --title /);
           assert.doesNotMatch(launches[0] ?? '', /split-pane/);

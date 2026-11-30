@@ -1,3 +1,4 @@
+import { NODE_CODE, NODE_NO_SCRIPT, NODE_VALUED } from "../core/node-options.js";
 import { programsOf } from "../package-guard/programs.js";
 import { programName } from "../push-guard/launchers.js";
 import { resolveDir } from "../push-guard/location.js";
@@ -23,15 +24,6 @@ const ECHOES = new Set(['echo', 'printf', 'write-output', 'write']);
 const FILE_PRINTERS = new Set(['cat', 'type', 'get-content', 'gc']);
 /** A file name's extension: a document shell runs a word ending in one as a script (`fix.js`), when it is no option or address. */
 const FILE_EXTENSION = /\.[A-Za-z0-9]+$/;
-/** Options of node, tsx and ts-node that take the next word as their value. */
-const NODE_VALUED = new Set([
-    '-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--input-type', '--title',
-    '--env-file', '--tsconfig', '-P', '--project', '-O', '--compiler-options', '--compiler', '--cwd',
-]);
-/** Options of node, tsx and ts-node whose next word is code to run. */
-const NODE_CODE = new Set(['-e', '--eval', '-p', '--print']);
-/** Options that make node, tsx or ts-node run no script: a test run, a syntax check, its version or help. */
-const NODE_NO_SCRIPT = new Set(['--test', '--check', '-c', '--version', '-v', '--help', '-h']);
 /** Options of a key-value command-line client that take the next word as their value: its host, port, auth, TLS files. */
 const KEY_VALUE_CLI_VALUED = new Set([
     '-h', '-p', '-s', '-a', '-u', '-n', '-r', '-i', '-d', '-D', '-t', '--user', '--pass', '--askpass', '--cacert',

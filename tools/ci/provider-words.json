@@ -1,6 +1,7 @@
 {
   "$comment": "The provider-word check (tools/ci/provider-words-cli.ts): how many host or tool words each skill names. A count may fall, never rise; `--write` records the counts and refuses a rise.",
   "skills": {
+    ".claude/skills/dev-add-adapter": 13,
     ".claude/skills/dev-add-command": 2,
     ".claude/skills/dev-add-config-key": 2,
     ".claude/skills/dev-design-issue": 3,

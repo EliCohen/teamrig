@@ -1,4 +1,4 @@
-import { withoutCredentials } from "../core/child-env.js";
+import { withoutListedCredentials } from "../core/child-env.js";
 import { ENV } from "../core/home.js";
 import { envKey, pathList } from "../core/path-search.js";
 /** Variables that make Claude Code a teamrig session: its id, its team, and that `launch` runs it. */
@@ -46,7 +46,7 @@ export function sessionEnv(env, identity, platform, isCacheBin, hostSession) {
  * as no team config names what it needs.
  */
 export function sessionCredentialFree(env, pass, login) {
-    return withoutCredentials(env, [...login, ...pass]);
+    return withoutListedCredentials(env, [...login, ...pass]);
 }
 /**
  * The environment a session outside any team resumes in: neither the opener's host session variables (`hostSession`,

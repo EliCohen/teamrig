@@ -171,7 +171,9 @@ function toldField(record, key) {
 function refusalOf(record) {
     const [id, session, what, reason] = [stringField(record, 'id'), stringField(record, 'session'), stringField(record, 'what'), stringField(record, 'reason')];
     const [queuedAt, endedAt, outcome, lastWait] = [timeField(record, 'queuedAt'), timeField(record, 'endedAt'), record['outcome'], toldField(record, 'lastWait')];
-    if (id === undefined || session === undefined || what === undefined || reason === undefined || queuedAt === undefined || endedAt === undefined || !isRefusalOutcome(outcome) || lastWait === undefined) {
+    // A record with no last wait is a step refused before it waited; one with a last wait it cannot read is no refusal.
+    const badWait = record['lastWait'] !== undefined && lastWait === undefined;
+    if (id === undefined || session === undefined || what === undefined || reason === undefined || queuedAt === undefined || endedAt === undefined || !isRefusalOutcome(outcome) || badWait) {
         return undefined;
     }
     const [kit, waits, queueFreeMb, endFreeMb] = [stringField(record, 'kit'), waitsField(record), wholeField(record, 'queueFreeMb'), wholeField(record, 'endFreeMb')];
@@ -187,7 +189,7 @@ function refusalOf(record) {
         outcome,
         reason,
         ...(waits === undefined ? {} : { waits }),
-        lastWait,
+        ...(lastWait === undefined ? {} : { lastWait }),
         ...(queueFreeMb === undefined ? {} : { queueFreeMb }),
         ...(endFreeMb === undefined ? {} : { endFreeMb }),
     };

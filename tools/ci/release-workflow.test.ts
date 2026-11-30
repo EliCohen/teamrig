@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { isRecord, recordField, stringField, type JsonRecord } from '../lib/guards.ts';
+import { RELEASE_AUTHOR } from '../release/release-merge.ts';
+import { profileFor, readProfiles } from '../ship/repos.ts';
 
 const read = (path: string): string => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 const workflow = read('.github/workflows/release.yml');
@@ -21,6 +23,13 @@ const job = (id: string): string => {
 /** A job's own permissions block, as `name: level` lines; empty when it keeps the workflow's read-only token. */
 const permissionsOf = (text: string): readonly string[] => [...(/^ {4}permissions:\n((?: {6}.+\n)+)/m.exec(text)?.[1] ?? '').matchAll(/^ {6}(.+)$/gm)].map((match) => match[1] ?? '');
 
+/** A job's `if`, one line or a `>-` block, folded to one line as GitHub reads it. */
+function conditionOf(text: string): string {
+  const block = /^ {4}if: >-\n((?: {6}.+\n)+)/m.exec(text)?.[1];
+  if (block !== undefined) return block.split('\n').map((line) => line.trim()).filter((line) => line !== '').join(' ');
+  return /^ {4}if: (.+)$/m.exec(text)?.[1] ?? '';
+}
+
 function readRecord(path: string): JsonRecord {
   const parsed: unknown = JSON.parse(read(path));
   assert.ok(isRecord(parsed), `${path} is a JSON object`);
@@ -28,8 +37,18 @@ function readRecord(path: string): JsonRecord {
 }
 
 describe('release.yml', () => {
-  it('runs on each push to main, hourly and by hand', () => {
-    assert.match(workflow, /^on:\n(?: {2}#.*\n)*? {2}push:\n {4}branches: \[main\]\n {2}schedule:\n {4}- cron: '13 \* \* \* \*'\n {2}workflow_dispatch:\n {4}inputs:\n {6}main-as-is:\n(?: {8}.+\n)+\n/m);
+  it('runs on each push to main, hourly, when ci ends on the release branch and by hand', () => {
+    const release = profileFor(readProfiles(), 'teamrig/teamrig').release;
+    assert.ok(release !== null, 'repos.json names the release branch of teamrig/teamrig');
+    assert.match(
+      workflow,
+      new RegExp(
+        `^on:\\n(?: {2}#.*\\n)*? {2}push:\\n {4}branches: \\[main\\]\\n {2}schedule:\\n {4}- cron: '13 \\* \\* \\* \\*'\\n` +
+          ` {2}workflow_run:\\n {4}workflows: \\[ci\\]\\n {4}types: \\[completed\\]\\n {4}branches: \\[${release.head}\\]\\n` +
+          ` {2}workflow_dispatch:\\n {4}inputs:\\n {6}main-as-is:\\n(?: {8}.+\\n)+\\n`,
+        'm',
+      ),
+    );
   });
 
   it('moves the release pull request only when the slot gate opens, so a push to main never restarts its ci', () => {
@@ -55,19 +74,49 @@ describe('release.yml', () => {
 
   it('keeps the release pull request on main, with only the writes it needs', () => {
     const text = job('release-please');
-    assert.match(text, /^ {4}if: \$\{\{ !github\.event\.repository\.private && github\.ref == 'refs\/heads\/main' && !inputs\.main-as-is \}\}$/m);
-    assert.deepEqual(permissionsOf(text), ['actions: write', 'contents: write', 'pull-requests: write']);
+    const release = profileFor(readProfiles(), 'teamrig/teamrig').release;
+    assert.ok(release !== null, 'repos.json names the release branch of teamrig/teamrig');
+    assert.equal(
+      conditionOf(text),
+      "${{ !github.event.repository.private && github.ref == 'refs/heads/main' && !inputs.main-as-is && " +
+        "(github.event_name != 'workflow_run' || " +
+        "((github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch') && " +
+        'github.event.workflow_run.head_repository.full_name == github.repository && ' +
+        `github.event.workflow_run.head_branch == '${release.head}')) }}`,
+    );
+    assert.deepEqual(permissionsOf(text), ['contents: read', 'pull-requests: read']);
     assert.match(text, /^ {10}config-file: release-please-config\.json\n {10}manifest-file: \.release-please-manifest\.json$/m);
   });
 
-  it('runs ci.yml on the release pull request, which the job token cannot start by opening it', () => {
-    assert.match(job('release-please'), /run: gh workflow run ci\.yml --repo "\$GITHUB_REPOSITORY" --ref "\$\(node -p 'JSON\.parse\(process\.env\.PR\)\.headBranchName'\)"\n/);
+  it("reads a ci run's payload only in a job's if, so no step hands its text to a shell or a checkout (T6044)", () => {
+    for (const [id, text] of jobs) {
+      const steps = text.replace(/^ {4}if: >-\n(?: {6}.+\n)+/m, '').replace(/^ {4}if: .+\n/m, '');
+      assert.doesNotMatch(steps, /github\.event\.workflow_run/, id);
+    }
   });
 
-  it('takes the release pull request in as a plain value, so a run that opens none still passes', () => {
-    // A step's env is read even when its `if` skips it, and fromJSON of an empty output fails the job (run 44371173015).
+  it("writes the release pull request with the teamrig-release-pr App's token, whose pull request runs GitHub never holds (T5390)", () => {
     const text = job('release-please');
-    assert.match(text, /^ {10}PR: \$\{\{ steps\.release\.outputs\.pr \}\}$/m);
+    // Its own environment, not release-merge: the third-party action never holds the key of the App that may skip main's review (T5390).
+    assert.match(text, /^ {4}environment: release-pr$/m);
+    assert.match(
+      text,
+      /^ {6}- id: token\n {8}run: node tools\/release\/app-token-cli\.ts mint\n {8}env:\n {10}APP_ID: \$\{\{ vars\.RELEASE_PR_APP_ID \}\}\n {10}APP_KEY: \$\{\{ secrets\.RELEASE_PR_APP_KEY \}\}\n/m,
+    );
+    assert.match(text, /^ {8}with:\n {10}token: \$\{\{ steps\.token\.outputs\.token \}\}\n/m);
+    assert.ok(text.indexOf('id: token') < text.indexOf('id: release'), 'the token is minted before release-please');
+    // The gate reads with the job's token alone, so the App's key reaches no step before the mint.
+    assert.ok(text.indexOf('id: gate') < text.indexOf('id: token'), 'the gate runs before the mint');
+  });
+
+  it('revokes the App token after release-please, even when it failed', () => {
+    const text = job('release-please');
+    assert.match(text, /^ {6}- if: \$\{\{ always\(\) && steps\.token\.outputs\.token != '' \}\}\n {8}run: node tools\/release\/app-token-cli\.ts revoke\n {8}env:\n {10}TOKEN: \$\{\{ steps\.token\.outputs\.token \}\}\n/m);
+    assert.ok(text.indexOf('id: release') < text.indexOf('app-token-cli.ts revoke'), 'the revoke runs last');
+  });
+
+  it('starts no ci run by hand, as the App-written pull request starts its own', () => {
+    assert.doesNotMatch(workflow, /gh workflow run/);
     assert.doesNotMatch(workflow, /fromJSON\(/);
   });
 
@@ -132,7 +181,9 @@ describe('release.yml', () => {
     const text = job('publish');
     assert.match(text, /^ {4}environment: release$/m);
     assert.match(text, /^ {10}ssh-key: \$\{\{ secrets\.RELEASE_DEPLOY_KEY \}\}$/m);
-    for (const [id, other] of jobs) if (id !== 'publish') assert.doesNotMatch(other, /secrets\.|environment:/, id);
+    // The release pull request job holds the App's key alone, in its own environment (T5390); build holds no secret.
+    assert.doesNotMatch(job('release-please'), /secrets\.(?!RELEASE_PR_APP_KEY\b)|environment: (?!release-pr$)/m);
+    assert.doesNotMatch(job('build'), /secrets\.|environment:/);
   });
 
   it('keeps the push key only in the publish job: every other checkout drops its credentials', () => {
@@ -174,8 +225,9 @@ describe('release-please-config.json', () => {
     assert.equal(root['bump-patch-for-minor-pre-major'], undefined);
   });
 
-  it('signs off its commits as the Actions bot, which the DCO gate reads as their author', () => {
-    assert.equal(stringField(config, 'signoff'), 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>');
+  it('signs off its commits as the bot that writes the release pull request, which the DCO gate reads as their author', () => {
+    // 361892730 is that bot's user id (the author id of the release pull request's commits), not the App's id.
+    assert.equal(stringField(config, 'signoff'), `${RELEASE_AUTHOR} <361892730+${RELEASE_AUTHOR}@users.noreply.github.com>`);
   });
 
   it('starts from a commit of main, not from the whole history', () => {

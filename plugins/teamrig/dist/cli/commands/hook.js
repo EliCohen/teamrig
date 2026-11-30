@@ -13,7 +13,6 @@ import { ModelNoticeStore } from "../../hooks/model-notices.js";
 import { sentMessageOf } from "../../hooks/cold-send.js";
 import { failedSendLine, failedSendOf } from "../../hooks/failed-send.js";
 import { deliveredSendOf } from "../../hooks/route-reminder.js";
-import { passRecordGuardReply } from "../../hooks/pass-record-guard.js";
 import { JsonlHintLog } from "../../hooks/hint-log.js";
 import { showsLiveTasks } from "../../hooks/live-tasks.js";
 import { requirementsNoteOnce } from "../../hooks/requirements-note.js";
@@ -61,7 +60,7 @@ import { restrictionLine, restrictionOfEvent, restrictionStopLines } from "./hoo
 import { turnEndWeekReading } from "./hook-turn-end-week.js";
 import { promptSecretBlock } from "./hook-prompt-secret.js";
 import { guardLoadOf, hookTeam } from "./hook-guard-load.js";
-import { dbWriteGuardReplyOf, execGuardReplyOf, installGuardReplyOf, packageGuardReplyOf, pushGuardReplyOf, secretGuardReplyOf, serviceRoleGuardReplyOf, } from "./hook-guard-outputs.js";
+import { dbWriteGuardReplyOf, execGuardReplyOf, installGuardReplyOf, packageGuardReplyOf, passRecordGuardReplyOf, pushGuardReplyOf, secretGuardReplyOf, serviceRoleGuardReplyOf, } from "./hook-guard-outputs.js";
 import { checkHooklessTabs } from "./hook-hookless.js";
 import { dueFactsAt, inMeetingNow } from "./hook-refresh-mod.js";
 import { recordSessionStart } from "./hook-session-record.js";
@@ -143,14 +142,19 @@ export async function serviceRoleGuard(args, runtime) {
     writeReply(runtime, 'tool-start', await serviceRoleGuardReplyOf(runtime, guard, event));
     return EXIT.ok;
 }
-/** PreToolUse on Bash, PowerShell and the file-writing tools: refuses a session's own write of a tree's pass record. */
+/**
+ * PreToolUse on Bash, PowerShell and the file-writing tools: refuses a session's own write of a tree's pass record,
+ * and a file tool's write of the delivery queue's own files (T4265), files only teamrig's tools write. The delivery
+ * check rides this hook, already on the file tools, so an edit starts no extra hook process; only a file tool's call
+ * opens the team config.
+ */
 export async function passRecordGuard(args, runtime) {
     noPositionals(args);
     const { event } = await readHookInput(runtime);
     if (event === undefined || (await hookTeam(event.cwd, runtime)).kind === 'none') {
         return EXIT.ok;
     }
-    writeReply(runtime, 'tool-start', passRecordGuardReply(event));
+    writeReply(runtime, 'tool-start', await passRecordGuardReplyOf(event, () => guardLoadOf(event.cwd, runtime)));
     return EXIT.ok;
 }
 /**

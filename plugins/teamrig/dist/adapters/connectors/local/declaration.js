@@ -10,6 +10,7 @@ export const declaration = {
     manifest: {
         'tracker.issue-import': NONE,
         'tracker.issue-read': NONE,
+        'tracker.thread-read': NONE,
         'tracker.accept-label': NONE,
         'tracker.watch': NONE,
         'tracker.issue-open': NONE,

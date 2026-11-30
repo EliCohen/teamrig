@@ -7,7 +7,7 @@ import { formatRunRecord, RUN_RECORD_FORMAT, runRecordPathOf } from "../../deliv
 import { deliveryPlaces, detachedDirOf, detachedLogOf } from "../../delivery/places.js";
 import { passOf, PRE_PUSH_MAX_WAIT_MS, recordPass } from "../../delivery/push-pass.js";
 import { isStepKind, kindOfCommand, processRequest, STEP_KINDS, takesShipSlot, taskOfLabel } from "../../delivery/process-request.js";
-import { recordRefusal, runRecorded } from "../../delivery/recorded-step.js";
+import { recordRefusal, recordRefusalAlways, runRecorded } from "../../delivery/recorded-step.js";
 import { treeFieldsOf, treeHeader, treeText } from "../../delivery/run-tree.js";
 import { smallReserveOf } from "../../delivery/memory-gate.js";
 import { stepFolderOf } from "../../delivery/step-folder.js";
@@ -17,9 +17,10 @@ import { queueCutoffReason, minutesText } from "../../delivery/schedule.js";
 import { endedText, startedByGit } from "../../delivery/starter-watch.js";
 import { exitCodeOf, STOPPED_EXIT, TIMED_OUT_EXIT } from "../../delivery/steps.js";
 import { errorMessage } from "../../core/guards.js";
-import { parkedEnvOf, withoutCredentials } from "../../core/child-env.js";
+import { heldBackCredentials, parkedEnvOf, withoutCredentials } from "../../core/child-env.js";
 import { PARKED_FORMAT } from "../../delivery/parked.js";
 import { DISPATCH_SWITCH, dispatch, parkStep } from "./queue-dispatch.js";
+import { stepGuardRefusal } from "./queue-step-guards.js";
 import { ENV } from "../../core/home.js";
 import { SecretScanner } from "../../core/secrets.js";
 import { postLine } from "../../inbox/inbox.js";
@@ -558,6 +559,11 @@ export async function queue(args, runtime) {
     const watching = detachedId === undefined ? await watchStarters(runtime, say) : unwatched();
     try {
         const step = { what, words, maxRunMinutes, watching, reporting, env: withoutCredentials(runtime.env, delivery.passEnv) };
+        const heldBack = heldBackCredentials(runtime.env, delivery.passEnv);
+        if (heldBack.length > 0) {
+            // Names only: a step that fails for want of one shows which, and delivery.passEnv is how its owner hands it on.
+            say(`credentials held back from the step (delivery.passEnv passes one): ${heldBack.join(', ')}`);
+        }
         const prePush = args.switches.has('pre-push') ? { command: commandLine(words, runtime.platform), before: runtime.trees.checked(runtime.cwd) } : undefined;
         if (prePush !== undefined && (await reusedPass(runtime, say, prePush, zone))) {
             return EXIT.ok;
@@ -573,6 +579,11 @@ export async function queue(args, runtime) {
         // Only the ticket carries the class for now: the ledger's start and refusal records keep the fields their readers take.
         const owner = { session, ...processRequest(line.kind, line.task, line.priority) };
         const waits = new WaitLog(runtime.clock, runtime.memory.freeMb());
+        // A parked step is a file anyone can write: its words meet the session's Bash guards again before it waits (T4265).
+        const guarded = detachedId === undefined ? undefined : await stepGuardRefusal(runtime, kit, words);
+        if (guarded !== undefined) {
+            throw new RefusedError(await recordRefusalAlways(runtime, places.ledger, waits, { ...owner, what, outcome: 'refused', reason: `a teamrig guard refused its line: ${guarded}` }));
+        }
         const need = await needOf(runtime, places.ledger, { session, what, kind: request.kind, small, ...(declaredMb === undefined ? {} : { declaredMb }) }, delivery.queue);
         const waiting = small ? 'waiting to share the host' : 'waiting for the host lock';
         const arrivedAt = firstArrival ?? runtime.clock.now();

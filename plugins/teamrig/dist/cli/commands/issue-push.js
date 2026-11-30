@@ -3,7 +3,8 @@ import { closedSince } from "../../sync/sync.js";
 import { GITHUB_REPOS_HOST, targetText } from "../../issues/host.js";
 import { applyPush } from "../../issues/push-apply.js";
 import { planAssigned, viewerOf } from "../../issues/push-assignees.js";
-import { changeLine, changeWrites, planPush, pushAssignees, SESSION_PUSH, sessionLogins, VIEWER_UNREAD } from "../../issues/status-push.js";
+import { changeLine, changeWrites, planPush, pushAssignees, SESSION_PUSH, VIEWER_UNREAD } from "../../issues/status-push.js";
+import { issueAssigneesOf } from "../../composition/issue-assignees.js";
 import { RegisterPolicy } from "../../register/policy.js";
 import { noPositionals } from "../args.js";
 import { callerOf } from "../inputs.js";
@@ -58,7 +59,7 @@ export async function issuePush(args, runtime) {
         tasks: async () => (await team.register.snapshot()).state.tasks.values(),
         send,
         limits: SESSION_PUSH,
-        logins: sessionLogins(config.github.owners),
+        ...issueAssigneesOf(config),
         told: new Set(),
         fields: await fieldRunOf(runtime, config, team.paths, team.register),
     }, say);
@@ -114,7 +115,7 @@ export async function pushRepos(run, say) {
         };
         // Each status label is planned under the name the tracker holds it by, as the list above gave the issues' labels.
         const planFor = (who, openPulls) => planPush(repo, read.issues, tasks, limits, who, openPulls, (label) => run.host.labelName(label));
-        const assigned = await planAssigned(run.host, repo, planFor, pushAssignees(run.logins, VIEWER_UNREAD), readViewer, say);
+        const assigned = await planAssigned(run.host, repo, planFor, pushAssignees(run.logins, VIEWER_UNREAD, run.design), readViewer, say);
         if (assigned.kind === 'failed') {
             failures.push({ repo, reason: assigned.reason });
             continue;

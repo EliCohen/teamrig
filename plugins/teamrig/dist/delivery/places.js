@@ -29,6 +29,10 @@ export function detachedDirOf(config, paths) {
 export function detachedLogOf(config, paths, id) {
     return join(detachedDirOf(config, paths), `${id}.log`);
 }
+/** The host lock: `delivery.queue.lockPath`, a relative one in the team's folder; unset, the kit home's, one for the host. */
+export function hostLockOf(queue, paths) {
+    return queue.lockPath === undefined ? join(paths.kitHome, HOST_LOCK_FILE) : teamPlace(paths, queue.lockPath);
+}
 /**
  * Where the delivery files are: the ledgers, the deploy freezes and their lock, the pending merges, the review and
  * gate holds and the merges log in `delivery.dir` (default `<state>/deploys`); the host lock at
@@ -36,9 +40,8 @@ export function detachedLogOf(config, paths, id) {
  * it. A relative path is in the team's folder.
  */
 export function deliveryPlaces(config, paths) {
-    const inTeam = (path) => teamPlace(paths, path);
     const dir = deliveryDirOf(config, paths);
-    const hostLock = config.queue.lockPath === undefined ? join(paths.kitHome, HOST_LOCK_FILE) : inTeam(config.queue.lockPath);
+    const hostLock = hostLockOf(config.queue, paths);
     return {
         ledger: join(dir, LEDGER_FILE),
         ledgerMd: join(dir, LEDGER_MD_FILE),

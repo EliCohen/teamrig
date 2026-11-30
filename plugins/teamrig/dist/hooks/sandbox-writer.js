@@ -1,5 +1,25 @@
 import { KIT_NAME } from "../core/home.js";
 import { isStaticWord, parseShell } from "../push-guard/tokenizer.js";
+/** The value a line gives `flag`, or undefined when it gives none. */
+function flagValue(tail, flag) {
+    const at = tail.indexOf(`--${flag}`);
+    return at === -1 ? undefined : tail[at + 1];
+}
+/**
+ * `team create` through the writer (W2, security D1 and D3): only a team's lead runs it, and the new team hangs under
+ * that lead's own team, so no tree gains a team its lead did not make. `--project` is off the flag list: the new team
+ * ties to the folder the caller works in, its own repo (D1).
+ */
+function teamCreateRule(tail, caller) {
+    if (!caller.lead) {
+        return `team create runs through the writer for a team's lead only; ask your lead to create the team`;
+    }
+    const parent = flagValue(tail, 'parent');
+    if (parent === undefined) {
+        return `team create needs --parent ${caller.team}: through the writer a new team hangs under the team its caller leads`;
+    }
+    return parent === caller.team ? undefined : `--parent ${parent} is not the team this session leads (${caller.team})`;
+}
 /** The task fields `add` and `update` share (src/cli/run.ts TASK_FIELDS). */
 const TASK_FIELDS = ['title', 'description', 'owner', 'ref', 'priority', 'due', 'goals', 'week', 'after', 'size', 'type', 'class', 'level'];
 /** The parts of a bug's review `set` takes (src/cli/run.ts REVIEW_FLAGS). */
@@ -8,7 +28,8 @@ const REVIEW_FLAGS = ['cause', 'how', 'prevent', 'harden', 'missed-test', 'misse
  * W1's commands: register and inbox data only (C1). Each list is a subset of the CLI's own, which a spec holds. Left
  * out on purpose: `add --issue`, `--issue-body` and `--issue-repo`, which write to GitHub, outside the sandbox's reach;
  * `inbox add --from`, which writes a line as no session; and every flag that names a path, so W1 reads no file (C5).
- * `approve` is the register's approval, never `exec approve`, which approves a privileged command.
+ * `approve` is the register's approval, never `exec approve`, which approves a privileged command. W2 adds the setup
+ * commands, each with a {@link WriterCommand.rule} for what its caller may set up (security D1-D5).
  */
 export const WRITER_COMMANDS = {
     start: { flags: ['session'], switches: ['all'] },
@@ -29,6 +50,15 @@ export const WRITER_COMMANDS = {
     files: { flags: ['session'], switches: ['notes'] },
     who: { flags: [], switches: [] },
     approve: { flags: ['session', 'note'], switches: ['decline'] },
+    'team create': { flags: ['sessions', 'lead', 'parent'], switches: ['dry-run'], rule: teamCreateRule },
+    /**
+     * `hire` checks its caller is a lead, its policy and that the caller's host runs its model (src/hiring/plan.ts), so
+     * the writer adds no rule (D2, D3). Off the list: `--approved-by`, which stands for the owner's approval under
+     * `hiring.policy` owner and so is the owner's to give, never a model's; `--burst`, a hire on the burst's budget (D5).
+     */
+    hire: { flags: ['session', 'scope', 'reason', 'name', 'model', 'effort', 'review'], switches: ['yes'] },
+    /** `retire` refuses a role holder and any caller but a lead over the session (src/hiring/retire.ts, D3). */
+    retire: { flags: ['session', 'to', 'no-handover', 'reason'], switches: ['yes'] },
 };
 /** The flags every command reads for its caller (src/cli/args.ts COMMON_FLAGS): through the writer, only the caller's own. */
 const CALLER_FLAGS = { session: 'session', team: 'team' };
@@ -104,7 +134,10 @@ function commandOf(argv) {
     const single = WRITER_COMMANDS[first];
     return single === undefined ? undefined : { name: first, spec: single, tail: argv.slice(1) };
 }
-/** Why the command's words break its closed flag list or name another caller (C1), or undefined when they keep it. */
+/**
+ * Why the command's words break its closed flag list or name another caller (C1), or undefined when they keep it. A
+ * caller bound to no team (undefined) may name no caller at all.
+ */
 function flagProblem(name, spec, tail, caller) {
     for (let index = 0; index < tail.length; index += 1) {
         const token = tail[index] ?? '';
@@ -115,7 +148,7 @@ function flagProblem(name, spec, tail, caller) {
         if (spec.switches.includes(flag)) {
             continue;
         }
-        const callerFlag = flag === CALLER_FLAGS.session || flag === CALLER_FLAGS.team;
+        const callerFlag = caller !== undefined && (flag === CALLER_FLAGS.session || flag === CALLER_FLAGS.team);
         if (!spec.flags.includes(flag) && !callerFlag) {
             return `${name} takes no ${token} through the writer`;
         }
@@ -123,10 +156,10 @@ function flagProblem(name, spec, tail, caller) {
         if (value === undefined || value.startsWith('--')) {
             return `${token} needs a value`;
         }
-        if (flag === CALLER_FLAGS.session && !caller.sessions.includes(value)) {
+        if (flag === CALLER_FLAGS.session && !(caller?.sessions.includes(value) ?? false)) {
             return `--session ${value} is not this session: the writer runs every command as the session the hook proved`;
         }
-        if (flag === CALLER_FLAGS.team && value !== caller.team) {
+        if (flag === CALLER_FLAGS.team && value !== caller?.team) {
             return `--team ${value} is not this session's team`;
         }
         index += 1;
@@ -134,12 +167,10 @@ function flagProblem(name, spec, tail, caller) {
     return undefined;
 }
 /**
- * What the writer does with a shell call's `command` in `dialect`, for `caller`. `programs` are the spellings of the
- * kit's own program besides a bare `teamrig`, such as its resolved path. A line that runs no teamrig passes; one that
- * runs it as one plain command off {@link WRITER_COMMANDS}, within its flags, is taken; every other teamrig run is
- * refused.
+ * The teamrig run in `command`: passed when it runs none, refused unless it runs one plain command led by the kit's
+ * own program (a bare `teamrig` or one of `programs`), else that run's words.
  */
-export function writerLineOf(command, dialect, caller, programs) {
+function kitRunOf(command, dialect, programs) {
     const parse = parseShell(command, dialect);
     if (!parse.commands.some(runsKit) && !(parse.readings ?? []).some((reading) => reading.commands.some(runsKit))) {
         return { kind: 'pass' };
@@ -151,10 +182,66 @@ export function writerLineOf(command, dialect, caller, programs) {
     if (program === undefined || (program !== KIT_NAME && !programs.includes(program))) {
         return writerRefusal(`${program ?? 'the program'} is not how the writer runs ${KIT_NAME}: an assignment, a wrapper or another spelling leads the line`);
     }
-    const found = commandOf(argv);
-    if (found === undefined) {
-        return writerRefusal(`${argv.slice(0, 2).join(' ') || 'no command'} is not a command the writer runs; it takes ${Object.keys(WRITER_COMMANDS).join(', ')}`);
+    return { kind: 'run', program, argv };
+}
+/**
+ * What the writer does with a shell call's `command` in `dialect`, for `caller`. `programs` are the spellings of the
+ * kit's own program besides a bare `teamrig`, such as its resolved path. A line that runs no teamrig passes; one that
+ * runs it as one plain command off {@link WRITER_COMMANDS}, within its flags, is taken; every other teamrig run is
+ * refused.
+ */
+export function writerLineOf(command, dialect, caller, programs) {
+    const run = kitRunOf(command, dialect, programs);
+    if (run.kind !== 'run') {
+        return run;
     }
-    const problem = flagProblem(found.name, found.spec, found.tail, caller);
-    return problem === undefined ? { kind: 'take', command: found.name, program, argv } : writerRefusal(problem);
+    const found = commandOf(run.argv);
+    if (found === undefined) {
+        return writerRefusal(`${run.argv.slice(0, 2).join(' ') || 'no command'} is not a command the writer runs; it takes ${Object.keys(WRITER_COMMANDS).join(', ')}`);
+    }
+    const problem = flagProblem(found.name, found.spec, found.tail, caller) ?? found.spec.rule?.(found.tail, caller);
+    return problem === undefined ? { kind: 'take', command: found.name, program: run.program, argv: run.argv } : writerRefusal(problem);
+}
+/** The one command a tab bound to no team may run through the writer (D4). */
+const BOOTSTRAP_NAME = 'team create';
+/** What the bootstrap may carry: no --parent (a new top-level team) and no --project (the tab's own folder, D1). */
+const BOOTSTRAP_COMMAND = { flags: ['sessions', 'lead'], switches: ['dry-run'] };
+/** The words of `tail` that are neither a flag nor a flag's value, read against `spec`. */
+function positionalsOf(spec, tail) {
+    const words = [];
+    for (let index = 0; index < tail.length; index += 1) {
+        const token = tail[index] ?? '';
+        if (!token.startsWith('--')) {
+            words.push(token);
+        }
+        else if (spec.flags.includes(token.slice(2))) {
+            index += 1;
+        }
+    }
+    return words;
+}
+/**
+ * What the writer does with a shell call from a tab bound to no team, in a folder tied to none (security D4): its one
+ * bootstrap, `team create <team>` of a new top-level team on the tab's own folder, which the hook then binds the tab
+ * to as that team's lead, is taken; every other teamrig run is refused, so no other command ever binds a tab.
+ */
+export function bootstrapLineOf(command, dialect, programs) {
+    const run = kitRunOf(command, dialect, programs);
+    if (run.kind !== 'run') {
+        return run;
+    }
+    const [first = '', second = ''] = run.argv;
+    if (`${first} ${second}` !== BOOTSTRAP_NAME) {
+        return writerRefusal(`this tab is bound to no team, so through the writer it runs only ${BOOTSTRAP_NAME} <team> --sessions <ids>, which makes a new team of this folder with this tab its lead`);
+    }
+    const tail = run.argv.slice(2);
+    const problem = flagProblem(BOOTSTRAP_NAME, BOOTSTRAP_COMMAND, tail, undefined);
+    if (problem !== undefined) {
+        return writerRefusal(`${problem}: from a tab bound to no team, ${BOOTSTRAP_NAME} makes a new top-level team of this folder only`);
+    }
+    const [team, extra] = positionalsOf(BOOTSTRAP_COMMAND, tail);
+    if (team === undefined || extra !== undefined) {
+        return writerRefusal(`${BOOTSTRAP_NAME} takes one team name`);
+    }
+    return { kind: 'take', command: BOOTSTRAP_NAME, program: run.program, argv: run.argv, team };
 }

@@ -13,7 +13,7 @@ import { eventsByRecipient, pullEvents, pullListeners, pullNewsText, pullRecipie
 import { ourLogins } from "../../sync/trust.js";
 import { applySteps, closedSince } from "../../sync/sync.js";
 import { GITHUB_REPOS_HOST } from "../../issues/host.js";
-import { sessionLogins } from "../../issues/status-push.js";
+import { issueAssigneesOf } from "../../composition/issue-assignees.js";
 import { ACTIVE_STATUSES, GITHUB_SOURCE } from "../../register/model.js";
 import { parseRef } from "../../issues/ref.js";
 import { formatScopeFile } from "../../sync/scope-hold.js";
@@ -301,7 +301,7 @@ export async function issueSync(args, runtime) {
             send: true,
             // No closes: the automatic push sends labels and assignees only (security verdict F1 on T2876); it prints each close held.
             limits: { writesPerRun: Math.max(0, writesPerRun - claimed.writes), closes: false },
-            logins: sessionLogins(config.github.owners),
+            ...issueAssigneesOf(config),
             told,
             fields: await fieldRunOf(runtime, config, kit.paths, register),
         }, say);

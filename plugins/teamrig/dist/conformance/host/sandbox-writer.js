@@ -3,6 +3,8 @@ import { defineContract } from "../contract.js";
 /** A model's teamrig line and the host's id of its call, as the writer runs one. */
 const LINE = 'teamrig add --title "Ship W1" --priority p1';
 const CALL_ID = 'call_writer_1';
+/** The host's id of the session the call runs in. */
+const SESSION_ID = '019a0000-0000-7000-8000-00000000c0de';
 /** The line the writer puts in its place, which only reads the stored run. */
 const RESULT_LINE = `teamrig result ${CALL_ID} --session lead`;
 function shellCallOf(port, raw) {
@@ -24,9 +26,17 @@ const CASES = [
         title: "reads a shell call's command and the host's id of the call, which the writer keeps the run's result under",
         features: ['hooks.sandbox-writer'],
         run: ({ port, world }) => {
-            const call = shellCallOf(port, world.shellStart(LINE, CALL_ID));
+            const call = shellCallOf(port, world.shellStart(LINE, CALL_ID, SESSION_ID));
             assert.deepEqual([call.command, call.id], [LINE, CALL_ID]);
             assert.equal(call.input['command'], LINE, "the call's input holds the command under `command`, the field the writer replaces");
+        },
+    },
+    {
+        id: 'sandbox-writer.session',
+        title: "reads the host's id of the session a shell call runs in, which the writer's bootstrap binds as the new team's lead",
+        features: ['hooks.sandbox-writer'],
+        run: ({ port, world }) => {
+            assert.equal(port.parse(world.shellStart(LINE, CALL_ID, SESSION_ID))?.session, SESSION_ID);
         },
     },
     {
@@ -34,7 +44,7 @@ const CASES = [
         title: "has the host run a rewrite's input whole, in place of the model's, its other fields kept",
         features: ['hooks.sandbox-writer'],
         run: ({ port, world }) => {
-            const call = shellCallOf(port, world.shellStart(LINE, CALL_ID));
+            const call = shellCallOf(port, world.shellStart(LINE, CALL_ID, SESSION_ID));
             const input = { ...call.input, command: RESULT_LINE };
             const reply = port.reply('tool-start', { verdict: { kind: 'rewrite', input, reason: 'ran outside the sandbox' } });
             assert.deepEqual(world.ranInput(reply), input);
@@ -46,16 +56,16 @@ const CASES = [
         title: "has the host refuse a call the writer refuses, running neither the model's line nor another",
         features: ['hooks.sandbox-writer'],
         run: ({ port, world }) => {
-            shellCallOf(port, world.shellStart(`${LINE} && teamrig who`, CALL_ID));
+            shellCallOf(port, world.shellStart(`${LINE} && teamrig who`, CALL_ID, SESSION_ID));
             const reply = port.reply('tool-start', { verdict: { kind: 'deny', reason: 'teamrig sandbox writer: one plain command only' } });
             assert.equal(world.refused(reply), true);
             assert.equal(world.ranInput(reply), undefined);
         },
     },
 ];
-/** A shape of the world's own: the call as `{ command, id }`, a reply as `{ input }` or `{ deny }`. */
+/** A shape of the world's own: the call as `{ command, id, session }`, a reply as `{ input }` or `{ deny }`. */
 const WORLD = {
-    shellStart: (command, id) => JSON.stringify({ command, id }),
+    shellStart: (command, id, session) => JSON.stringify({ command, id, session }),
     ranInput: (reply) => {
         const parsed = reply === '' ? undefined : JSON.parse(reply);
         if (typeof parsed !== 'object' || parsed === null || !('input' in parsed)) {

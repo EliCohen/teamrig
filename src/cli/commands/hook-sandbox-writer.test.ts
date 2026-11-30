@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { isRecord, type JsonRecord } from '../../core/guards.ts';
 import type { SessionRestriction } from '../../ports/host/index.ts';
-import { APP, CLAUDE_SESSION, CliHarness, TEAM, TEAM_HOME, type CliResult } from '../../testing/cli-harness.ts';
-import { hostReadingRestriction, SHIPPED_HOST } from '../../testing/host.ts';
+import type { PathProbe } from '../../core/path-probe.ts';
+import { APP, CLAUDE_SESSION, CliHarness, CONFIG_PATH, KIT, POINTER, TEAM, TEAM_HOME, type CliResult } from '../../testing/cli-harness.ts';
+import { FakePathProbe } from '../../testing/fake-processes.ts';
+import { MemoryFiles } from '../../testing/memory-files.ts';
+import { hostReadingRestriction, hostTelling, SHIPPED_HOST } from '../../testing/host.ts';
 import { resultLine } from './hook-sandbox-writer.ts';
 
 const TRANSCRIPT = join(APP, 'rollout.jsonl');
@@ -12,26 +15,54 @@ const SANDBOXED: SessionRestriction = { approval: 'never', sandbox: 'workspace-w
 /** A host whose launcher reads every transcript as a sandboxed session's. */
 const SANDBOXED_HOST = hostReadingRestriction(() => SANDBOXED);
 const UNSANDBOXED_HOST = hostReadingRestriction(() => ({ ...SANDBOXED, sandbox: 'none' }));
+
+/** A sandboxed host that says the session started in `projectDir`, whatever folder a call runs in. */
+function sandboxedStartedIn(projectDir: string): typeof SHIPPED_HOST {
+  const telling = hostTelling({ projectDir });
+  return (given) => {
+    const host = telling(given);
+    return { ...host, launcher: { ...host.launcher, restrictionReading: () => SANDBOXED } };
+  };
+}
 /** A tab bound to lead whose run is an agent's, as the shipped host marks one. */
 const LEAD_AGENT = { TEAMRIG_SESSION: 'lead', CLAUDECODE: '1' };
 const SET = ['hook', 'guards', 'push-guard', 'exec-guard', 'route-allow', 'sandbox-writer'];
 const CALL = 'toolu_01';
 
-function payload(command: string, id: string | undefined): string {
+function payload(command: string, id: string | undefined, cwd: string = APP): string {
   return JSON.stringify({
     hook_event_name: 'PreToolUse',
     session_id: CLAUDE_SESSION,
     transcript_path: TRANSCRIPT,
-    cwd: APP,
+    cwd,
     tool_name: 'Bash',
     tool_input: { command, description: 'the model\'s words' },
     ...(id === undefined ? {} : { tool_use_id: id }),
   });
 }
 
-async function writer(kit: CliHarness, command: string, options: { readonly id?: string | undefined; readonly host?: typeof SHIPPED_HOST; readonly env?: Readonly<Record<string, string>> } = {}): Promise<CliResult> {
-  await kit.files.write(TRANSCRIPT, '{}\n');
-  return kit.run(SET, { stdin: payload(command, 'id' in options ? options.id : CALL), env: options.env ?? LEAD_AGENT, host: options.host ?? SANDBOXED_HOST });
+interface WriterOptions {
+  readonly id?: string | undefined;
+  readonly host?: typeof SHIPPED_HOST;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly probe?: PathProbe;
+  /** The folder the host says the call runs in; default the project. */
+  readonly cwd?: string;
+  readonly userHome?: string;
+  /** The files the run sees in place of the harness's own, such as one that races a write. */
+  readonly files?: MemoryFiles;
+}
+
+async function writer(kit: CliHarness, command: string, options: WriterOptions = {}): Promise<CliResult> {
+  await (options.files ?? kit.files).write(TRANSCRIPT, '{}\n');
+  return kit.run(SET, {
+    stdin: payload(command, 'id' in options ? options.id : CALL, options.cwd),
+    env: options.env ?? LEAD_AGENT,
+    host: options.host ?? SANDBOXED_HOST,
+    ...(options.probe === undefined ? {} : { probe: options.probe }),
+    ...(options.userHome === undefined ? {} : { userHome: options.userHome }),
+    ...(options.files === undefined ? {} : { files: options.files }),
+  });
 }
 
 function hookOutput(result: CliResult): JsonRecord | undefined {
@@ -117,7 +148,250 @@ describe('the sandbox writer (T6012 W1)', () => {
     assert.equal(rewrittenOf(await writer(kit, 'teamrig who', { host: SHIPPED_HOST })), undefined);
     assert.equal(await kit.files.read(join(TEAM_HOME, 'state', 'results', 'lead', `${CALL}.json`)), undefined);
   });
+});
 
+describe('the sandbox writer: team create (T6012 W2)', () => {
+  const WEB_CONFIG = join(KIT, 'teams', 'web', 'config.json');
+  const options = { probe: new FakePathProbe({ folders: [APP] }) } as const;
+
+  it('creates a sub-team under the team its lead leads, outside the sandbox, as the lead', async () => {
+    const kit = new CliHarness(TEAM);
+    const result = await writer(kit, 'teamrig team create web --sessions lead,ui --parent app', options);
+    assert.equal(decisionOf(result), 'allow', reasonOf(result));
+    const stored: unknown = JSON.parse((await kit.files.read(join(TEAM_HOME, 'state', 'results', 'lead', `${CALL}.json`))) ?? '{}');
+    assert.ok(isRecord(stored) && stored['code'] === 0, JSON.stringify(stored));
+    const config: unknown = JSON.parse((await kit.files.read(WEB_CONFIG)) ?? '{}');
+    assert.ok(isRecord(config) && isRecord(config['team']), 'the new team has a config');
+    assert.deepEqual(config['team'], { id: 'web', parent: 'app' });
+  });
+
+  it("refuses team create from a worker, and under a team its caller does not lead, writing no team", async () => {
+    const kit = new CliHarness(TEAM);
+    const worker = await writer(kit, 'teamrig team create web --sessions lead,ui --parent app', { ...options, env: { TEAMRIG_SESSION: 'alpha', CLAUDECODE: '1' } });
+    assert.equal(decisionOf(worker), 'deny');
+    assert.match(reasonOf(worker), /for a team's lead only/);
+    const elsewhere = await writer(kit, 'teamrig team create web --sessions lead,ui --parent other', options);
+    assert.equal(decisionOf(elsewhere), 'deny');
+    assert.match(reasonOf(elsewhere), /--parent other is not the team this session leads/);
+    assert.equal(await kit.files.read(WEB_CONFIG), undefined);
+  });
+});
+
+describe('the sandbox writer: hire and retire (T6012 W2, D2, D3)', () => {
+  /** A team whose lead hires by itself, with alpha holding a role. */
+  const HIRING_TEAM: JsonRecord = { ...TEAM, roles: { lead: 'lead', securityReviewer: 'alpha' }, hiring: { policy: 'lead' } };
+
+  /** What the writer's run of the call printed and how it ended, from the kept result. */
+  async function keptRun(kit: CliHarness): Promise<{ readonly code: unknown; readonly printed: string }> {
+    const stored: unknown = JSON.parse((await kit.files.read(join(TEAM_HOME, 'state', 'results', 'lead', `${CALL}.json`))) ?? '{}');
+    assert.ok(isRecord(stored), 'a result is kept');
+    const lines = [stored['stdout'], stored['stderr']].flatMap((each) => (Array.isArray(each) ? each.filter((line) => typeof line === 'string') : []));
+    return { code: stored['code'], printed: lines.join('\n') };
+  }
+
+  async function sessionsOf(kit: CliHarness): Promise<unknown> {
+    const config: unknown = JSON.parse((await kit.files.read(CONFIG_PATH)) ?? '{}');
+    return isRecord(config) ? config['sessions'] : undefined;
+  }
+
+  it('hires a session for the lead on its own host', async () => {
+    const kit = new CliHarness(HIRING_TEAM);
+    const result = await writer(kit, 'teamrig hire ui --scope "the UI" --reason "More work" --yes');
+    assert.equal(decisionOf(result), 'allow', reasonOf(result));
+    const run = await keptRun(kit);
+    assert.equal(run.code, 0, run.printed);
+    assert.deepEqual(await sessionsOf(kit), ['lead', 'alpha', 'bravo', 'ui']);
+  });
+
+  it("refuses a hire on a model the caller's host does not run, adding no session", async () => {
+    const kit = new CliHarness(HIRING_TEAM);
+    await writer(kit, 'teamrig hire ui --scope "the UI" --reason "More work" --model gpt-5 --yes');
+    const run = await keptRun(kit);
+    assert.notEqual(run.code, 0);
+    assert.match(run.printed, /--model gpt-5/);
+    assert.deepEqual(await sessionsOf(kit), ['lead', 'alpha', 'bravo']);
+  });
+
+  it('refuses the retire of a role holder, keeping it on the team (D3)', async () => {
+    const kit = new CliHarness(HIRING_TEAM);
+    await writer(kit, 'teamrig retire alpha --to bravo --reason "Done" --yes');
+    const run = await keptRun(kit);
+    assert.notEqual(run.code, 0);
+    assert.match(run.printed, /alpha holds roles\.securityReviewer/);
+    assert.deepEqual(await sessionsOf(kit), ['lead', 'alpha', 'bravo']);
+  });
+});
+
+describe('the sandbox writer: bootstrap (T6012 W2, D4)', () => {
+  const WEB = join(KIT, 'teams', 'web');
+  const WEB_CONFIG = join(WEB, 'config.json');
+  const FRESH = resolve('/', 'work', 'fresh');
+  const LOOSE = resolve('/', 'work', 'loose');
+  const HOME = resolve('/', 'work', 'home');
+  const folders = [APP, join(APP, '.git'), FRESH, LOOSE, HOME];
+  const options = { probe: new FakePathProbe({ folders }), env: { CLAUDECODE: '1' } } as const;
+  const CREATE = 'teamrig team create web --sessions lead,ui';
+  const MARKS = join(WEB, 'state', 'inbox-marks.jsonl');
+
+  /** A folder tied to no team: no team config, no pointer. */
+  const unbound = (): CliHarness => new CliHarness(null, null);
+
+  /** Files where another process creates team web, with the same sessions, once the hook has found it missing. */
+  class ConfigRace extends MemoryFiles {
+    private reads = 0;
+    private readonly config: string;
+    constructor(config: string) {
+      super({});
+      this.config = config;
+    }
+    override async read(path: string): Promise<string | undefined> {
+      if (path === WEB_CONFIG && (this.reads += 1) === 2) {
+        await super.write(WEB_CONFIG, this.config);
+      }
+      return super.read(path);
+    }
+  }
+
+  /** The config `team create web` writes, made in a harness of its own. */
+  async function webConfig(): Promise<string> {
+    const other = unbound();
+    await other.run(['team', 'create', 'web', '--sessions', 'lead,ui'], { probe: options.probe });
+    return (await other.files.read(WEB_CONFIG)) ?? '';
+  }
+
+  it('creates a new team from a tab bound to none, binds the tab as its lead and rewrites the call to read the result', async () => {
+    const kit = unbound();
+    const result = await writer(kit, CREATE, options);
+    assert.equal(decisionOf(result), 'allow', reasonOf(result));
+    assert.deepEqual(rewrittenOf(result), { command: `teamrig result ${CALL} --session lead`, description: "the model's words" });
+    const config: unknown = JSON.parse((await kit.files.read(join(WEB, 'config.json'))) ?? '{}');
+    assert.ok(isRecord(config) && isRecord(config['team']), 'the new team has a config');
+    const stored: unknown = JSON.parse((await kit.files.read(join(WEB, 'state', 'results', 'lead', `${CALL}.json`))) ?? '{}');
+    assert.ok(isRecord(stored) && stored['code'] === 0, JSON.stringify(stored));
+    assert.match((await kit.files.read(POINTER)) ?? '', /"web"/, 'the folder points at the new team');
+  });
+
+  it('reads a repeat of the same call back from its kept result, running team create once', async () => {
+    const kit = unbound();
+    await writer(kit, CREATE, options);
+    const resultFile = join(WEB, 'state', 'results', 'lead', `${CALL}.json`);
+    const first = await kit.files.read(resultFile);
+    await kit.files.remove(POINTER);
+    const again = await writer(kit, CREATE, options);
+    assert.equal(decisionOf(again), 'allow', reasonOf(again));
+    assert.equal(rewrittenOf(again)?.['command'], `teamrig result ${CALL} --session lead`);
+    assert.equal(await kit.files.read(resultFile), first, 'the kept result is the first run, not a second');
+  });
+
+  it('refuses team create of a team that already exists, binding nothing', async () => {
+    const kit = unbound();
+    await kit.run(['team', 'create', 'web', '--sessions', 'lead,ui'], { probe: options.probe });
+    await kit.files.remove(POINTER);
+    const result = await writer(kit, CREATE, { ...options, id: 'toolu_02' });
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /already exists/);
+    assert.equal(await kit.files.read(join(WEB, 'state', 'results', 'lead', 'toolu_02.json')), undefined);
+  });
+
+  it('refuses any other teamrig line from a tab bound to no team', async () => {
+    const result = await writer(unbound(), 'teamrig who', options);
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /bound to no team/);
+  });
+
+  it('refuses a dry run with what it printed, making and binding no team', async () => {
+    const kit = unbound();
+    const result = await writer(kit, `${CREATE} --dry-run`, options);
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /bound this tab to no team\. It printed:\n./);
+    assert.equal(await kit.files.read(join(WEB, 'config.json')), undefined);
+  });
+
+  it('leaves a line that runs no teamrig alone', async () => {
+    assert.equal(hookOutput(await writer(unbound(), 'ls', options)), undefined);
+  });
+
+  it('refuses a team another process made between the check and the run, binding nothing (N2)', async () => {
+    const files = new ConfigRace(await webConfig());
+    const result = await writer(unbound(), CREATE, { ...options, files });
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /already exists at .*--new creates a team only where none is/);
+    assert.equal(await files.read(MARKS), undefined, 'the tab is bound to no lead');
+    assert.equal(await files.read(join(WEB, 'state', 'results', 'lead', `${CALL}.json`)), undefined);
+  });
+
+  it('refuses a tab bound to a worker of another team in an untied folder, writing no config, pointer or mark (N1)', async () => {
+    const kit = new CliHarness(TEAM);
+    await kit.run(['inbox', 'read', '--session', 'alpha'], { env: { CLAUDE_CODE_SESSION_ID: CLAUDE_SESSION } });
+    await kit.files.remove(POINTER);
+    const result = await writer(kit, CREATE, options);
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /already bound to app\/alpha/);
+    assert.deepEqual(
+      [await kit.files.read(WEB_CONFIG), await kit.files.read(POINTER), await kit.files.read(MARKS)],
+      [undefined, undefined, undefined],
+    );
+  });
+
+  it('refuses a tab already the lead of a team it made, so it never makes a second (N1)', async () => {
+    const kit = unbound();
+    await writer(kit, CREATE, options);
+    await kit.files.remove(POINTER);
+    const result = await writer(kit, 'teamrig team create shop --sessions lead,api', { ...options, id: 'toolu_02' });
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /already bound to web\/lead/);
+    assert.equal(await kit.files.read(join(KIT, 'teams', 'shop', 'config.json')), undefined);
+  });
+
+  it('refuses while a team config that does not read could hold the binding, making no team (N1)', async () => {
+    const kit = unbound();
+    await kit.files.write(join(KIT, 'teams', 'old', 'config.json'), '{ not json');
+    const result = await writer(kit, CREATE, options);
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /maybe team old, whose config does not read/);
+    assert.equal(await kit.files.read(WEB_CONFIG), undefined);
+  });
+
+  it('refuses a --lead whose session name another team holds, binding nothing (D4)', async () => {
+    const kit = unbound();
+    // web's x-boss and web-x's boss share the machine-wide session name web-x-boss.
+    await kit.run(['team', 'create', 'web-x', '--sessions', 'boss,api', '--lead', 'boss', '--project', FRESH], { probe: options.probe });
+    const result = await writer(kit, 'teamrig team create web --sessions ui --lead x-boss', options);
+    assert.equal(decisionOf(result), 'deny');
+    assert.match(reasonOf(result), /already used by web-x\/boss/);
+    assert.deepEqual([await kit.files.read(WEB_CONFIG), await kit.files.read(MARKS)], [undefined, undefined]);
+  });
+
+  it("ties the folder the call runs in, not the host's project folder (N3)", async () => {
+    const kit = unbound();
+    const result = await writer(kit, CREATE, { ...options, host: sandboxedStartedIn(FRESH) });
+    assert.equal(decisionOf(result), 'allow', reasonOf(result));
+    assert.match((await kit.files.read(POINTER)) ?? '', /"web"/);
+    assert.equal(await kit.files.read(join(FRESH, '.teamrig.json')), undefined);
+  });
+
+  it('takes an empty folder that is no git repository (N3)', async () => {
+    const kit = unbound();
+    const result = await writer(kit, CREATE, { ...options, cwd: FRESH });
+    assert.equal(decisionOf(result), 'allow', reasonOf(result));
+    assert.match((await kit.files.read(join(FRESH, '.teamrig.json'))) ?? '', /"web"/);
+  });
+
+  for (const [what, cwd, why] of [
+    ['the user home', HOME, /the user home, a folder above it or a drive root/],
+    ['a folder above the user home', resolve('/', 'work'), /the user home, a folder above it or a drive root/],
+    ['a drive root', resolve('/'), /the user home, a folder above it or a drive root/],
+    ['a folder that is neither a git top folder nor empty', LOOSE, /neither a git repository's top folder nor an empty folder/],
+  ] as const) {
+    it(`refuses ${what} before anything runs, making no team (N3)`, async () => {
+      const kit = unbound();
+      await kit.files.write(join(LOOSE, 'notes.txt'), 'kept\n');
+      const result = await writer(kit, CREATE, { ...options, cwd, userHome: HOME });
+      assert.equal(decisionOf(result), 'deny');
+      assert.match(reasonOf(result), why);
+      assert.equal(await kit.files.read(WEB_CONFIG), undefined);
+    });
+  }
 });
 
 describe('resultLine', () => {

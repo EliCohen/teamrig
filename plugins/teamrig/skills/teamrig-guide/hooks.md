@@ -18,12 +18,12 @@ When the team's `hosts` does not list the host a hook line names (a team made af
 | `PreToolUse` on `Bash` and `PowerShell` | `hook db-write-guard` | Refuses a line that writes to a database by hand (a built-in SQL client, a database program or Node client module the team names, a data script the team names run with its apply flag), naming the counts or preview to show the owner first, unless `dbWriteGuard.writes` is `allow` ([the db-write guard](#before-a-shell-command-the-db-write-guard)) |
 | `PostToolUse` on `Bash`, `PowerShell`, `Read` and `Grep` | `hook secret-redact` | Replaces each secret a call's result holds before Claude and the transcript see it, and tells the session which kinds it held and the task it filed to rotate each ([the secret redactor](#after-a-tool-call-the-secret-redactor)) |
 | `PreToolUse` on `Bash` and `PowerShell` | `hook exec-guard` | Refuses a privileged command's review run as another session or the owner, any `exec` call through a client that is no install of the plugin, or one changed after its build, every `owner note` or `owner next`, which act as the owner, a settings writer's `--yes` write, which changes a permission, every `hook` command, which takes its tab from its stdin, a bound tab's `start` or `inbox read` as another session, a line that changes `$CLAUDECODE`, a shell fed its commands from a pipe, a raw `gh` write on one of the team's repositories, and a raw read on one of their owners ([the exec guard](#before-a-shell-command-the-exec-guard)) |
-| `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook pass-record-guard` | Refuses a session's own write of a tree's pass record, the proof that lets a push or a merge skip the checks the tree passed ([the pass-record guard](#before-a-write-or-a-shell-command-the-pass-record-guard)) |
+| `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook pass-record-guard` | Refuses a session's own write of a tree's pass record, the proof that lets a push or a merge skip the checks the tree passed ([the pass-record guard](#before-a-write-or-a-shell-command-the-pass-record-guard)), and a file tool's write of the delivery queue's own files ([the delivery guard](#before-a-file-write-the-delivery-guard)) |
 | `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook install-guard` | Refuses a session's own write of teamrig's install in the kit home or a host's hook files, which every guard runs from ([the install guard](#before-a-write-or-a-shell-command-the-install-guard)) |
 | `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook service-role-guard` | Refuses a session's `teamrig roles grant` or `revoke` (the owner runs it from their own terminal), and refuses a session's own write of `serviceRoles` in the team config ([the service-role guard](#before-a-write-or-a-shell-command-the-service-role-guard)) |
 | `PreToolUse` on `Bash` and `PowerShell` | `hook readonly-allow` | With `readonlyShell.enabled`, lets a line whose every command provably only reads run without a permission prompt ([the read-only allow](#before-a-shell-command-the-read-only-allow)) |
 | `PreToolUse` on `Bash` | `hook route-allow` | With `prompts.hookAsks: refuse` (the default) and `prompts.routeAllow` on, lets a line that runs one of the session's own jobs (`teamrig merge`, `deploy`, `exec request`, `worktree remove`, `pr approve` or `pr merge` at the head your leader approved, a teamrig command that only reads, a `git commit` with its hooks), alone or piped into one read-only filter, run with no permission check, once every teamrig guard passed it ([No teamrig hook asks a person](#no-teamrig-hook-asks-a-person)); with `prompts.routeAllow` on, whatever asks say, lets a service role's holder run the role's `teamrig issue close` or `issue migrate --yes` from its own tab, up to a daily cap, or a queued ship or merge of its own task branch with the team's ship tool ([the service-role allow](#before-a-shell-command-the-service-role-allow)) |
-| `PreToolUse` on `Bash` and `PowerShell` | `hook sandbox-writer` | In a set only, after every other hook of the set answered and none refused: on a host that runs a rewritten call, for a session whose sandbox is `read-only` or `workspace-write`, runs the model's one plain `teamrig` line (a register or inbox command, its caller's own `--session` only) outside the sandbox as the session the hook proved, keeps what it printed under the call's id, and rewrites the call to `teamrig result <id>`, which only reads it; any other `teamrig` line, or a call with no id, is refused, and a line that runs no `teamrig` passes |
+| `PreToolUse` on `Bash` and `PowerShell` | `hook sandbox-writer` | In a set only, after every other hook of the set answered and none refused: on a host that runs a rewritten call, for a session whose sandbox is `read-only` or `workspace-write`, runs the model's one plain `teamrig` line (a register or inbox command, its caller's own `--session` only; for a lead also `team create` of a sub-team under its own team, `hire` and `retire`) outside the sandbox as the session the hook proved, keeps what it printed under the call's id, and rewrites the call to `teamrig result <id>`, which only reads it; in a tab bound to no team it takes only `team create <new team>` with no `--parent`, `--project`, `--session` or `--team`, and binds the tab as the new team's lead once the team is made; any other `teamrig` line, or a call with no id, is refused, and a line that runs no `teamrig` passes |
 | `PreToolUse` on `AskUserQuestion` and `Bash` | `hook picker-guard` | With `pickerGuard.enabled` (on unless a team sets it false), refuses the question picker to every session and helper, to the lead in and outside the owner's daily meeting, to a sub-team's lead, and to a session in its own meeting with the owner, with the reason to decide it if it is the session's own, else record it on its task and go on, and a session's Bash `cd` compound Claude Code would hold on a permission prompt, quoting its form to rerun, or saying to drop the `cd` when it has none ([the picker guard](#before-a-question-the-picker-guard)) |
 | `PermissionRequest` | `hook prompt-refuse` | With `prompts.hookAsks: refuse` (the default), answers each permission prompt Claude Code is about to raise but the question picker's and plan mode's exit, per case: a line that runs a sanctioned route or provably only reads runs, a line with a rerun form is refused quoting it, anything else is refused with the reason to record the step for the owner and go on, and a teamrig command's refusal also names the route form or synced allow rule it takes ([No teamrig hook asks a person](#no-teamrig-hook-asks-a-person)) |
 | `PreToolUse` on `SendMessage` | `hook cold-send` | Holds once a message that would wake an idle session cold; with `open.idle.mode` on, turns a message to a session teamrig closed into its urgent line; during the daily meeting, holds every message to the lead but a CRITICAL one, and during a booked or on-the-spot meeting every message to the session met |
@@ -332,7 +332,8 @@ the guard cannot read (`--script-shell=node`, or a variable) is refused as a dou
   "Force-pushing, mirroring or deleting a protected branch (main, master) is refused: it can overwrite other
   sessions' commits. Push your own branch, or use --force-with-lease if you truly mean it."
 - **Refuses, in doubt**: when it cannot read part of the line (an unclosed quote, a branch or alias only known when
-  the line runs, a push held in quoted text such as `x='$(git push)'`, which bash runs if `${x@P}` or `$((x))`
+  the line runs, a branch, push target or config read in a folder off this host's drives, such as `//host/share`,
+  where the guard runs no git, a push held in quoted text such as `x='$(git push)'`, which bash runs if `${x@P}` or `$((x))`
   reads it again, in any word, though not quoted backticks that never close, which run nothing; other quoted text
   it cannot read counts only where bash may read it again: an assignment, a builtin's argument, a word a redirection
   other than to `/dev/null`, a pipe into `tee` or an in-place edit (`sed -i`) writes for a later line, never a plain
@@ -582,7 +583,7 @@ nested shells, `cd`, pipes and substitutions) and refuses a call that would prin
   (`grep -c`, `wc -l`, a Grep count) still passes.
 - **the whole environment**: `env`, `printenv`, `export -p`, `declare -x`, cmd's `set`, `Get-ChildItem Env:`,
   `[Environment]::GetEnvironmentVariables()`, `/proc/<pid>/environ`, and inline code that prints `process.env` or
-  `os.environ`.
+  `os.environ`. An `env` that runs a program is that run, a shell handed a script file too (`env -u FOO sh run`).
 - **a secret variable's value**: `echo $GITHUB_TOKEN`, `printenv NPM_TOKEN`, a bare `$env:GH_TOKEN`,
   `[Environment]::GetEnvironmentVariable("X")`, `[Console]::WriteLine($env:X)` (even in an assignment), a call that
   passes one on into what it prints (`[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:X))`,
@@ -605,7 +606,10 @@ a session that only captures a key (`T=$(gh auth token)`) holds it all the same:
 tokens under (`teamrig-gh-<owner>`, `teamrig-ship-gh`), or asks teamrig's own git credential helper for a key
 (`git-credential get`, however teamrig is launched; a `git config` line that only names the helper passes). Without this any session could read every key its user saved,
 so a key kept for one tool drew no line between sessions; teamrig's own commands still read theirs, in their own
-process. A line that only mentions one of these words is refused as well (`grep -rn teamrig-gh- src`): search with the
+process. The script file such a line starts is read for the same words too (`node x.js`, `bash x.sh`,
+`pwsh -File x.ps1`, a script run as its program): only that entry file, not what it imports or sources, up to 1 MB,
+and only on this host's drives, never a share or device path, which the guard does not open before the line may run.
+A tripwire, not a boundary: a file it cannot read holds no finding. A line that only mentions one of these words is refused as well (`grep -rn teamrig-gh- src`): search with the
 Grep tool instead, which runs no shell. `secretGuard.secretReads` settles it; no `!pattern` lets one through. The
 reason: "teamrig secret guard: this call reads a saved credential out of the host's credential store (gh auth token),
 printed or not. A session never reads the store: each tool's key stays with the tool that reads it (teamrig's own
@@ -951,6 +955,23 @@ or route around it: the lead takes the change." For a hook file the writer is `t
 It has no setting and reads no team config, so a missing or broken config keeps it on. Like the pass-record guard it
 reads only the call: a script the session writes and starts still reaches the files, as sessions and the owner share
 one account.
+
+## Before a file write: the delivery guard
+
+The delivery queue runs and learns from its own files: the parked and detached runs under `<delivery dir>/detached/`,
+the ledger (`<delivery dir>/ledger.jsonl`), the host lock with its line and the files named after it, and the
+pipeline freezes beside it. Only the teamrig CLI writes them. The same hook, `hook pass-record-guard`, refuses a
+Write, Edit, MultiEdit or NotebookEdit call whose file is one of them, a relative path read from the call's folder and
+any spelling of the path (slashes, `.` and `..`, case). The reason: "teamrig delivery guard: this Write writes
+<path>, a file of the delivery queue. Only the teamrig CLI writes the queue's files (its parked and detached runs,
+the host lock and its line, the ledger, the pipeline freezes): the queue runs and learns from what they say. Use the
+commands that keep them (`teamrig queue`, `teamrig withdraw`, `teamrig pipeline`), and read a file with the Read
+tool. Do not retry this or route around it: a file that looks wrong goes to the lead." The hand-written `ledger.md`
+stays open, as do the Read and Grep tools. It reads only file tools' calls, so a shell call opens no team config.
+
+As the guard reads only the call, the queue checks again where it runs: before a parked step waits for its turn,
+`teamrig queue` puts its command through the same shell guards a typed line meets, bound to no session, and refuses
+the step on any refusal (see [teamrig queue](commands.md#teamrig-queue)).
 
 ## Before a write or a shell command: the service-role guard
 

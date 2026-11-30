@@ -45,9 +45,21 @@ describe('every workflow', () => {
     }
   });
 
-  it('writes pull requests only from release.yml, to open the release pull request, and auto-merge.yml, to switch auto-merge on, once each', () => {
+  it('gives a job token pull request writes only in auto-merge.yml, to switch auto-merge on; release.yml writes with the App token', () => {
     for (const [name, text] of workflows) {
-      assert.equal(text.match(/pull-requests: write/g)?.length ?? 0, name === 'release.yml' || name === 'auto-merge.yml' ? 1 : 0, name);
+      assert.equal(text.match(/pull-requests: write/g)?.length ?? 0, name === 'auto-merge.yml' ? 1 : 0, name);
+    }
+  });
+
+  it("mints the teamrig-release App's token, which may skip main's review, only in release-merge.yml, to merge the release pull request", () => {
+    for (const [name, text] of workflows) {
+      assert.equal(text.includes('secrets.RELEASE_APP_KEY'), name === 'release-merge.yml', name);
+    }
+  });
+
+  it("mints the teamrig-release-pr App's token, on no bypass list, only in release.yml, where release-please writes the release pull request (T5390)", () => {
+    for (const [name, text] of workflows) {
+      assert.equal(text.includes('secrets.RELEASE_PR_APP_KEY'), name === 'release.yml', name);
     }
   });
 });

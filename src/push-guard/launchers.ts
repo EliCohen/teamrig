@@ -51,6 +51,18 @@ export interface ScriptLaunch extends Surroundings {
   readonly sameShell: boolean;
 }
 
+/**
+ * A script file a shell runs (`bash x.sh`, `pwsh -File x.ps1`, `pwsh x.ps1`): the guards that follow a line read it as
+ * starting nothing they can follow, and the secret guard reads the file for the credentials it reads (T3038).
+ */
+export interface FileLaunch extends Surroundings {
+  readonly kind: 'file';
+  readonly file: ShellWord;
+  readonly dialect: ShellDialect;
+  /** The command from the shell's word on: that, not a wrapper before it (`env -u X sh run`), is what the line starts (T1302). */
+  readonly command: readonly ShellWord[];
+}
+
 /** A command whose program or script cannot be read from the command line. */
 export interface OpaqueLaunch {
   readonly kind: 'opaque';
@@ -67,8 +79,8 @@ export interface OpaqueLaunch {
   readonly stdinScript?: true;
 }
 
-/** What one simple command starts: nothing (a keyword line, an expression, a script file), a program, a script, or something unreadable. */
-export type Launch = { readonly kind: 'nothing' } | ProgramLaunch | ScriptLaunch | OpaqueLaunch;
+/** What one simple command starts: nothing (a keyword line, an expression), a script file, a program, a script, or something unreadable. */
+export type Launch = { readonly kind: 'nothing' } | FileLaunch | ProgramLaunch | ScriptLaunch | OpaqueLaunch;
 
 /** How a wrapper such as `env`, `sudo` or `timeout` reads its options before the program it runs. */
 interface WrapperSpec {
@@ -485,10 +497,10 @@ class LaunchReader {
       return this.wrapper(name, wrapper, args);
     }
     if (POSIX_SHELLS.has(name)) {
-      return this.posixShell(args);
+      return this.posixShell(head, args);
     }
     if (POWERSHELLS.has(name)) {
-      return this.powerShell(name, args);
+      return this.powerShell(name, head, args);
     }
     if (name === 'cmd') {
       return this.cmd(args);
@@ -642,6 +654,10 @@ class LaunchReader {
     return { kind: 'script', script, dialect, sameShell, env: this.env, chdirs: this.chdirs, runner: this.runner, captured: this.captured };
   }
 
+  private file(file: ShellWord, dialect: ShellDialect, command: readonly ShellWord[]): FileLaunch {
+    return { kind: 'file', file, dialect, command, env: this.env, chdirs: this.chdirs, runner: this.runner, captured: this.captured };
+  }
+
   /**
    * A shell that reads its commands from stdin runs the heredoc or here-string the line gives it, in a shell
    * of its own. Without one, or under `xargs`, which feeds stdin to the arguments, the commands are unknown.
@@ -768,7 +784,7 @@ class LaunchReader {
   }
 
   /** `sh`, `bash`, `zsh`, ...: `-c` runs the first operand as a script; with no operand, or `-s`, they read stdin; otherwise they run a script file. */
-  private posixShell(args: readonly ShellWord[]): Step {
+  private posixShell(head: ShellWord, args: readonly ShellWord[]): Step {
     let command = false;
     let stdin = false;
     let index = 0;
@@ -797,7 +813,7 @@ class LaunchReader {
       }
       return operand === undefined ? NOTHING : this.script(operand, 'bash', false);
     }
-    return operand === undefined || stdin ? this.fromStdin('bash') : NOTHING;
+    return operand === undefined || stdin ? this.fromStdin('bash') : this.file(operand, 'bash', [head, ...args]);
   }
 
   /**
@@ -805,7 +821,8 @@ class LaunchReader {
    * `-File` a script file; a first operand is a command for Windows PowerShell and a file for pwsh. Options
    * may be abbreviated and start with `-`, `--` or `/`.
    */
-  private powerShell(name: string, args: readonly ShellWord[]): Step {
+  private powerShell(name: string, head: ShellWord, args: readonly ShellWord[]): Step {
+    const command = [head, ...args];
     for (let index = 0; index < args.length; index += 1) {
       const word = args[index] ?? staticWord('');
       if (word.text === '-') {
@@ -813,7 +830,7 @@ class LaunchReader {
       }
       const option = powerShellOption(word.text);
       if (option === undefined) {
-        return name === 'powershell' ? this.script(joinWords(args.slice(index), false), 'powershell', false) : NOTHING;
+        return name === 'powershell' ? this.script(joinWords(args.slice(index), false), 'powershell', false) : this.file(word, 'powershell', command);
       }
       const value = args[index + 1];
       switch (option) {
@@ -824,7 +841,7 @@ class LaunchReader {
         case 'encoded':
           return value === undefined ? NOTHING : this.encoded(value);
         case 'file':
-          return value?.text === '-' ? this.fromStdin('powershell') : NOTHING;
+          return value?.text === '-' ? this.fromStdin('powershell') : value === undefined ? NOTHING : this.file(value, 'powershell', command);
         case 'chdir':
           if (value !== undefined) {
             this.chdirs.push(value);

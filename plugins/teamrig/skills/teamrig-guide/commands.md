@@ -74,7 +74,8 @@ Flags:
   counts as `focus.defaultClass`.
 - `--level feature`: makes the task a feature, the whole its parts make: its parts are the tasks it is planned after
   (`--after`). A feature is no work of its own: it is never next work nor `STALE` for itself, and is ready to close
-  once its parts are done or dropped. Its `list` row says `feature`.
+  once its parts are done or dropped. Its `list` and `show` row names it by its label: your user file's
+  `levels.names`, else the team's (`Feature` by default, `Epic` under `jira`); the stored level stays `feature`.
 - `--team <team>`: asks another team of your tree for the work: the task lands in that team's register from you,
   owned by `--owner` (a session of that team, by id or name) or else that team's lead. The owner gets an inbox line
   and the team's lead, when it is not the owner, a copy. A team of a separate tree is refused. Its one `--source`
@@ -1340,6 +1341,15 @@ call's exit code. In a sandbox that cannot write the team's files, the guard hoo
 them (`add`, `set`, `inbox add` and the like) itself, as your session, and turns your call into
 `teamrig result <id>`, so you read the run's output as if your own call had printed it. You never need to type it.
 
+A lead's session may also set up its team this way: `team create` of a sub-team under its own team (`--parent`
+names its own team, and `--project` is not taken), `hire` (no `--approved-by` or `--burst`: under `hiring.policy`
+owner the owner approves the hire outside the sandbox) and `retire`. In a tab that is no session of any team yet,
+the only line taken is `teamrig team create <new team>`, with no `--parent`, `--project`, `--session` or `--team`;
+once the new team is made, the tab becomes its lead. The team is tied to the folder the call runs in, which must be a
+git repository's top folder or an empty folder, never your home folder, a folder above it or a drive root. A tab
+already bound to a session of any team, a team that already exists (or is made by another process meanwhile), or a
+dry run, binds nothing.
+
 Refusals: a word that is not a tool-call id (letters, digits, `_` and `-`); a result that never ran, ran for another
 session, or is over 24 hours old (`REFUSED no result <id> for <session>`).
 
@@ -1518,9 +1528,10 @@ Flags:
   issue one label (`open` `status:open` while no one scheduled or took it, `status:claimed` once it has a due date
   or an assignee, `in-progress` `status:in progress`, `waiting` `status:waiting`, `verifying` `status:in review`)
   and any other `status:` label comes off; a goal, a task planned after its parts, shows none, as its parts' issues
-  carry theirs, and so does a design issue (labelled `design`: talk, not work to take until agreed), which is also
-  assigned to no one; a done task closes it as completed, a
-  dropped one as not planned. It plans against the issues as GitHub lists them now, so a label someone changed by
+  carry theirs, and so does a design issue (labelled `design`: talk, not work to take until agreed), which is
+  assigned to every login of `[github.designAssignees]` while it is open and no one is assigned (one write; none
+  by default, and an assignee a person set stays); a done task closes it as completed, a
+  dropped one as not planned. It plans against the issues as the host lists them now, so a label someone changed by
   hand is set back and a run that stopped half way is planned again whole. It never reopens an issue a person
   closed: a `KEPT` line names it, an `UNLISTED` line an active task's issue that is not open on GitHub, and a `PULL`
   line a task on an open pull request, which the push leaves as it is. A run
@@ -1604,7 +1615,7 @@ STOP no session of the team ran for 10 minutes; the next one starts the watch ag
 
 Its old name, gh migrate, is refused with this one (exit 64).
 Moves the team's tasks to GitHub issues once, from a row file you write: JSON lines, one row per task. An issue row
-is `{"id", "decision": "issue", "repo", "type": "bug"|"task", "priority": "p1"-"p3", "title", "body"}`, with the
+is `{"id", "decision": "issue", "repo", "type": "bug"|"task"|"design", "priority": "p1"-"p3", "title", "body"}`, with the
 task's public wording, since an issue is open to anyone who can read the repository: a task about a security hole
 stays local until its fix is released ([security skill](../security/SKILL.md#a-security-hole)); a local row is `{"id",
 "decision": "local", "reason"}` and keeps the task off GitHub. A bad line, one that looks like it holds a secret,
@@ -1624,7 +1635,10 @@ With `--yes` it opens each issue in row order through `gh api` (one issue, its t
 work then the priority), with the token saved for the repository's owner as `teamrig-gh-<owner>`, else the `gh auth
 login` account (an `ACCESS` line per owner says which; a saved token the store cannot read stops the run, never the
 `gh` login in its place), then sets the task's ref to `gh:<owner>/<name>#<number>` as an `update --ref` by you would, so `teamrig gh
-sync` adds no second task for it. Each opened issue gives an `OPENED` line and the run ends with `DONE`. The first
+sync` adds no second task for it. Each opened issue gives an `OPENED` line and the run ends with `DONE`. A `design`
+row opens a design issue (labelled `design`, then its priority), which is then assigned to the design assignees
+(as `issue push` names them) that may be assigned there: an `ASSIGNED` line, or an `UNASSIGNED` line for a login that
+may not be or an assign that failed, which stops nothing, as the status push assigns it later. The first
 failure stops the run: `FAILED` when gh failed (a stopped gh or one that printed no number may still have opened
 the issue: look before a rerun), `REFUSED` when the register refused the ref (the issue is open: the line gives the
 `teamrig update` that sets it), then `STOPPED`. A rerun skips each task already holding its issue.
@@ -1655,6 +1669,46 @@ NO ROW 1 live task(s) no row names: T44
 PREVIEW nothing was written; teamrig issue migrate <file> --yes opens the issues and sets each task's ref
 ```
 
+### teamrig issue read
+
+Reads one issue or change request of the team's repositories whole, named as `owner/name#number`, and marks it read
+for your session. Every write on a thread (`teamrig issue reply`, `edit`, `close`, `reopen`, `label` and `assign`)
+first checks it is still as your session last read it here, so no write lands over a comment, a push, a review, an
+edit or a label you have not seen: a thread your session never read, or one anyone else changed since, is refused,
+writing nothing, with a `REFUSED` line naming each change. Read it again, look at what changed, then write. Your
+session's own writes keep the mark, so a reply after your label goes through. A thread the host cannot show stops the
+write with a `FAILED` line instead, as a later try may pass; so does a tracker that cannot read a thread whole yet
+(its connector's page says whether it can).
+
+It prints the thread's kind, state and title, its labels, assignees, comment count and body length, and for a change
+request its head, base, commits, reviews and review comments; then what changed since your last read, and the
+`teamrig issue show` line that shows its words. It reads with the same access as the writes. Exit 1 when the host has
+no such thread, it could not be read or the tracker cannot read a thread whole (nothing is marked), 2 when refused,
+else 0.
+
+Flags:
+
+- `--session <id|name>`: the caller, a session of the team.
+
+Example:
+
+```sh
+teamrig issue read acme/web#7
+```
+
+Output:
+
+```text
+ACCESS acme: read with the token saved as teamrig-gh-acme
+READ acme/web#7: issue, open, "Fix the login page"
+  labels: bug, status:in progress
+  assignees: octocat
+  comments: 3; body: 412 characters
+  its words: teamrig issue show acme/web#7
+  since your last read: comments 2 -> 3
+MARKED acme/web#7: your writes on it go while it stays as read here
+```
+
 ### teamrig issue reply
 
 A maintainer's reply on an issue or pull request of the team's repositories, named as `owner/name#number`, that
@@ -1663,8 +1717,9 @@ issue still `status:open`, unassigned, with its pull request unlinked, is the ca
 session posts a comment; `teamrig issue close --comment` posts one as it closes. A security hole is never its
 subject: that goes only to private reporting ([security skill](../security/SKILL.md#a-security-hole)).
 
-It reads first and, on a refusal, writes nothing: the thread, the `--pr` (an open pull request of the same
-repository) and each `--assign` login. Then, in this order:
+It reads first and, on a refusal, writes nothing: the thread and the `--pr` (an open pull request of the same
+repository), each as your session last read it (`teamrig issue read`), and each `--assign` login. Then, in this
+order:
 
 1. `--status` sets the task holding the issue, through `teamrig set` with its own gates (`--note`, `--evidence`,
    `--skill`, `--followups`, `--waits` and `--proof` go to it); a status may be given as the label shows it, such as
@@ -1685,7 +1740,8 @@ request shows no status of its own: a reply on one takes no `--status` or `--pr`
 GitHub is the only host so far: the repository must be in `github.repos`, and every write goes through `gh api` with
 the token saved for the owner as `teamrig-gh-<owner>`, never the `gh auth login` account (an `ACCESS` line names
 it). The token needs Issues and Pull requests: Read and write. It refuses, writing nothing, a caller not on the
-team, a target that is not `owner/name#number`, a repository not in `github.repos`, and a text (the body file, the
+team, a target that is not `owner/name#number`, a repository not in `github.repos`, a thread your session has not
+read or that changed since (`teamrig issue read` it again), and a text (the body file, the
 follow-up's title and body) that is empty, past 65,536 characters, looks like it holds a secret, holds private data
 (a path inside a home folder, an e-mail address, an IPv4 address or an internal host name: the refusal names the
 shape, never the text), or names a task id (`T12`: ids are the team's own, so link issues by `#number`). The text
@@ -1728,8 +1784,8 @@ COMMENTED acme/web#7
 ### teamrig issue edit
 
 Replaces the body (the description) of one issue or pull request of the team's repositories with the text of a file,
-with the same access and checks as `teamrig issue reply`: the text is refused, changing nothing, when it is empty,
-past 65,536 characters, looks like it holds a secret, holds private data or names a task id. The title, state,
+with the same access and checks as `teamrig issue reply`, the thread as your session read it among them: the text is
+refused, changing nothing, when it is empty, past 65,536 characters, looks like it holds a secret, holds private data or names a task id. The title, state,
 labels and assignees stay, and GitHub keeps the old body in the issue's edit history. The text comes from a file, as
 a full description runs to many lines a shell argument would mangle; a byte-order mark at its start is dropped, and a
 relative path is read from the working folder. A file the secret guard keeps (`secretGuard.paths`, such as `.env` or
@@ -1757,8 +1813,8 @@ EDITED acme/web#7: its body is now 1832 characters
 ### teamrig issue close
 
 Closes one issue or change request of the team's repositories (a change request closes unmerged), first posting
-`--comment` when given, with the same access and checks as `teamrig issue reply`. When the comment fails nothing
-is closed. When the close fails after the comment was posted, the `FAILED` line says the comment is posted: rerun
+`--comment` when given, with the same access and checks as `teamrig issue reply`, the thread as your session read it
+among them. When the comment fails nothing is closed. When the close fails after the comment was posted, the `FAILED` line says the comment is posted: rerun
 `teamrig issue close` without `--comment`. Exit 1 when it failed, 2 when refused, else 0.
 
 Flags:
@@ -1788,7 +1844,7 @@ CLOSED acme/web#12
 ### teamrig issue reopen
 
 Reopens one closed issue or change request of the team's repositories, first posting `--comment` when given, with
-the same access and checks as `teamrig issue close`. Reopening a change request makes the host read its branch
+the same access and checks as `teamrig issue close`, the thread as your session read it among them. Reopening a change request makes the host read its branch
 again, which refreshes a head it shows stale; close it, then reopen it. When the comment fails nothing is reopened;
 when the reopen fails after the comment was posted, the `FAILED` line says so: rerun without `--comment`. A tracker
 that cannot reopen (a connector built before plugin API 0.4.0, or one whose host has no reopen) is refused, writing
@@ -1816,7 +1872,7 @@ REOPENED acme/web#12
 ### teamrig issue label
 
 Adds labels to and takes labels off one issue or change request of the team's repositories, with the same access as
-`teamrig issue reply`. `--add` and `--remove` are comma-separated lists; give at least one, and no label in both.
+`teamrig issue reply`, on a thread as your session read it (`teamrig issue read`). `--add` and `--remove` are comma-separated lists; give at least one, and no label in both.
 Each label to add must already be one of the repository's, read before any change, so a typo never makes a new
 label: make it on the host first. Three kinds are made where the repository lacks them, each with a `MADE` line:
 `design`, the label of a design issue (talk about how something should work, not work to take until agreed); a
@@ -2020,7 +2076,7 @@ OPENED acme/web#31: Login fails after a password reset
 ### teamrig issue assign
 
 Gives one issue or change request of the team's repositories to its takers, with the same access as `teamrig issue
-reply`: use it once someone says they take the item, such as a commenter asking for it. `--add` and `--remove` are
+reply`, on a thread as your session read it (`teamrig issue read`): use it once someone says they take the item, such as a commenter asking for it. `--add` and `--remove` are
 comma-separated lists of the tracker's logins (a leading `@` is dropped); give at least one, no login in both, and at most 3
 logins in all. Before any change it reads the item's labels and each login to add: an add to a design issue (one
 labelled `design`, talk not yet agreed) is refused, as no one takes design talk until it is agreed and the label
@@ -2685,6 +2741,7 @@ Flags:
 - `--lead <id>`: the lead's id; default `lead`.
 - `--project <dir>`: the project folder; default `$CLAUDE_PROJECT_DIR`, else the current folder.
 - `--parent <team>`: hang the new team under that team's lead, in a tree of teams.
+- `--new`: refuse when the team's config is already there, so a success always means this run made the team.
 - `--dry-run`: print what it would write, and write nothing.
 
 Example:
@@ -2801,6 +2858,46 @@ TOKEN kitHome = /home/you/.teamrig (machine)
 TOKEN project:shop = /home/you/code/shop (map)
 TOKEN team:shop = /home/you/.teamrig/teams/shop (team)
 GATED shop: budget.weeklyLimitW: owner-gated keys, shown for the owner's check
+```
+
+### teamrig team detach
+
+Prints what making a team of your tree a root team of its own, on this machine, would do; it writes nothing yet. The
+team is yours or one below it, and it has no team below it: v1 detaches one team, never a subtree. What the team took
+from the teams above is written into it, so it runs as it did: each role a team above held goes to its lead, or to
+the session `--role` names; the account's week keys it inherited are written with the values it read; the rules and
+kept rules of the teams above are appended to its `rules.md` and its `ruleConflicts`; a `delivery.dir` outside its
+folder is dropped. Its task ids go on past the highest the tree issued, and `team.detached` records the parent it
+left and the ids of the tree its tasks still name, which read as unknown from then on. Other teams' tasks that name
+its tasks or sessions are listed as left behind.
+
+It is refused, exit 2, for a root team, a team with teams below it, a team whose sessions hold another team's role,
+a team whose tasks wait on a decision or an approval of a session it leaves behind, and a config the detach would
+break. The write is the owner's step: `--yes` is refused where an agent runs it, so the owner types `/teamrig team
+detach <team> --yes` in a tab or runs it in their own terminal. It writes `rules.md` first and the config last,
+under the config's lock, keeping the old config in the team's backups; then restart the team's sessions.
+
+Flags:
+
+- `--session <id|name>`: the caller; it must be the lead.
+- `--role <role>=<session>,...`: the team's own session that takes a role a team above held, instead of its lead.
+- `--yes`: write the detach (the owner's alone).
+
+Example:
+
+```sh
+teamrig team detach shop --role securityReviewer=shop-ops --session lead
+```
+
+Output:
+
+```text
+DRY RUN nothing is written
+DETACH team shop leaves team acme and becomes a root team; its task ids go on from T121
+DETACH   securityReviewer: acme/security -> shop-ops
+DETACH   budget keys written with the values read from above: weeklyLimitW
+DETACH   rules of the teams above appended to its rules.md (812 characters)
+DETACH   left behind: team acme's T88 waits on T97
 ```
 
 ### teamrig team split
@@ -6844,9 +6941,12 @@ at a time instead of competing for its CPU and memory. The step starts without t
 (`GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `NPM_TOKEN`, `NODE_AUTH_TOKEN`,
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `GOOGLE_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `SLACK_TOKEN`, `SLACK_BOT_TOKEN`,
-`STRIPE_SECRET_KEY`, named in any case) but those the owner lists in [delivery.passEnv], as does each program teamrig
-starts for the team's code: `test`, the hooks of `merge`, `deploy` and `worktree add`, [refresh.endCommand] and the
-sessions `launch` starts. A build or a test runs the repository's code, which needs none of the session's tokens. It waits for the lock until its line has not moved
+`STRIPE_SECRET_KEY`, named in any case), nor any variable whose name ends in `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
+`API_KEY`, `APIKEY`, `PRIVATE_KEY`, `ACCESS_KEY`, `SECRET_KEY` or `CREDENTIALS`, but those the owner lists in
+[delivery.passEnv]; its log names the ones held back (`credentials held back from the step ...`). So does each program
+teamrig starts for the team's code: `test` and the hooks of `merge`, `deploy` and `worktree add`, and
+[refresh.endCommand]. The sessions `launch` starts leave out only the named list, as their own tools may need a key of
+the user's. A build or a test runs the repository's code, which needs none of the session's tokens. It waits for the lock until its line has not moved
 for `delivery.queue.waitMinutes` (60 by default). Waiters take it in their turn: each joins a line of tickets in `<lock>.queue` and only the
 first live one may take the lock, looking every 2 s; the rest look every `delivery.wait.pollSeconds` (30). With
 `delivery.queue.admission` `pipeline` the line is in admission order: a step of the task its lead put at the
@@ -6950,7 +7050,8 @@ memory (`endFreeMb`) and commit charge (`commitMb` of `commitLimitMb`) at the ki
 run leaves a `refusal` record instead: when it began to wait and ended, how (`outcome`: `timedOut`, `withdrawn`,
 `stopped` or `refused`), the line it printed (`reason`, which after a wait on host memory names the top three
 programs holding memory), its waits by cause, the last thing it waited on (`lastWait`), and the host's free memory at
-both ends (`queueFreeMb`, `endFreeMb`). Exit 0 when the command passed, 1 when it failed or was killed. REFUSED (exit 2) from
+both ends (`queueFreeMb`, `endFreeMb`); a detached step a teamrig guard refuses before it waits leaves one too, with
+no `lastWait`. Exit 0 when the command passed, 1 when it failed or was killed. REFUSED (exit 2) from
 `delivery.schedule.queueCutoffUtc` to midnight UTC, also when the wait for the lock ran past it, and when the lock
 (or, for a small step, the memory it needs) is still held after the wait. It is REFUSED too while a
 [pipeline freeze](#teamrig-pipeline-freeze) holds its `--kind`, looked at before `--detach` returns, before the lock
@@ -7052,7 +7153,12 @@ it; log <path>`, told once. One that died while its step ran also gets its step'
 record under its id at the time the death was seen, exit 1 (unless the ledger already has its end). From the
 cutoff on, `--detach` is REFUSED at once, as a plain step is. It is refused (exit 64) with `--pre-push`, whose push
 waits on the checks' result, and under a live host lock, where the parent step waits for it. `--detached-run` is set
-by `--detach` and the hand-over only.
+by `--detach` and the hand-over only. Before a detached run waits for its turn, it puts its command through the same
+Bash guards a session's typed `teamrig queue -- <command>` meets, bound to no session (a parked file names its parker,
+but the guards do not take its word for who asks), and is REFUSED on any refusal, with a `refusal` record in the
+ledger and `a teamrig guard refused its line: <the guard's reason>` as its end line. So a step a guard clears only for
+who runs it (a privileged command's review run, a lead's push to a protected branch) is refused from a detached run:
+run it in the foreground.
 
 Everything after `--` is the command, read as `teamrig test` reads it: one quoted word runs as a shell line, several
 run as one command with each word passed as is, and a word that is only `&&`, `||` or `;` is REFUSED (exit 64) before
@@ -9246,9 +9352,11 @@ each reason.
 ### teamrig hook pass-record-guard
 
 Before a Write, Edit, MultiEdit, NotebookEdit, Bash or PowerShell call, refuses one that would write a tree's pass
-record: a file tool naming a path in a `local-ci` folder, or a shell line naming `local-ci` as a word of its own. The
-Read and Grep tools stay open. See
-[Hooks and permissions](hooks.md#before-a-write-or-a-shell-command-the-pass-record-guard).
+record: a file tool naming a path in a `local-ci` folder, or a shell line naming `local-ci` as a word of its own. It
+also refuses a file tool's write of the delivery queue's own files (the parked and detached runs, the ledger, the host
+lock and its line, the pipeline freezes). The Read and Grep tools stay open. See
+[Hooks and permissions](hooks.md#before-a-write-or-a-shell-command-the-pass-record-guard) and
+[the delivery guard](hooks.md#before-a-file-write-the-delivery-guard).
 
 Flags: none.
 

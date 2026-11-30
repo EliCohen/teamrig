@@ -15,7 +15,9 @@ release check reads any `plugins/<name>/.claude-plugin/plugin.json` as a version
 Once the `teamrig-release` App is set up (variable `RELEASE_APP_ID`, its key in environment `release-merge`), the
 `release merge` workflow (`release-merge.yml`) merges the release itself when ci passed on its head, and comments the head, paths
 and checks it passed. The steps below are for a head its gate refused (its run's summary says why) or a repository
-without the App: read that summary first, and fix the cause before approving.
+without the App: read that summary first, and fix the cause before approving. The gate passes only a release the App
+opened: one the job token opened is closed once, so the next release run opens it again with the App's token
+(T5390).
 
 1. Add a release task for the session that ships releases, saying which version it ships, and read the pull
    request's head: `git fetch origin` and `git rev-parse origin/<release head>`, the head `repos.json` names.
@@ -39,8 +41,9 @@ without the App: read that summary first, and fix the cause before approving.
 
 - `--release` takes no `--head` and no `--note-file`: the branch is the one `repos.json` names, and the merge never
   opens the pull request. With none open it refuses: the release workflow opens it on its next run.
-- Main moved past the head: release-please rewrites the head only at a preview slot's start or on a run by hand of the
-  release workflow (T5186), and then only when main gained a commit its changelog shows. When
+- Main moved past the head: release-please rewrites the head only at a preview slot's start, on a run by hand of the
+  release workflow (T5186), or once the ci of a head that cannot merge in its slot ended (a release merged in it, or
+  its ci failed: T6044), and then only when main gained a commit its changelog shows. When
   every commit main gained is a hidden type (`docs`, `style`, `chore`, `refactor`, `test`, `build`, `ci`) with no `!`,
   no `BREAKING CHANGE` or `Release-As` footer and no edit of release-please's config or manifest, the merge rebases
   the head onto main itself, pushes it to the same branch with a lease on the approved sha, and merges it on the same

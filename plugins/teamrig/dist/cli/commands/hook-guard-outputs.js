@@ -7,17 +7,20 @@ import { KIT_INSTALL_ENTRIES, resolveKitHome } from "../../core/home.js";
 import { checkClient, clientRootOf } from "../../exec/client-integrity.js";
 import { ClientInstalls, ShellPathSearch } from "../../exec/client-launch.js";
 import { dbWriteGuardOf, dbWriteGuardReply } from "../../hooks/db-write-guard.js";
+import { deliveryWriteGuardReply, deliveryWritePlacesOf, writesAFile } from "../../hooks/delivery-write-guard.js";
 import { execGuardReply } from "../../hooks/exec-guard.js";
 import { githubReposOf } from "../../hooks/gh-write-refusals.js";
 import { remoteReposOf } from "../../hooks/gh-writes.js";
 import { installGuardReply } from "../../hooks/install-guard.js";
 import { packageGuardOf, packageGuardReply } from "../../hooks/package-guard.js";
+import { passRecordGuardReply } from "../../hooks/pass-record-guard.js";
 import { commitsOf, protectedBranchesOf, pushGuardReply, pushToProtectedOf, skipHooksOf } from "../../hooks/push-guard.js";
 import { secretGuardOf, secretGuardReply, secretPatternsOf } from "../../hooks/secret-guard.js";
 import { serviceRoleGuardReply } from "../../hooks/service-role-guard.js";
 import { approvedTaskOf } from "../../register/approval.js";
 import { JsonlEventLog } from "../../register/store.js";
 import { secretRulesOf } from "../../secret-guard/rules.js";
+import { diskScriptTexts } from "../../secret-guard/script-files.js";
 import { STAGING_FOLDER } from "../../team-move/import-apply.js";
 import { IMPORT_RECORD_PATH } from "../../team-move/import-writes.js";
 import { runBy } from "../agent-run.js";
@@ -137,6 +140,7 @@ export function secretGuardReplyOf(runtime, guard, event) {
         rules: secretRulesOf(config, runtime.userHome, runtime.platform, secretFilesOf(runtime), secretPatternsOf(guard.load)),
         secretReads: config.secretReads,
         writes: config.writes,
+        scripts: diskScriptTexts(),
     });
 }
 /**
@@ -206,6 +210,27 @@ export function serviceRoleGuardReplyOf(runtime, guard, event) {
     });
 }
 /**
+ * The delivery write guard's reply (T4265): a refusal of a file tool writing one of the queue's own files; none when
+ * it lets the call go. Its places come from the team's delivery config, its defaults when the config did not load, so
+ * a broken config is no way around it; a team whose folders could not be opened has no places to guard.
+ */
+export function deliveryWriteGuardReplyOf(guard, event) {
+    if (guard?.kit === undefined) {
+        return undefined;
+    }
+    const delivery = guard.load?.status === 'loaded' ? guard.load.config.delivery : { queue: {} };
+    return deliveryWriteGuardReply(event, deliveryWritePlacesOf(delivery, guard.kit.paths));
+}
+/**
+ * The pass record guard's reply, as `hook pass-record-guard` and its member of `hook guards` both give it: a refusal
+ * of a session's own write of a tree's pass record, else of a file tool's write of the delivery queue's own files
+ * (T4265). Only a file tool's call opens the team config.
+ */
+export async function passRecordGuardReplyOf(event, guard) {
+    const passRecord = passRecordGuardReply(event);
+    return passRecord === undefined && writesAFile(event) ? deliveryWriteGuardReplyOf(await guard(), event) : passRecord;
+}
+/**
  * The import record of each team in the kit's teams folder (T5950): an undo removes the files it lists at the sha256
  * it names, so only `team import` writes it, never a session.
  */
@@ -247,4 +272,20 @@ export async function installGuardReplyOf(runtime, event) {
         places: [install, staging, ...hookFilePlacesOf(runtime), ...(await importRecordPlacesOf(runtime))],
         canonical: (path) => runtime.worktrees.files.canonical(path),
     });
+}
+/**
+ * Every Bash guard's answer for one call, as plugins/teamrig/hooks/hooks.json runs them on PreToolUse Bash: push,
+ * package, exec, db-write, service-role, install, secret and pass-record. One list, so a check that must know they
+ * all passed (the route allow, a queued step's re-check) never misses a guard its hook runs.
+ */
+export async function bashGuardAnswersOf(runtime, guard, event) {
+    const answers = await Promise.all([
+        pushGuardReplyOf(runtime, guard, event),
+        packageGuardReplyOf(runtime, guard, event),
+        execGuardReplyOf(runtime, guard, event),
+        dbWriteGuardReplyOf(runtime, guard, event),
+        serviceRoleGuardReplyOf(runtime, guard, event),
+        installGuardReplyOf(runtime, event),
+    ]);
+    return [...answers, secretGuardReplyOf(runtime, guard, event), passRecordGuardReply(event)];
 }

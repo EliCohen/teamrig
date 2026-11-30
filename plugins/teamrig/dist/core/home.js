@@ -112,6 +112,7 @@ export function teamPaths(kitHome, team, hostSkills, overrides = {}) {
         ownerProofNoncesLock: join(state, 'owner-proof-nonces.lock'),
         skills: inHome(overrides.skills) ?? hostSkills ?? join(home, 'skills'),
         refresh: join(state, 'refresh'),
+        seen: join(state, 'seen'),
         handover: inHome(overrides.handover) ?? join(home, 'handover'),
         tasks: join(home, TASKS_FOLDER),
         notes: join(home, 'notes'),

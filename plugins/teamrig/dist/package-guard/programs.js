@@ -14,7 +14,7 @@ const MAX_SCRIPT_DEPTH = 8;
 const PIPE_END = /(?:^|[^|])\|&?[\n(]*$/;
 /** What `command` runs, each in the order it runs. */
 export function runsOf(command, context) {
-    const runs = { programs: [], bare: [], opaque: [], fedShells: [], foreignShells: [], envEdits: [] };
+    const runs = { programs: [], bare: [], opaque: [], fedShells: [], foreignShells: [], envEdits: [], files: [] };
     visitScript(staticWord(command), context.dialect, new Location(context.cwd, context.home), 0, TOP, runs, SCREEN, false);
     return runs;
 }
@@ -132,8 +132,15 @@ function visitCommand(command, inlet, outlet, dialect, location, depth, scope, r
     else if (launched.kind === 'opaque' && launched.stdinScript === true && inlet.fed) {
         runs.fedShells.push(dialect);
     }
-    else if (launched.kind === 'nothing' && command.words.length > 0) {
-        const bare = { words: command.words, dialect, redirections: command.redirections, pipe: outlet.pipe, substitution: outlet.substitution };
+    else if ((launched.kind === 'nothing' || launched.kind === 'file') && command.words.length > 0) {
+        if (launched.kind === 'file') {
+            const inner = location.child();
+            launched.chdirs.forEach((chdir) => inner.moveTo(chdir, dialect));
+            runs.files.push({ file: launched.file, dialect, dir: inner.dir });
+        }
+        // A shell handed a script file starts at the shell, past any wrapper before it (T1302).
+        const words = launched.kind === 'file' ? launched.command : command.words;
+        const bare = { words, dialect, redirections: command.redirections, pipe: outlet.pipe, substitution: outlet.substitution };
         runs.bare.push(bare);
         return { launched, run: undefined, bare };
     }

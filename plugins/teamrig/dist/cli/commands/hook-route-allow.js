@@ -1,25 +1,16 @@
 import { toJsonlLine } from "../../core/jsonl.js";
-import { passRecordGuardReply } from "../../hooks/pass-record-guard.js";
 import { guardsPassed, preToolUseRouteOf, routeAllowOn, routeAllowRecord, routeAllowReply } from "../../hooks/route-allow.js";
 import { noPositionals } from "../args.js";
 import { hookLogOf } from "../hook-logs.js";
 import { EXIT } from "../runtime.js";
 import { guardLoadOf } from "./hook-guard-load.js";
-import { dbWriteGuardReplyOf, execGuardReplyOf, installGuardReplyOf, packageGuardReplyOf, pushGuardReplyOf, secretGuardReplyOf, serviceRoleGuardReplyOf } from "./hook-guard-outputs.js";
+import { bashGuardAnswersOf } from "./hook-guard-outputs.js";
 import { envSession, readHookInput, writeReply } from "./hook-input.js";
 import { roleAllowReplyOf } from "./hook-role-allow.js";
 import { callRouteOf } from "./hook-route-context.js";
 /** True when every teamrig guard passed the call, with the same config load its own hook reads (Q7.1). */
 async function everyGuardPassed(runtime, guard, event) {
-    const answers = await Promise.all([
-        pushGuardReplyOf(runtime, guard, event),
-        packageGuardReplyOf(runtime, guard, event),
-        execGuardReplyOf(runtime, guard, event),
-        dbWriteGuardReplyOf(runtime, guard, event),
-        serviceRoleGuardReplyOf(runtime, guard, event),
-        installGuardReplyOf(runtime, event),
-    ]);
-    return guardsPassed([...answers, secretGuardReplyOf(runtime, guard, event), passRecordGuardReply(event)]);
+    return guardsPassed(await bashGuardAnswersOf(runtime, guard, event));
 }
 /**
  * The hook's reply to this call: an allow for a line that runs a route marked for the allow before a tool runs, or for

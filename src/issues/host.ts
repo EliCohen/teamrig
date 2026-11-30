@@ -9,6 +9,7 @@ import type { IssueFields } from './fields.ts';
 import type { HostIssue, IssueComment, IssueState, IssueThread, LinkedIssue, ReadComment } from './issue.ts';
 import type { HostPosts } from './post.ts';
 import type { HostPull, PullChecks, PullState } from './pull.ts';
+import type { ThreadRead } from './thread-read.ts';
 import type { ScopeRequest } from '../sync/scope.ts';
 
 /** One issue or pull request: its repository (`owner/name`, in lowercase) and its number. */
@@ -66,6 +67,9 @@ export type HostIssueId = { readonly kind: 'found'; readonly id: number } | { re
 
 /** One read of an issue or pull request: read, missing (none the access can see), or the read failed. */
 export type HostThread = { readonly kind: 'read'; readonly thread: IssueThread } | { readonly kind: 'missing' } | { readonly kind: 'failed'; readonly reason: string };
+
+/** One whole read of an issue or pull request, which the stale-write check marks: read, missing, or the read failed. */
+export type HostThreadRead = { readonly kind: 'read'; readonly read: ThreadRead } | { readonly kind: 'missing' } | { readonly kind: 'failed'; readonly reason: string };
 
 /** A label to make on a host: its name, its colour as six hex digits with no `#`, and the line describing it. */
 export interface LabelSpec {
@@ -212,6 +216,15 @@ export interface IssueStore {
   issueId(target: IssueTarget): Promise<HostIssueId>;
   /** One issue or pull request as it is now: its state, labels, assignees, kind and body. */
   thread(target: IssueTarget): Promise<HostThread>;
+}
+
+/** A tracker's whole read of one issue or pull request, which the stale-write check marks before a write (T3211). */
+export interface ThreadReads {
+  /**
+   * One issue or pull request whole, as a session reads it before a write: its text, labels, assignees and comment
+   * count, and a pull request's head, base, commit, review and review comment counts.
+   */
+  threadRead(target: IssueTarget): Promise<HostThreadRead>;
 }
 
 /** A tracker's comments: one posted, and an issue's new ones read. */
@@ -369,8 +382,17 @@ export interface Clocked {
   readonly clocks?: PostMarks;
 }
 
+/** A tracker's whole read of a thread, when it has one. */
+export interface ThreadReadable {
+  /**
+   * A capability (feature `tracker.threadReads`), so a tracker that cannot read a thread whole leaves it out: `issue
+   * read` says so, and every write the stale-write check guards on it stops, as no read can show it fresh (T3211).
+   */
+  readonly threadReads?: ThreadReads;
+}
+
 /** A tracker: where a team's issues live, with every capability over them. */
-export interface Tracker extends HostAccess, IssueStore, Comments, Labels, Assignees, IssueLinks, IssueEvents, StatusFields, Searchable, Reopenable, Clocked {}
+export interface Tracker extends HostAccess, IssueStore, Comments, Labels, Assignees, IssueLinks, IssueEvents, StatusFields, Searchable, Reopenable, Clocked, ThreadReadable {}
 
 /** A code host's pull requests, read. */
 export interface PullRequests {

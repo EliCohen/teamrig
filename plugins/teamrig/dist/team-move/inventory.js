@@ -53,6 +53,7 @@ export const TEAM_FILES = {
     effortWriteback: machine(true),
     effortChanges: team(),
     replies: team(),
+    seen: team(),
     unownedNotices: machine(),
     unownedNoticesLock: machine(),
     checkSeen: machine(true),

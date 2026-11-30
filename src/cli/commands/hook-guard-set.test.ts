@@ -2,7 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { JsonRecord } from '../../core/guards.ts';
 import { failedGuardReason } from '../../hooks/guard-set.ts';
-import { APP, bash, CliHarness, decisionOf, reasonOf, TEAM, type CliResult } from '../../testing/cli-harness.ts';
+import { join } from 'node:path';
+import { APP, bash, CliHarness, decisionOf, reasonOf, TEAM, TEAM_HOME, type CliResult } from '../../testing/cli-harness.ts';
 import type { ParsedArgs } from '../args.ts';
 import { SET_GUARDS } from '../guard-runner.ts';
 import { EXIT } from '../runtime.ts';
@@ -60,6 +61,16 @@ describe('hook guards (T5553, T5821)', () => {
     assert.equal(reasonOf(await set(kit, ['exec-guard', 'push-guard'], line)), `${exec}\n${push}`);
   });
 
+  it("refuses a file tool's write of the delivery ledger in the file tools' set, as pass-record-guard does alone (T4265)", async () => {
+    const kit = new CliHarness();
+    const stdin = JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(TEAM_HOME, 'state', 'deploys', 'ledger.jsonl'), content: '{}' }, cwd: APP });
+    const inSet = await kit.run(['hook', 'guards', 'pass-record-guard', 'install-guard', 'service-role-guard', 'secret-guard'], { stdin, env: ALPHA });
+    const single = await kit.run(['hook', 'pass-record-guard'], { stdin, env: ALPHA });
+    assert.equal(decisionOf(single), 'deny');
+    assert.equal(decisionOf(inSet), 'deny');
+    assert.equal(reasonOf(inSet), reasonOf(single));
+  });
+
   it('prints nothing for a call no guard has a word about, nor for input that is no hook payload', async () => {
     const kit = new CliHarness();
     assert.deepEqual(await set(kit, SHELL_SET, 'ls'), { code: EXIT.ok, stdout: [], stderr: [] });
@@ -109,6 +120,11 @@ describe('hook guards (T5553, T5821)', () => {
     const stdin = JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 'cd C:/w; git -C /w commit -s -m fix' }, cwd: APP });
     const result = await kit.run(['hook', 'guards', 'route-allow', 'picker-guard'], { stdin, env: ALPHA });
     assert.deepEqual(result, { code: EXIT.ok, stdout: [], stderr: [] });
+  });
+
+  it('prints nothing outside a team for a set whose members have no reply there (T6012)', async () => {
+    const kit = new CliHarness(null, null);
+    assert.deepEqual(await set(kit, SHELL_SET, 'teamrig who'), { code: EXIT.ok, stdout: [], stderr: [] });
   });
 
   it('refuses a set naming no guard, a guard twice, or a guard that runs only alone, as a usage error', async () => {

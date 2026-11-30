@@ -25,13 +25,13 @@ export function secretGuardOf(load) {
  * content; one over a folder with no glob, or only `!globs`, may still show a secret file's lines: a gap. Also the
  * secrets a file-writing call writes as text (T1369 R3), unless it writes a secret file.
  */
-export function secretFindingsOf(event, cwd, rules) {
+export function secretFindingsOf(event, cwd, rules, scripts) {
     const { call } = event;
     const dir = event.cwd ?? cwd;
     switch (call?.kind) {
         case 'shell': {
             const context = { cwd: dir, home: rules.home, dialect: call.dialect };
-            return call.readings.flatMap((text) => [...literalFindings(text, rules.shapes), ...shellFindings(text, context, rules)]);
+            return call.readings.flatMap((text) => [...literalFindings(text, rules.shapes), ...shellFindings(text, context, rules, scripts)]);
         }
         case 'read':
             return call.path !== undefined && rules.paths.listed(toolPath(call.path, dir, rules.home)) ? [{ kind: 'file', path: call.path }] : [];
@@ -151,7 +151,7 @@ export function secretGuardReply(event, env) {
     if (env.secretReads === 'allow' && env.writes === 'allow') {
         return undefined;
     }
-    const findings = uniqueFindings(secretFindingsOf(event, env.cwd, env.rules)).filter((finding) => actionOf(finding, env) !== 'allow');
+    const findings = uniqueFindings(secretFindingsOf(event, env.cwd, env.rules, env.scripts)).filter((finding) => actionOf(finding, env) !== 'allow');
     if (findings.length === 0) {
         return undefined;
     }

@@ -65,6 +65,7 @@ const setupCommands = () => import("./commands/setup.js");
 const teamSplitCommand = () => import("./commands/team-split.js");
 const teamExportCommand = () => import("./commands/team-export.js");
 const teamImportCommand = () => import("./commands/team-import.js");
+const teamDetachCommand = () => import("./commands/team-detach.js");
 const compactCommands = () => import("./commands/compact.js");
 const rulesCommands = () => import("./commands/rules.js");
 const ruleConflictCommands = () => import("./commands/rule-conflicts.js");
@@ -183,9 +184,10 @@ const COMMANDS = {
     'exec escalate': { effect: 'write', flags: ['session', 'note', 'team'], load: async () => (await execCommands()).escalate },
     'exec run': { effect: 'write', flags: [], load: async () => (await execCommands()).run },
     'exec status': { effect: 'read', flags: ['team'], load: async () => (await execCommands()).status },
-    'team create': { effect: 'write', flags: ['sessions', 'lead', 'parent', 'project'], switches: ['dry-run'], load: async () => (await setupCommands()).teamCreate },
+    'team create': { effect: 'write', flags: ['sessions', 'lead', 'parent', 'project'], switches: ['new', 'dry-run'], load: async () => (await setupCommands()).teamCreate },
     'team export': { effect: 'write', flags: ['session', 'out', 'skip'], switches: ['subtree', 'include-private', 'yes'], load: async () => (await teamExportCommand()).teamExport },
     'team import': { effect: 'write', flags: ['session', 'layout', 'map', 'manifest-sha'], switches: ['yes'], load: async () => (await teamImportCommand()).teamImport },
+    'team detach': { effect: 'write', flags: ['session', 'role'], switches: ['yes'], load: async () => (await teamDetachCommand()).teamDetach },
     'team split': { effect: 'write', flags: ['session', 'lead', 'sessions'], switches: ['dry-run'], load: async () => (await teamSplitCommand()).teamSplit },
     'team tree': { effect: 'read', flags: [], load: async () => (await teamCommands()).teamTree },
     rules: { effect: 'read', flags: ['session'], load: async () => (await rulesCommands()).rules },
@@ -268,6 +270,7 @@ const COMMANDS = {
         flags: ['session', 'body-file', 'status', 'pr', 'followup', 'followup-body-file', 'assign', 'note', 'evidence', 'skill', 'followups', 'waits', 'proof'],
         load: async () => (await issueCommands()).issueReply,
     },
+    'issue read': { effect: 'write', flags: ['session'], load: async () => (await issueCommands()).issueRead },
     'issue edit': { effect: 'write', flags: ['session', 'body-file'], load: async () => (await issueCommands()).issueEdit },
     'issue close': { effect: 'write', flags: ['session', 'comment', 'reason', 'duplicate-of'], load: async () => (await issueCommands()).issueClose },
     'issue reopen': { effect: 'write', flags: ['session', 'comment'], load: async () => (await issueCommands()).issueReopen },
@@ -433,10 +436,10 @@ export const COMMAND_REST = new Set(Object.entries(COMMANDS).flatMap(([name, spe
 /** The table a line is read with, and each command's effect: what `/teamrig` plans a line from (src/slash/plan.ts). */
 export const COMMAND_TABLE = { flags: COMMAND_FLAGS, switches: COMMAND_SWITCHES, renamed: RENAMED, rest: COMMAND_REST, effects: COMMAND_EFFECTS };
 export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|name>, else $${ENV.session}; every command takes --session <id|name> and --team <team>, and --host <id> for the host it runs in, else the first in hosts)
-  team create <team> --sessions <id,id> [--lead <id>] [--project <dir>] [--parent <team>] [--dry-run]
+  team create <team> --sessions <id,id> [--lead <id>] [--project <dir>] [--parent <team>] [--new] [--dry-run]
       writes the team config, ties the project folder to the team (the lead defaults to lead) and
       starts a root team's lead on its first task, setting the team up; --parent hangs it under
-      that team's lead in a tree of teams
+      that team's lead in a tree of teams; --new refuses a team whose config is already there
   team export <team[,team]> --out <dir> [--subtree] [--include-private] [--skip <paths>] [--yes]
       the lead's dry run of a team move's bundle: walks each team's folder, never into a link, keeps
       the team's files, rewrites machine paths to tokens and prints what the bundle would hold;
@@ -450,6 +453,11 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       not cross; exit 2 on any refusal; --yes, the owner's alone, writes the teams of the bundle
       whose manifest has the sha256 team export printed, each staged first, then moved into place
       with its import record
+  team detach <team> [--role <role>=<session>,...] [--yes]
+      the lead's dry run of making its team, or one below it with no team below, a root team of
+      its own: the roles a team above held go to its lead or the --role session, the week keys it
+      inherited and the rules above it are written into it, its ids go on past the tree's; exit 2
+      on a refusal; --yes, the owner's alone, writes its rules.md and then its config
   team split <team> --lead <id> --sessions <id,id> [--dry-run]
       moves sessions of the lead's team, with the tasks they own, into a new child team under it:
       the child's config and register, their files and renames, the parent's config trimmed; refused
@@ -984,17 +992,19 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       other status: label taken off; done closes it as completed, dropped as not planned; never
       reopens an issue a person closed, and names it; an open issue of a scheduled task (started or
       with a due date), not a design issue, no one is assigned to is assigned to the login
-      github.owners maps to its task's session, else the login the sync runs as, never the repository's owner;
-      a login the repository may not assign takes no write; at most 40 writes a run; without --yes it writes nothing;
+      github.owners maps to its task's session, else the login the sync runs as, never the repository's owner,
+      and an open design issue no one is assigned to every login of github.designAssignees; a login the
+      repository may not assign takes no write; at most 40 writes a run; without --yes it writes nothing;
       --yes sends them, a repository stopping at its first failed write; a status label the repository
       lacks is made first (MADE); after the labels, each held open issue's github.fields (priority,
       start and target day, score) and type are set where they differ, on a repository that has them
   issue migrate <file> [--out <preview.md>] [--yes]   moves the team's tasks to issues of github.repos
-      from a JSON-lines file: per task {id, decision "issue", repo, type bug|task, priority p1-p3,
+      from a JSON-lines file: per task {id, decision "issue", repo, type bug|task|design, priority p1-p3,
       title, body} with its public wording, or {id, decision "local", reason}; without --yes writes
       nothing but the --out preview of every issue in full; --yes opens each issue through gh and
-      sets the task's ref to it, so issue sync adds no second task; stops at the first failure, and a
-      rerun skips each task already holding its issue
+      sets the task's ref to it, so issue sync adds no second task, and assigns a design issue to
+      github.designAssignees; stops at the first failure, and a rerun skips each task already
+      holding its issue
   issue reply <owner/name#n> --body-file <path> [--status <status>] [--pr <n>] [--followup <title>
       [--followup-body-file <path>]] [--assign <login,...>]   a maintainer's reply that takes the
       thread's state with its words, on an issue or pull request of the team's repositories
@@ -1007,6 +1017,12 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       failure stops it, saying what was done, the comment not posted; a pull request needs labels and
       takes no --status or --pr; refuses an empty text, a secret shape, private data (a home folder
       path, an e-mail address) or a task id in it; no saved token, or one that cannot be read, stops it
+  issue read <owner/name#n>   reads one issue or pull request of the team's repositories whole and
+      marks it read for your session: prints its state, title, labels, assignees, comment count, a pull
+      request's head, base, commits and reviews, what changed since your last read, and the gh line
+      that shows its words; issue reply, edit, close, label and assign on it are refused, writing
+      nothing, until your session has read it, and again once anyone else changes it (a comment, a
+      push, a review, an edit, a label), naming each change; your own writes keep the mark
   issue edit <owner/name#n> --body-file <path>   replaces the body (the description) of one issue or
       pull request of the team's repositories with the file's text, with the same access and checks as
       issue reply; the title, state, labels and assignees stay; the host keeps the old body in its

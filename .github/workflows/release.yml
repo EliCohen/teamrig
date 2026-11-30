@@ -7,10 +7,17 @@ on:
   # ci over, so on a busy main an update on every push kept the release from ever finishing a ci run; the hourly run
   # moves it on a quiet main, and a push moves it when GitHub drops or delays that run. Its minute, 13, sits away from
   # :00, :05, :15 and :30, where GitHub drops and delays most scheduled runs (T5449), and before release-slot's 19.
+  # The end of ci on the release branch runs the gate too: a head that cannot merge in its slot (a release merged in
+  # it, or its ci failed) takes main's commits once its ci ended, with no later push or hourly run needed (T6044).
+  # The branch is the release head tools/ship/repos.json names for this repo.
   push:
     branches: [main]
   schedule:
     - cron: '13 * * * *'
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [release-please--branches--main--components--teamrig]
   workflow_dispatch:
     inputs:
       main-as-is:
@@ -36,15 +43,29 @@ jobs:
     # --release` on the lead's approval of a release task at its head. Both refuse anything but the version raises and
     # the notes. Once it merged, the next run tags main's commit teamrig-v<version>,
     # publishes the notes as a GitHub release, and the jobs below build and publish the plugin.
-    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' && !inputs.main-as-is }}
+    # A ci run's end counts only as release-merge.yml takes it (T6044): every workflow_run job runs on main's ref, so the
+    # ref check never narrows that event, and its branches filter matches a branch by name alone, so a fork's pull
+    # request on a branch of the release head's name would start this job too. No conclusion check: a failed ci must
+    # run the gate. No step reads the event's payload; the gate re-checks it.
+    if: >-
+      ${{ !github.event.repository.private && github.ref == 'refs/heads/main' && !inputs.main-as-is &&
+      (github.event_name != 'workflow_run' ||
+      ((github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'release-please--branches--main--components--teamrig')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # A job's permissions replace the workflow's: contents to tag and commit the raise, pull-requests to open the
-    # release pull request, actions to run ci.yml on it (below).
+    # release-please writes with the teamrig-release-pr App's token, minted below (T5390): GitHub holds the pull_request
+    # runs of a pull request the job's own token opens or pushes for a person's approval, so the required check never
+    # reported on it; the App's pull request runs ci and codeql like a member's. It is not the teamrig-release App that
+    # release-merge.yml merges with: that one may skip main's review, and release-please is third-party code, so this
+    # job holds only an App on no ruleset's bypass list. The environment's secret is that App's key,
+    # and the environment deploys from main alone. The job's own token only reads: the code and, in the gate, the open
+    # release pull request.
+    environment: release-pr
     permissions:
-      actions: write
-      contents: write
-      pull-requests: write
+      contents: read
+      pull-requests: read
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       version: ${{ steps.release.outputs.version }}
@@ -62,24 +83,26 @@ jobs:
         run: node tools/release/pull-update-cli.ts
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      # The App's token for this repository alone, contents and pull requests write, an hour at most, masked in the
+      # log (tools/release/app-token-cli.ts): main's own code signs it, so no third-party action holds the key.
+      - id: token
+        run: node tools/release/app-token-cli.ts mint
+        env:
+          APP_ID: ${{ vars.RELEASE_PR_APP_ID }}
+          APP_KEY: ${{ secrets.RELEASE_PR_APP_KEY }}
       # On a run the gate shuts, release-please only tags and publishes a release pull request that merged.
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
+          token: ${{ steps.token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-pull-request: ${{ steps.gate.outputs.update != 'true' }}
-      # A pull request the workflow's own token opens or updates starts no workflow, so the required check would
-      # never report on it. A run by hand is the one event that token may start: ci.yml runs on the release branch's
-      # head, where the pull request reads its checks. The pull request goes in as a plain value and the script reads
-      # its branch: GitHub reads a step's env even when its `if` skips it, and fromJSON of a run's empty pr output
-      # fails the whole job.
-      - name: run ci on the release pull request
-        if: ${{ steps.release.outputs.pr != '' }}
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$(node -p 'JSON.parse(process.env.PR).headBranchName')"
+      # Ends the token at once, whether release-please passed or not.
+      - if: ${{ always() && steps.token.outputs.token != '' }}
+        run: node tools/release/app-token-cli.ts revoke
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ steps.release.outputs.pr }}
+          TOKEN: ${{ steps.token.outputs.token }}
 
   build:
     name: build the plugin

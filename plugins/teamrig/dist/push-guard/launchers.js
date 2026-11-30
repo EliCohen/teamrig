@@ -361,10 +361,10 @@ class LaunchReader {
             return this.wrapper(name, wrapper, args);
         }
         if (POSIX_SHELLS.has(name)) {
-            return this.posixShell(args);
+            return this.posixShell(head, args);
         }
         if (POWERSHELLS.has(name)) {
-            return this.powerShell(name, args);
+            return this.powerShell(name, head, args);
         }
         if (name === 'cmd') {
             return this.cmd(args);
@@ -514,6 +514,9 @@ class LaunchReader {
     script(script, dialect, sameShell) {
         return { kind: 'script', script, dialect, sameShell, env: this.env, chdirs: this.chdirs, runner: this.runner, captured: this.captured };
     }
+    file(file, dialect, command) {
+        return { kind: 'file', file, dialect, command, env: this.env, chdirs: this.chdirs, runner: this.runner, captured: this.captured };
+    }
     /**
      * A shell that reads its commands from stdin runs the heredoc or here-string the line gives it, in a shell
      * of its own. Without one, or under `xargs`, which feeds stdin to the arguments, the commands are unknown.
@@ -644,7 +647,7 @@ class LaunchReader {
         return { kind: 'next', words: args.slice(index + leading) };
     }
     /** `sh`, `bash`, `zsh`, ...: `-c` runs the first operand as a script; with no operand, or `-s`, they read stdin; otherwise they run a script file. */
-    posixShell(args) {
+    posixShell(head, args) {
         let command = false;
         let stdin = false;
         let index = 0;
@@ -675,14 +678,15 @@ class LaunchReader {
             }
             return operand === undefined ? NOTHING : this.script(operand, 'bash', false);
         }
-        return operand === undefined || stdin ? this.fromStdin('bash') : NOTHING;
+        return operand === undefined || stdin ? this.fromStdin('bash') : this.file(operand, 'bash', [head, ...args]);
     }
     /**
      * `pwsh` and `powershell`: `-Command` runs the rest of the line, `-EncodedCommand` a base64 UTF-16LE script,
      * `-File` a script file; a first operand is a command for Windows PowerShell and a file for pwsh. Options
      * may be abbreviated and start with `-`, `--` or `/`.
      */
-    powerShell(name, args) {
+    powerShell(name, head, args) {
+        const command = [head, ...args];
         for (let index = 0; index < args.length; index += 1) {
             const word = args[index] ?? staticWord('');
             if (word.text === '-') {
@@ -690,7 +694,7 @@ class LaunchReader {
             }
             const option = powerShellOption(word.text);
             if (option === undefined) {
-                return name === 'powershell' ? this.script(joinWords(args.slice(index), false), 'powershell', false) : NOTHING;
+                return name === 'powershell' ? this.script(joinWords(args.slice(index), false), 'powershell', false) : this.file(word, 'powershell', command);
             }
             const value = args[index + 1];
             switch (option) {
@@ -701,7 +705,7 @@ class LaunchReader {
                 case 'encoded':
                     return value === undefined ? NOTHING : this.encoded(value);
                 case 'file':
-                    return value?.text === '-' ? this.fromStdin('powershell') : NOTHING;
+                    return value?.text === '-' ? this.fromStdin('powershell') : value === undefined ? NOTHING : this.file(value, 'powershell', command);
                 case 'chdir':
                     if (value !== undefined) {
                         this.chdirs.push(value);

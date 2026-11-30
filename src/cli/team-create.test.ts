@@ -86,6 +86,24 @@ describe('teamrig team create', () => {
     assert.equal(again.code, EXIT.ok);
   });
 
+  it('with --new refuses a team whose config is already there, and writes nothing', async () => {
+    const kit = new CliHarness(null, null);
+    await create(kit);
+    const before = await kit.files.read(SHOP_CONFIG);
+    const again = await create(kit, [...CREATE, '--new']);
+    assert.deepEqual(
+      [again.code, again.stdout],
+      [EXIT.refused, [`REFUSED team shop already exists at ${SHOP_CONFIG}; --new creates a team only where none is`]],
+    );
+    assert.equal(await kit.files.read(SHOP_CONFIG), before);
+  });
+
+  it('with --new creates a team where none is', async () => {
+    const kit = new CliHarness(null, null);
+    const result = await create(kit, [...CREATE, '--new']);
+    assert.deepEqual([result.code, result.stdout.slice(0, 2)], [EXIT.ok, [`CREATED ${SHOP_CONFIG}`, `CREATED ${SHOP_POINTER}`]]);
+  });
+
   it('prints what it would write on a dry run, and writes nothing', async () => {
     const kit = new CliHarness(null, null);
     const result = await create(kit, [...CREATE, '--dry-run', '--lead', 'boss']);
@@ -186,6 +204,16 @@ describe('teamrig team create', () => {
       result.stdout[2],
       "NOTE each tab of team shop shows a colored circle before its title for what its session is doing once you set CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 in the environment the team's sessions start in and restart them, so the host stops writing its own title over the circle",
     );
+  });
+
+  it('names the host it runs on in the new config when that is not the default host', async () => {
+    const kit = new CliHarness(null, null);
+    const codex = { ports: NO_PATHS_HOST, sessionVariables: { marks: [], identity: [] }, repoGlobs: [] };
+    const result = await kit.run(CREATE, { probe: FOLDERS, host: NO_PATHS_HOST, shippedHosts: { 'codex-cli': codex } });
+    assert.equal(result.code, EXIT.ok, result.stderr.join('\n'));
+    const config: unknown = JSON.parse((await kit.files.read(SHOP_CONFIG)) ?? '');
+    assert.ok(typeof config === 'object' && config !== null && 'hosts' in config, 'the config names its hosts');
+    assert.deepEqual(config.hosts, ['codex-cli']);
   });
 
   it("says on a repeat's dry run what it keeps, and gives a team already at work no setup task", async () => {

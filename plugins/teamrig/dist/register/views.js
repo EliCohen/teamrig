@@ -3,6 +3,7 @@ import { cardLines } from "./card.js";
 import { isTaskPrep } from "./events.js";
 import { shortSha256 } from "./hand-step.js";
 import { itemTypeOf } from "./item-types.js";
+import { DEFAULT_LEVEL_NAMES, levelLabel } from "./level-names.js";
 import { isFeature } from "./feature.js";
 import { ACTIVE_STATUSES, GITHUB_SOURCE, priorityText } from "./model.js";
 import { isUntriaged } from "./park.js";
@@ -70,11 +71,11 @@ export function rankParts(task, tree) {
  * due is the effective one of `tree`, in its zone: an earlier due of a task that needs it names that task (`due 01-10
  * (from T194)`).
  */
-function rowHead(task, team, tree) {
+function rowHead(task, team, tree, names) {
     const type = itemTypeOf(task);
     const typed = type === 'task' ? [] : [task.critical ? `critical ${type}` : type];
     const pinned = task.pin === null ? [] : ['pinned'];
-    const level = task.level === null ? [] : [task.level];
+    const level = task.level === null ? [] : [levelLabel(names, task.level)];
     const parts = [`${taskLabel(task, team)} ${task.status}`, ...rankParts(task, tree), priorityText(task.priority), ...pinned, ...level, ...typed, `owner ${task.owner}`];
     const inherited = tree.effectiveDue(task.id);
     if (inherited !== undefined && inherited.from !== null) {
@@ -138,14 +139,14 @@ export function cut(text, max) {
  * status note to `show`. `tree` gives the effective due, the ready reasons, the tasks that need it and the zone
  * times show in.
  */
-export function formatShortTask(task, titleChars, team, tree) {
-    return `${shortRow(task, titleChars, team, tree)}${neededByText(task, tree)}`;
+export function formatShortTask(task, titleChars, team, tree, names = DEFAULT_LEVEL_NAMES) {
+    return `${shortRow(task, titleChars, team, tree, names)}${neededByText(task, tree)}`;
 }
 /** {@link formatShortTask} without what needs the task: a node of the tree and the start of a waiting-on-you row. */
-function shortRow(task, titleChars, team, tree) {
+function shortRow(task, titleChars, team, tree, names) {
     const waits = task.waits.length > 0 || task.decided !== null ? ` (waiting: ${waitingText(task, tree)})` : '';
     const issue = issueOf(task);
-    const head = issue === undefined ? rowHead(task, team, tree) : [...rowHead(task, team, tree), `from ${issue}`];
+    const head = issue === undefined ? rowHead(task, team, tree, names) : [...rowHead(task, team, tree, names), `from ${issue}`];
     return `${head.join(', ')} | ${cut(task.title, titleChars)}${waits}`;
 }
 /**
@@ -219,10 +220,10 @@ function issueOf(task) {
  * `T12 in-progress, p2, owner alpha, due 01-15, week 01-13, from lead, goals G1 | title`; a task imported from
  * GitHub is `from` its issue (`from gh:acme/web#7`).
  * With `team`, the id reads `<team>/T12`; `tree` gives the effective due, a waiting task's ready reasons and the
- * tasks of other sessions that need it, as in {@link formatShortTask}.
+ * tasks of other sessions that need it, as in {@link formatShortTask}; `names` labels its level.
  */
-export function formatTask(task, team, tree) {
-    const parts = rowHead(task, team, tree);
+export function formatTask(task, team, tree, names = DEFAULT_LEVEL_NAMES) {
+    const parts = rowHead(task, team, tree, names);
     if (task.week !== null) {
         parts.push(`week ${showStored(task.week, tree.zone)}`);
     }
@@ -398,7 +399,7 @@ export function featurePartsText(task, tree) {
  * size's cost beside the percent.
  */
 export function formatTaskDetail(task, events, tree, extras) {
-    const lines = [formatTask(task, undefined, tree)];
+    const lines = [formatTask(task, undefined, tree, extras.levelNames)];
     if (task.description !== null) {
         const [first = '', ...rest] = task.description.split('\n');
         lines.push(`description: ${first}`, ...rest.map((line) => (line.trim() === '' ? '' : `  ${line}`)));
@@ -467,14 +468,14 @@ export function formatTaskDetail(task, events, tree, extras) {
  * own branch `T2 (loop)`. Needs come in plan order, so the first branch leads to the next move. With `team`, the
  * read is that team's register, another than the caller's: its rows and its next move name it too (`web/T4`).
  */
-export function formatTaskTree(task, tree, titleChars, team = undefined) {
+export function formatTaskTree(task, tree, titleChars, team = undefined, names = DEFAULT_LEVEL_NAMES) {
     const node = (id) => {
         const found = tree.task(id);
         const away = tree.elsewhereOf(id);
         if (found !== undefined) {
-            return shortRow(found, titleChars, team, tree);
+            return shortRow(found, titleChars, team, tree, names);
         }
-        return away === undefined ? `${id} finished` : shortRow(away.task, titleChars, away.team, tree);
+        return away === undefined ? `${id} finished` : shortRow(away.task, titleChars, away.team, tree, names);
     };
     const down = (id) => {
         const found = tree.task(id);
@@ -541,7 +542,7 @@ export function waitingOnYouText({ task, needs, asks }) {
 export function formatWaitingOnYou(entry, titleChars, tree) {
     const needs = entry.needs.length === 0 ? '' : ` · needs your ${entry.needs.map((need) => need.id).join(', ')}`;
     const asks = entry.asks.length === 0 ? '' : ` · waits on your ${entry.asks.map((ask) => ask.kind).join(' and ')}`;
-    return `${shortRow(entry.task, titleChars, undefined, tree)}${needs}${asks}`;
+    return `${shortRow(entry.task, titleChars, undefined, tree, DEFAULT_LEVEL_NAMES)}${needs}${asks}`;
 }
 /**
  * The inbox line a task's new owner gets, under the giver's name, a due time in the team's `zone`:

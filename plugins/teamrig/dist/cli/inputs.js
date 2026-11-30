@@ -106,6 +106,23 @@ export function listOf(flag, text) {
     }
     return items;
 }
+/** `<key>=<value>` pairs of a comma list flag, each key once; the value may hold `=` (a path), never a comma. */
+export function pairsOf(flag, text) {
+    const pairs = new Map();
+    for (const item of text === undefined ? [] : listOf(`--${flag}`, text)) {
+        const at = item.indexOf('=');
+        const key = at < 0 ? '' : item.slice(0, at).trim();
+        const value = at < 0 ? '' : item.slice(at + 1).trim();
+        if (key === '' || value === '') {
+            throw new UsageError(`--${flag} "${item}" is no <name>=<value>`);
+        }
+        if (pairs.has(key)) {
+            throw new UsageError(`--${flag} names ${key} twice`);
+        }
+        pairs.set(key, value);
+    }
+    return pairs;
+}
 /** `--since 09:00`: a time in ms, as `parseTypedInstant` reads it. */
 export function instantOf(flag, text, times) {
     const instant = parseTypedInstant(text, times.nowMs, times.zone);

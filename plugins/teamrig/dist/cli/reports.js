@@ -3,6 +3,7 @@ import { checkDecisionLines } from "../decisions/lines.js";
 import { formatHireFlag } from "../hiring/due.js";
 import { FLAG_KINDS, formatFlag } from "../register/check.js";
 import { groupUnderFeatures } from "../register/feature.js";
+import { DEFAULT_LEVEL_NAMES } from "../register/level-names.js";
 import { planOrder } from "../register/tree.js";
 import { aheadText, formatShortTask, formatTask, formatWaitingOnYou } from "../register/views.js";
 import { formatSkillFlag } from "../skills/lint.js";
@@ -79,10 +80,10 @@ function firstOf(lines, shown) {
 }
 /**
  * `list`: every field of every row with `all`, in the given order, else the short form; each row ends with why it
- * sorts ahead of the next one ({@link aheadText}).
+ * sorts ahead of the next one ({@link aheadText}); `names` labels each level.
  */
-export function listLines(rows, all) {
-    return all ? rows.map((row, index) => `${formatTask(row.task, row.team, row.tree)}${aheadText(row, rows[index + 1])}`) : shortList(rows);
+export function listLines(rows, all, names = DEFAULT_LEVEL_NAMES) {
+    return all ? rows.map((row, index) => `${formatTask(row.task, row.team, row.tree, names)}${aheadText(row, rows[index + 1])}`) : shortList(rows, names);
 }
 function ownerOf({ task, team }) {
     return team === undefined ? task.owner : `${team}/${task.owner}`;
@@ -102,7 +103,7 @@ function ownerLine(owner, rows) {
  * feature's listed parts follow it, two spaces deeper ({@link groupUnderFeatures}); a part's place is its feature's,
  * so only the top rows say why they sort ahead, each of the next top row.
  */
-function shortList(rows) {
+function shortList(rows, names) {
     const owners = new Map();
     for (const row of rows) {
         owners.set(ownerOf(row), [...(owners.get(ownerOf(row)) ?? []), row]);
@@ -117,7 +118,7 @@ function shortList(rows) {
     const nextTop = new Map(tops.map((row, index) => [row, tops[index + 1]]));
     const line = ({ row, depth }) => {
         const ahead = depth === 0 ? aheadText(row, nextTop.get(row)) : '';
-        return `${'  '.repeat(depth)}${formatShortTask(row.task, SHORT_TITLE_CHARS, row.team, row.tree)}${ahead}`;
+        return `${'  '.repeat(depth)}${formatShortTask(row.task, SHORT_TITLE_CHARS, row.team, row.tree, names)}${ahead}`;
     };
     return fitBudget([`LIST ${rows.length} task(s)${ownerCount}${hint}`, ...summary, ...grouped.map(line)], SHORT_FORM_CHARS, (left) => `+${left} more (--all lists every task in full)`);
 }
