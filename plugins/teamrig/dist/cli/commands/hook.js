@@ -18,7 +18,7 @@ import { JsonlHintLog } from "../../hooks/hint-log.js";
 import { showsLiveTasks } from "../../hooks/live-tasks.js";
 import { requirementsNoteOnce } from "../../hooks/requirements-note.js";
 import { helperOf } from "../../hooks/helper-start.js";
-import { sessionStartContext, sessionStartReply } from "../../hooks/session-start.js";
+import { opensSession, sessionStartContext, sessionStartReply } from "../../hooks/session-start.js";
 import { treeNoteOf } from "../../hooks/tree-note.js";
 import { worktreeNoteOf } from "../../hooks/worktree-note.js";
 import { stopModelNotices } from "../../hooks/stop-model.js";
@@ -40,6 +40,8 @@ import { hookLogOf } from "../hook-logs.js";
 import { contextSourceIfTold, hostHomeIfKnown, hostNameOf, leadLaunchFrom, modelsIfKnown, pathsIfKnown, transcriptsIfKept, transcriptsOf } from "../host.js";
 import { openKit, renameDepsOf, rosterOf, rulesClockOf, teamZone } from "../kit.js";
 import { EXIT } from "../runtime.js";
+import { readStatus, seatOf } from "../status.js";
+import { statusSummary } from "../../status/report.js";
 import { hostSessionLookup } from "../session-process.js";
 import { projectRulesOf } from "../project-rules.js";
 import { keptRulesAboveOf, readTeamRules } from "../team-rules.js";
@@ -916,12 +918,20 @@ export async function sessionStart(args, runtime) {
     noPositionals(args);
     const { event } = await readHookInput(runtime);
     const found = await sessionTeam(event?.cwd, runtime);
+    const opens = opensSession(event?.start);
     switch (found.kind) {
-        case 'none':
+        case 'none': {
+            // No team here: no rules for the model, but the human still sees teamrig is running and how to start a team.
+            if (opens) {
+                writeReply(runtime, 'session-start', { notice: await statusNoticeOf(runtime, { kind: 'none' }, { kind: 'none', why: NO_TEAM_HERE }) });
+            }
             return EXIT.ok;
-        case 'broken':
-            writeReply(runtime, 'session-start', sessionStartReply(`${KIT_NAME}: no team, so no team rules: ${found.from} ${found.problem}`));
+        }
+        case 'broken': {
+            const notice = opens ? await statusNoticeOf(runtime, { kind: 'broken', problem: `${found.from} ${found.problem}` }, { kind: 'none', why: found.problem }) : undefined;
+            writeReply(runtime, 'session-start', sessionStartReply(`${KIT_NAME}: no team, so no team rules: ${found.from} ${found.problem}`, [notice]));
             return EXIT.ok;
+        }
         case 'team':
             break;
     }
@@ -967,6 +977,21 @@ export async function sessionStart(args, runtime) {
         // A team whose sessions all stopped has no watch; the first to start brings it back, before any turn ends.
         await ensureWatch(runtime, kit, kit.load.config).catch(() => undefined);
     }
-    writeReply(runtime, 'session-start', sessionStartReply(context, [parts.duplicateNote, parts.modelNote, parts.recordNote, parts.envBindNote, requirementsNote]));
+    const status = opens ? await statusNoticeOf(runtime, { kind: 'team', team: found.team, seat: startSeatOf(kit, parts) }, { kind: 'found', team: found.team, load: kit.load }) : undefined;
+    writeReply(runtime, 'session-start', sessionStartReply(context, [status, parts.duplicateNote, parts.modelNote, parts.recordNote, parts.envBindNote, requirementsNote]));
     return EXIT.ok;
+}
+/** What the TEAM install step says where no pointer names a team: the status line says "no team yet" in its place. */
+const NO_TEAM_HERE = 'no team found from here';
+/** The status line a session opens with (status/report.ts): the summary `teamrig doctor` prints first, from the same report. */
+async function statusNoticeOf(runtime, team, look) {
+    return statusSummary(await readStatus(runtime, team, look), KIT_NAME);
+}
+/** This tab's seat as the start found it: unknown where the config does not load, whose install step names that instead. */
+function startSeatOf(kit, parts) {
+    if (kit.load.status !== 'loaded') {
+        return { kind: 'unknown' };
+    }
+    const roster = new Roster(kit.load.config, kit.paths.team, parts.renames);
+    return seatOf(roster, kit.load.config, rosterIdOf(roster, parts.session));
 }

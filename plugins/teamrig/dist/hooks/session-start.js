@@ -163,6 +163,15 @@ export function sessionStartContext(input) {
     return fitContext(rules, notes, input.teamRules, command);
 }
 /**
+ * The starts the human opened, which show the status line (status/report.ts, T6213): a fork, a /clear or a
+ * compaction keeps a window where it was already seen.
+ */
+const OPENED_STARTS = new Set(['new', 'resumed']);
+/** Whether a start shows the status line: one the human opened, or one whose host tells no kind, so none is missed. */
+export function opensSession(start) {
+    return start === undefined || OPENED_STARTS.has(start);
+}
+/**
  * The start hook's reply: the context goes to the session, and the notices, when there are any, to the human as
  * one notice, a line each: the human alone can change the model or the effort, or install what teamrig lacks.
  */
