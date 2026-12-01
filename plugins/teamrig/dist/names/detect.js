@@ -38,23 +38,23 @@ export async function adoptTitle(deps, own, id, title) {
             return { kind: 'refused', title, reason: outcome.reason };
     }
 }
-/** The SessionStart note: what happened to the title, or undefined when there is nothing to say. */
-export function sessionStartNote(outcome) {
+/** The SessionStart note: what happened to the title the session has in `host`, or undefined when there is nothing to say. */
+export function sessionStartNote(outcome, host) {
     switch (outcome.kind) {
         case 'none':
         case 'unchanged':
             return undefined;
         case 'recorded':
-            return `This session was renamed in Claude Code, so its team name is now \`${outcome.rename.to}\` (was \`${outcome.rename.from}\`); the old name still finds it.`;
+            return `This session was renamed in ${host}, so its team name is now \`${outcome.rename.to}\` (was \`${outcome.rename.from}\`); the old name still finds it.`;
         case 'refused':
-            return `This session's Claude Code title "${outcome.title}" is not its team name: ${outcome.reason}.`;
+            return `This session's ${host} title "${outcome.title}" is not its team name: ${outcome.reason}.`;
         case 'failed':
-            return `This session's Claude Code title could not be checked against its team name (${outcome.error}); the next prompt tries again.`;
+            return `This session's ${host} title could not be checked against its team name (${outcome.error}); the next prompt tries again.`;
     }
 }
-/** The prompt hook's note: one line when a rename was recorded; quiet otherwise, as it runs on every prompt. */
-export function promptNote(outcome, command) {
+/** The prompt hook's note: one line when a rename of the title in `host` was recorded; quiet otherwise, as it runs on every prompt. */
+export function promptNote(outcome, command, host) {
     return outcome.kind === 'recorded'
-        ? `${command}: this session's team name is now \`${outcome.rename.to}\` (was \`${outcome.rename.from}\`), from its Claude Code title; the old name still finds it.`
+        ? `${command}: this session's team name is now \`${outcome.rename.to}\` (was \`${outcome.rename.from}\`), from its ${host} title; the old name still finds it.`
         : undefined;
 }

@@ -7,6 +7,7 @@ import { recordConfigDir } from "../../budget/config-dir.js";
 import { errorMessage } from "../../core/guards.js";
 import { KIT_NAME, resolveKitHome } from "../../core/home.js";
 import { routeReminderOf } from "../../inbox/route.js";
+import { compactedShownMark } from "../../inbox/shown.js";
 import { boundPromptNote, boundStartNote, tabTitleFor } from "../../hooks/bind.js";
 import { modelCheckLine } from "../../hooks/model-check.js";
 import { ModelNoticeStore } from "../../hooks/model-notices.js";
@@ -14,7 +15,7 @@ import { sentMessageOf } from "../../hooks/cold-send.js";
 import { failedSendLine, failedSendOf } from "../../hooks/failed-send.js";
 import { deliveredSendOf } from "../../hooks/route-reminder.js";
 import { JsonlHintLog } from "../../hooks/hint-log.js";
-import { showsLiveTasks } from "../../hooks/live-tasks.js";
+import { COMPACT_SOURCE, showsLiveTasks } from "../../hooks/live-tasks.js";
 import { requirementsNoteOnce } from "../../hooks/requirements-note.js";
 import { helperOf } from "../../hooks/helper-start.js";
 import { sessionStartContext, sessionStartReply } from "../../hooks/session-start.js";
@@ -36,14 +37,16 @@ import { RefreshStore } from "../../refresh/store.js";
 import { readContextTokens } from "../../refresh/usage.js";
 import { noPositionals } from "../args.js";
 import { hookLogOf } from "../hook-logs.js";
-import { contextSourceIfTold, hostHomeIfKnown, leadLaunchFrom, modelsIfKnown, pathsIfKnown, transcriptsIfKept, transcriptsOf } from "../host.js";
+import { contextSourceIfTold, hostHomeIfKnown, hostNameOf, leadLaunchFrom, modelsIfKnown, pathsIfKnown, transcriptsIfKept, transcriptsOf } from "../host.js";
 import { openKit, renameDepsOf, rosterOf, rulesClockOf, teamZone } from "../kit.js";
 import { EXIT } from "../runtime.js";
 import { hostSessionLookup } from "../session-process.js";
+import { projectRulesOf } from "../project-rules.js";
 import { keptRulesAboveOf, readTeamRules } from "../team-rules.js";
 import { loadTree } from "../tree.js";
 import { bindAfterClear, bindHintOnce, bindNamedTab, bindTab, inboxLinesFor, readTitle } from "./hook-bind.js";
 import { helperGateReply, promptBudgetLine, stopBudgetLines } from "./hook-budget.js";
+import { inboxDepsOf } from "./inbox.js";
 import { ensureWatch } from "./issue-watch.js";
 import { turnEndIdlePass } from "./hook-turn-end-pass.js";
 import { leaderDigestText } from "./hook-leader-digest.js";
@@ -64,7 +67,8 @@ import { dbWriteGuardReplyOf, execGuardReplyOf, installGuardReplyOf, packageGuar
 import { checkHooklessTabs } from "./hook-hookless.js";
 import { dueFactsAt, inMeetingNow } from "./hook-refresh-mod.js";
 import { recordSessionStart } from "./hook-session-record.js";
-import { envSession, hookScopeOf, readHookInput, sessionScopeOf, sessionTeam, startSessionOf, teamScopeOf, teamSessionOf, turnLeadPathsOf, writeReply } from "./hook-input.js";
+import { envSession, hookScopeOf, readHookInput, sessionScopeOf, sessionTeam, startSessionOf, teamScopeOf, teamSessionOf, turnLeadPathsOf } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 import { recordTabNeed } from "./hook-tab-need.js";
 import { tabStatusOn, tabTitleOf } from "./hook-tab-status.js";
 import { logPrompt, logReply, logStart, noteLastTyped, promptOriginOf, sentPromptOf } from "./hook-turn-log.js";
@@ -314,8 +318,8 @@ export async function inboxReminder(args, runtime) {
     const title = await readTitle(runtime, event);
     const own = { team: kit.paths.team, roster: await rosterOf(runtime, kit, config) };
     const binding = await bindTab(runtime, kit, own, hostSession, title);
-    const bound = boundPromptNote(binding.outcome, own, KIT_NAME);
-    const renamed = promptNote(await titleOutcome(runtime, kit, config, hostSession, title), KIT_NAME);
+    const bound = boundPromptNote(binding.outcome, own, KIT_NAME, hostNameOf(runtime));
+    const renamed = promptNote(await titleOutcome(runtime, kit, config, hostSession, title), KIT_NAME, hostNameOf(runtime));
     const hint = await bindHintOnce(runtime, kit, binding, hostSession);
     // Found like a rename: `$TEAMRIG_SESSION` first, so a session is shown its lines before its first `inbox read`.
     const session = await teamSessionOf(runtime, kit, own.roster, hostSession);
@@ -467,13 +471,14 @@ const UNKNOWN_START = { session: undefined, cwd: undefined, transcript: undefine
  * set the team up keeps its identity across a compact or resume; after a refresh or a compaction its live
  * tasks; whether it runs on its configured model and effort; its verifying tasks; and where the team sits
  * in a tree of teams, read from every team config of the kit home. It records the Claude Code process the session
- * started in and the team's Claude config dir (budget/config-dir.ts), binds a tab `$TEAMRIG_SESSION` names to that session in the inbox marks, marks a /clear or a compaction in the session's turn log and prunes the log's old hours (hook-turn-log.ts).
+ * started in and the team's Claude config dir (budget/config-dir.ts), binds a tab `$TEAMRIG_SESSION` names to that session in the inbox marks, marks a /clear or a compaction in the session's turn log and prunes the log's old hours (hook-turn-log.ts),
+ * and after a compaction has the prompt hook show its unread inbox lines again.
  */
 async function teamPartsOf(runtime, kit, config, start) {
     const title = await readTitle(runtime, start);
     const hostSession = start.session;
     const bound = hostSession === undefined ? undefined : await startBindNoteOf(runtime, kit, config, start.source, hostSession, title);
-    const renamed = sessionStartNote(await titleOutcome(runtime, kit, config, hostSession, title));
+    const renamed = sessionStartNote(await titleOutcome(runtime, kit, config, hostSession, title), hostNameOf(runtime));
     const titleNote = bound === undefined || renamed === undefined ? (bound ?? renamed) : `${bound} ${renamed}`;
     const { renames } = await new JsonlRenameLog(runtime.files, kit.paths.renames).read();
     const roster = new Roster(config, kit.paths.team, renames);
@@ -491,12 +496,17 @@ async function teamPartsOf(runtime, kit, config, start) {
         }
     }
     const recorded = id === undefined || hostSession === undefined ? undefined : await recordSessionStart(runtime, kit, roster.ids, id, hostSession, start.transcript);
+    if (id !== undefined && hostSession !== undefined && start.source === COMPACT_SOURCE) {
+        // As logStart: a start never fails for its bookkeeping; the lines then stay as shown, as before T4228.
+        await forgetShownAtCompact(runtime, kit, id, hostSession).catch(() => undefined);
+    }
     const envBindNote = fromEnv === undefined || id === undefined || hostSession === undefined ? undefined : await bindNamedTab(runtime, kit, id, hostSession);
     return {
         recordNote: recorded?.failure,
         envBindNote,
         duplicateNote: recorded?.duplicate,
-        teamRules: await readTeamRules(runtime, kit, kitTree),
+        // A project's rules file the session's host cannot read comes after the teams' own, which keep the room first (T6158).
+        teamRules: [...(await readTeamRules(runtime, kit, kitTree)), ...(await projectRulesOf(runtime, config.hosts, start.cwd))],
         keptRulesAbove: keptRulesAboveOf(kit, kitTree),
         renames,
         titleNote,
@@ -512,6 +522,13 @@ async function teamPartsOf(runtime, kit, config, start) {
     };
 }
 /**
+ * At a compaction, marks the session's inbox as shown through no line for its host session (inbox/shown.ts):
+ * the turns that showed its unread lines are gone from the context the session keeps.
+ */
+async function forgetShownAtCompact(runtime, kit, id, hostSession) {
+    await inboxDepsOf(runtime, kit.paths).shown.append(compactedShownMark(id, hostSession, new Date(runtime.clock.now())));
+}
+/**
  * The SessionStart note for a tab bound as it started: by its title, else, after a /clear, by the Claude
  * Code process its session refreshed in (a /clear keeps the process; the title may name no session).
  */
@@ -519,7 +536,7 @@ async function startBindNoteOf(runtime, kit, config, source, hostSession, title)
     const roster = await rosterOf(runtime, kit, config);
     const { outcome } = await bindTab(runtime, kit, { team: kit.paths.team, roster }, hostSession, title);
     if (source !== 'clear' || outcome.kind === 'kept' || outcome.kind === 'bound') {
-        return boundStartNote(outcome);
+        return boundStartNote(outcome, hostNameOf(runtime));
     }
     return bindAfterClear(runtime, kit, roster, hostSession);
 }

@@ -170,7 +170,7 @@ function endedInShutdown(endedAt, shutdown) {
 }
 const CAUSE_WORDS = {
     shutdown: 'The computer restarted (an update or a shutdown) and this session was restored automatically.',
-    killed: "This session's Claude Code ended without exiting (a power loss, a crash or a forced close of its window) and was reopened by teamrig restore.",
+    killed: "This session's AI CLI ended without exiting (a power loss, a crash or a forced close of its window) and was reopened by teamrig restore.",
     closed: "This session's tab was closed while it still had work and was reopened by teamrig restore.",
 };
 /** The error code Claude Code names for an expired or missing login (src/restore/turn-error.ts). */

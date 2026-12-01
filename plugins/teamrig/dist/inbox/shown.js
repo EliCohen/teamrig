@@ -1,8 +1,17 @@
+import { MARK_VERSION } from "./marks.js";
 import { unreadOf } from "./unread.js";
 export const INJECT_CAPS = { maxLines: 5, maxChars: 1500 };
 /** The newest mark the hook left for `hostSession` on `area`; null when it showed it none of the area's lines. */
 export function newestShownOf(marks, area, hostSession) {
     return hostSession === null ? null : (marks.findLast((mark) => mark.area === area && mark.hostSession === hostSession) ?? null);
+}
+/**
+ * The mark a compaction leaves for `hostSession` on `area`: shown through no line, so the next prompt shows its
+ * unread lines again. A compaction keeps the host's session id but drops the turns that showed them (T4228);
+ * a line read stays read, as the read marks are apart.
+ */
+export function compactedShownMark(area, hostSession, at) {
+    return { v: MARK_VERSION, area, line: 0, at: at.toISOString(), hostSession, lastLineHash: null };
 }
 /**
  * The newest mark the hook left on `area` for any Claude Code session: how far the area's session saw its inbox at a

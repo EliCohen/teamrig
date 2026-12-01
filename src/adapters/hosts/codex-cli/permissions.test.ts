@@ -1,0 +1,163 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { JsonRecord, PermissionsAnswer } from '../../../plugin-api/index.ts';
+import { codexPermissions } from './permissions.ts';
+
+const permissions = codexPermissions({}, 'linux');
+const { document } = permissions;
+
+function valueOf<T>(answer: PermissionsAnswer<T>): T {
+  assert.ok(answer.ok, answer.ok ? '' : answer.problem);
+  return answer.value;
+}
+
+describe('codexPermissions document', () => {
+  it('keeps teamrig.rules in the rules folder of Codex home, CODEX_HOME first, on each platform', () => {
+    assert.equal(document.path('/people/one'), '/people/one/.codex/rules/teamrig.rules');
+    assert.equal(codexPermissions({ CODEX_HOME: '/opt/codex' }, 'linux').document.path('/people/one'), '/opt/codex/rules/teamrig.rules');
+    assert.equal(codexPermissions({ CODEX_HOME: '  ' }, 'linux').document.path('/people/one'), '/people/one/.codex/rules/teamrig.rules');
+    assert.equal(codexPermissions({}, 'win32').document.path('C:\\people\\one'), 'C:\\people\\one\\.codex\\rules\\teamrig.rules');
+    assert.equal(document.backupName, 'codex-rules');
+    assert.equal(document.backupExtension, '.rules');
+  });
+
+  it('prints one prefix_rule line per rule, allow before forbidden, after a comment header', () => {
+    const text = document.format({ allow: ['teamrig list', 'teamrig show'], deny: ['printenv'] });
+    assert.deepEqual(text.split('\n').slice(1), [
+      'prefix_rule(pattern = ["teamrig", "list"], decision = "allow")',
+      'prefix_rule(pattern = ["teamrig", "show"], decision = "allow")',
+      'prefix_rule(pattern = ["printenv"], decision = "forbidden")',
+      '',
+    ]);
+    assert.ok(text.startsWith('# '));
+  });
+
+  it('reads back every record it writes, words with quotes, backslashes and spaces too', () => {
+    const records: readonly JsonRecord[] = [
+      { allow: [], deny: [] },
+      { allow: ['teamrig list'], deny: [] },
+      { allow: ['Bash(git status)', 'say "hi"', 'C:\\tools\\kit run', 'two  spaces'], deny: ['kubectl get secret', 'Get-ChildItem env:'] },
+    ];
+    for (const record of records) {
+      assert.deepEqual(valueOf(document.parse(document.format(record))), record);
+    }
+  });
+
+  it('reads blank and comment lines as nothing, and CRLF line ends as LF', () => {
+    const text = '# a note\r\n\r\nprefix_rule(pattern = ["teamrig", "list"], decision = "allow")\r\n   \r\n';
+    assert.deepEqual(valueOf(document.parse(text)), { allow: ['teamrig list'], deny: [] });
+    assert.deepEqual(valueOf(document.parse('')), { allow: [], deny: [] });
+  });
+
+  it('refuses any line format would not print, naming its line number and never quoting it', () => {
+    const foreign = [
+      'prefix_rule(pattern = ["git"], decision = "prompt")',
+      "prefix_rule(pattern = ['git'], decision = \"allow\")",
+      'prefix_rule(pattern = ["git"],decision = "allow")',
+      'prefix_rule(pattern = [], decision = "allow")',
+      'prefix_rule(pattern = ["git", 1], decision = "allow")',
+      'prefix_rule(pattern = ["git"], decision = "allow", justification = "token-abc")',
+      'host_executable(name = "git", paths = ["/usr/bin/git",])',
+      "host_executable(name = 'git', paths = [\"/usr/bin/git\"])",
+      'host_executable(name = "git", paths = ["usr/bin/git"])',
+      'host_executable(name = "git", paths = ["/usr/bin/hg"])',
+      'host_executable(name = "a/b", paths = ["/usr/bin/b"])',
+      'host_executable(name = "git", paths = [])',
+      'host_executable(name="git", paths = ["/usr/bin/git"])',
+    ];
+    for (const line of foreign) {
+      const answer = document.parse(`# header\n${line}\n`);
+      assert.deepEqual(answer, { ok: false, problem: 'line 2 is not a prefix_rule or host_executable line teamrig writes' }, line);
+    }
+  });
+});
+
+describe('codexPermissions program pins', () => {
+  const pins = permissions.programPins;
+  const windows = codexPermissions({}, 'win32');
+
+  it('prints a host_executable line per pinned program, after the header and before the rules', () => {
+    const text = document.format({ programs: { teamrig: ['/kit/bin/teamrig'] }, allow: ['teamrig list'], deny: [] });
+    assert.deepEqual(text.split('\n').slice(1), ['host_executable(name = "teamrig", paths = ["/kit/bin/teamrig"])', 'prefix_rule(pattern = ["teamrig", "list"], decision = "allow")', '']);
+  });
+
+  it('reads back every pinned record it writes, on linux and on Windows', () => {
+    const linux: JsonRecord = { programs: { teamrig: ['/kit/bin/teamrig', '/opt/kit/teamrig'] }, allow: ['teamrig list'], deny: ['printenv'] };
+    assert.deepEqual(valueOf(document.parse(document.format(linux))), linux);
+    const win: JsonRecord = { programs: { teamrig: ['C:\\k\\bin\\teamrig.cmd', 'C:\\k\\bin\\teamrig', '\\\\share\\k\\TEAMRIG.EXE'] }, allow: ['teamrig list'], deny: [] };
+    assert.deepEqual(valueOf(windows.document.parse(windows.document.format(win))), win);
+  });
+
+  it('refuses a second pin of one program, since Codex keeps only the last', () => {
+    const line = 'host_executable(name = "teamrig", paths = ["/kit/bin/teamrig"])';
+    assert.deepEqual(document.parse(`${line}\n${line}\n`), { ok: false, problem: 'line 2 pins a program an earlier line pins' });
+  });
+
+  it('refuses on linux a Windows path, and on Windows a relative one', () => {
+    const winLine = 'host_executable(name = "teamrig", paths = ["C:\\\\k\\\\bin\\\\teamrig.cmd"])';
+    assert.equal(windows.document.parse(winLine).ok, true);
+    assert.equal(document.parse(winLine).ok, false);
+    assert.equal(windows.document.parse('host_executable(name = "teamrig", paths = ["bin\\\\teamrig.cmd"])').ok, false);
+  });
+
+  it('reads the pinned files of a program, none when it has no pin', () => {
+    assert.ok(pins !== undefined);
+    assert.deepEqual(pins.read({ programs: { teamrig: ['/kit/bin/teamrig'] } }, 'teamrig'), ['/kit/bin/teamrig']);
+    assert.deepEqual(pins.read({ programs: { teamrig: ['/kit/bin/teamrig'] } }, 'git'), []);
+    assert.deepEqual(pins.read({ allow: [] }, 'teamrig'), []);
+  });
+
+  it('writes a pin in place of the old one, every other setting and pin as it was', () => {
+    assert.ok(pins !== undefined);
+    const settings: JsonRecord = { programs: { teamrig: ['/old/teamrig'], git: ['/usr/bin/git'] }, allow: ['teamrig list'], deny: ['printenv'] };
+    assert.deepEqual(valueOf(pins.write(settings, 'teamrig', ['/new/teamrig'])), { programs: { teamrig: ['/new/teamrig'], git: ['/usr/bin/git'] }, allow: ['teamrig list'], deny: ['printenv'] });
+  });
+
+  it('refuses to write a pin Codex would not load: relative, misnamed, empty, or a name with a separator', () => {
+    assert.ok(pins !== undefined);
+    for (const [program, files] of [
+      ['teamrig', ['bin/teamrig']],
+      ['teamrig', ['/kit/bin/other']],
+      ['teamrig', []],
+      ['a/teamrig', ['/kit/a/teamrig']],
+    ] as const) {
+      assert.equal(pins.write({}, program, files).ok, false, `${program} ${files.join(',')}`);
+    }
+  });
+
+  it('keeps the pins when the allow list changes', () => {
+    const settings: JsonRecord = { programs: { teamrig: ['/kit/bin/teamrig'] }, allow: [], deny: [] };
+    assert.deepEqual(valueOf(permissions.writeAllow(settings, ['teamrig list'])), { programs: { teamrig: ['/kit/bin/teamrig'] }, allow: ['teamrig list'], deny: [] });
+  });
+});
+
+describe('codexPermissions rules', () => {
+  it('reads the allow and forbidden rules, a malformed allow list as a problem, and no bypass', () => {
+    assert.deepEqual(permissions.read({}), { allow: { ok: true, value: [] }, deny: [], bypass: undefined });
+    assert.deepEqual(permissions.read({ allow: ['teamrig list'], deny: ['printenv', 3] }), { allow: { ok: true, value: ['teamrig list'] }, deny: ['printenv'], bypass: undefined });
+    assert.deepEqual(permissions.read({ allow: [1] }).allow, { ok: false, problem: 'allow is not a list of texts' });
+  });
+
+  it('puts a new allow list in place and keeps the forbidden rules', () => {
+    assert.deepEqual(valueOf(permissions.writeAllow({ allow: ['old'], deny: ['printenv'] }, ['teamrig list'])), { allow: ['teamrig list'], deny: ['printenv'] });
+  });
+
+  it('words one prefix rule per command prefix, and no trusted routes', () => {
+    assert.deepEqual(permissions.prefixAllowRules('teamrig list'), ['teamrig list']);
+    assert.equal(permissions.routes, undefined);
+    assert.notEqual(permissions.allowSetting, permissions.denySetting);
+  });
+
+  it('gives command deny lines only, no bare env, and the PowerShell ones on Windows alone', () => {
+    const linux = permissions.denyLines('linux');
+    const windows = permissions.denyLines('win32');
+    assert.ok(linux.includes('printenv'));
+    assert.ok(!linux.includes('env') && !windows.includes('env'), 'a bare env prefix would refuse env NAME=value command');
+    assert.ok(windows.includes('Get-ChildItem env:'));
+    assert.ok(!linux.includes('Get-ChildItem env:'));
+    assert.deepEqual(permissions.denyLines('darwin'), linux);
+    for (const line of windows) {
+      assert.ok(!/[()*~]/.test(line), `${line} is not a command prefix`);
+    }
+  });
+});

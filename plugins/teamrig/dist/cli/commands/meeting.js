@@ -32,7 +32,7 @@ import { loadTree } from "../tree.js";
 import { weekLineOf } from "./budget.js";
 import { inboxDepsOf, read } from "./inbox.js";
 import { decidedByOf, decisionAgendaOf } from "./meeting-registers.js";
-import { agendaMeetingLines, meetingEndScheduled, meetingStartNow, meetingStartScheduled, ownMeetingIdOf } from "./meetings.js";
+import { agendaMeetingLines, clearForDailyStart, meetingEndScheduled, meetingStartNow, meetingStartScheduled, ownMeetingIdOf } from "./meetings.js";
 import { taskTreeOf, weekFitOf } from "./register.js";
 import { foldStats, statsTopLines } from "./stats.js";
 /** The caller's team, refused unless the caller is its lead: the meeting is the lead's with the owner, over its subtree. */
@@ -220,6 +220,7 @@ export async function meetingStart(args, runtime) {
         await printAgenda(args, runtime, mk, phase);
         return EXIT.ok;
     }
+    await clearForDailyStart(args, runtime);
     const before = stoppedAt(phase);
     const meeting = {
         startedAt: new Date(mk.now).toISOString(),

@@ -8,7 +8,8 @@ import { openKit, rulesClockOf } from "../kit.js";
 import { EXIT } from "../runtime.js";
 import { keptRulesAboveOf, readTeamRules } from "../team-rules.js";
 import { loadTree } from "../tree.js";
-import { envSession, readHookInput, sessionTeam, startSessionOf, writeReply } from "./hook-input.js";
+import { envSession, readHookInput, sessionTeam, startSessionOf } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 /**
  * A helper's start context, read-only: the rename log, the rules.md of its team and of each team above
  * it, and the session that started it, found as that session's own start finds it (`$TEAMRIG_SESSION`, else the area its Claude Code

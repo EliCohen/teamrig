@@ -6,7 +6,7 @@ import { firstHint, JsonlHintLog } from "../../hooks/hint-log.js";
 import { injectFor } from "../../inbox/inject.js";
 import { RefreshStore } from "../../refresh/store.js";
 import { hookLogOf } from "../hook-logs.js";
-import { transcriptsIfKept } from "../host.js";
+import { hostNameOf, transcriptsIfKept } from "../host.js";
 import { hostSessionAbove } from "../session-process.js";
 import { loadTree } from "../tree.js";
 import { inboxDepsOf } from "./inbox.js";
@@ -62,10 +62,10 @@ export async function bindAfterClear(runtime, kit, roster, hostSession) {
             return refreshedIn(states, pid, now);
         };
         const bound = await bindByProcess({ marks: inboxDepsOf(runtime, kit.paths).marks, refreshedHere }, hostSession, now);
-        return bound === undefined ? undefined : processBoundNote(bound.id);
+        return bound === undefined ? undefined : processBoundNote(bound.id, hostNameOf(runtime));
     }
     catch (error) {
-        return `${KIT_NAME} could not bind this tab by its Claude Code process (${errorMessage(error)}).`;
+        return `${KIT_NAME} could not bind this tab by its ${hostNameOf(runtime)} process (${errorMessage(error)}).`;
     }
 }
 /**

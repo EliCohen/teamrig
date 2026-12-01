@@ -1,5 +1,6 @@
 import { dirname, join, relative, sep } from 'node:path';
 import { errorCode, errorMessage } from "../core/guards.js";
+import { branchLine, bundleName, deleteLandedBranch } from "./branch-delete.js";
 /**
  * `teamrig worktree remove`: drop a linked git worktree without touching what its links point to. On Windows,
  * `git worktree remove` follows a directory junction (such as a `node_modules` linked in from the main checkout)
@@ -144,10 +145,6 @@ function planBranch(git, request, top, branch) {
         return `git cannot read the commit ${branch} points at, so it cannot be saved before its delete: run without --delete-branch to keep it`;
     }
     return { name: branch, base, bundle: join(request.branchArchive, bundleName(branch, tip)) };
-}
-/** The bundle file a branch is saved to: its name made safe for a file name on every system, then its tip, so two saves never clash. */
-function bundleName(branch, tip) {
-    return `${branch.replaceAll(/[^A-Za-z0-9._-]/g, '-')}-${tip.slice(0, 7)}.bundle`;
 }
 /** The default branch that holds every commit of the detached HEAD at `top`; undefined when it holds not all, or git cannot tell. */
 function detachedMergedInto(git, top) {
@@ -322,14 +319,6 @@ export function describePlan(plan) {
         ...(plan.branch === undefined ? [] : [branchLine(plan.branch, 'would ')]),
     ];
 }
-/** The line telling a branch's delete, or with `would ` its dry run. */
-function branchLine(branch, would) {
-    if (branch.bundle === undefined) {
-        return `${would}${would === '' ? 'deleted' : 'delete'} branch ${branch.name}: every commit of it is on ${branch.base}`;
-    }
-    const save = would === '' ? `saved branch ${branch.name} to ${branch.bundle}, then deleted it` : `would save branch ${branch.name} to ${branch.bundle}, then delete it`;
-    return `${save}: each of its commits is on ${branch.base} by subject (a rebase merge changed its patch)`;
-}
 /** What a dry run on a leftover would do, one line per step. */
 export function describeLeftover(plan) {
     const under = plan.folders.length - 1;
@@ -339,7 +328,7 @@ export function describeLeftover(plan) {
     ];
 }
 /** Why Windows most often keeps a folder it was asked to delete. */
-const HELD_BY_A_PROGRAM = 'a program with its working folder inside it (often a Claude Code tab started there) keeps Windows from deleting it';
+const HELD_BY_A_PROGRAM = 'a program with its working folder inside it (often an AI CLI tab started there) keeps Windows from deleting it';
 /** Why an empty folder of a leftover could not be removed, and what to do. */
 function folderFailure(folder, error) {
     const code = errorCode(error);
@@ -446,24 +435,11 @@ async function deletePlannedBranch(plan, ports, tell) {
     if (branch === undefined) {
         return undefined;
     }
-    if (branch.bundle !== undefined) {
-        try {
-            await ports.files.makeFolder(dirname(branch.bundle));
-        }
-        catch (error) {
-            return `cannot make ${dirname(branch.bundle)} to save ${branch.name} in: ${errorMessage(error)}; the branch is kept`;
-        }
-        const saved = ports.git.bundle(plan.mainDir, branch.name, branch.base, branch.bundle);
-        if (!saved.ok) {
-            return `cannot save ${branch.name} to ${branch.bundle}: ${saved.reason}; the branch is kept`;
-        }
+    const failure = await deleteLandedBranch(ports, plan.mainDir, branch);
+    if (failure === undefined) {
+        tell(branchLine(branch, ''));
     }
-    const deleted = ports.git.deleteBranch(plan.mainDir, branch.name);
-    if (!deleted.ok) {
-        return `git branch -D ${branch.name}: ${deleted.reason}`;
-    }
-    tell(branchLine(branch, ''));
-    return undefined;
+    return failure;
 }
 /**
  * Carries out a plan, telling each step as it is done. A link that fails its unlink or is still there after it stops

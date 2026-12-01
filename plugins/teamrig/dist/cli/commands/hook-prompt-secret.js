@@ -1,7 +1,7 @@
 import { promptSecretReason } from "../../hooks/prompt-secret.js";
 import { HistoryPending } from "../../secret-guard/history-pending.js";
 import { PromptSecrets } from "../../secret-guard/prompt-secrets.js";
-import { hostHomeIfKnown } from "../host.js";
+import { hostHomeIfKnown, hostNameOf } from "../host.js";
 /**
  * UserPromptSubmit, before anything else reads the prompt (T1481): the block for a prompt that holds a secret, after
  * cleaning the secret out of Claude Code's prompt history and recording the prompt as pending; undefined for a prompt
@@ -22,5 +22,5 @@ export async function promptSecretBlock(runtime, scope, hostSession, prompt) {
         ? { kind: 'unknown' }
         : await pending.blocked(hostSession, hostHome, found).then((clean) => (clean === undefined ? { kind: 'retry' } : { kind: 'cleaned', lines: clean.lines, pastes: clean.pastes }), () => ({ kind: 'failed' }));
     // The block also keeps the prompt out of the transcript.
-    return { verdict: { kind: 'block', reason: promptSecretReason(found, outcome), hidePrompt: true } };
+    return { verdict: { kind: 'block', reason: promptSecretReason(found, outcome, hostNameOf(runtime)), hidePrompt: true } };
 }

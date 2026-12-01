@@ -25,6 +25,7 @@ import {
 } from '../ports/host/index.ts';
 import { DEFAULT_HOST } from '../composition/adapters.ts';
 import type { HostSource } from '../composition/host-ports.ts';
+import type { SessionRecord } from '../sessions/record.ts';
 import type { LaunchHost } from '../config/launch.ts';
 import { isEffortLevel, type LaunchConfig } from '../config/types.ts';
 import type { ContextSource } from '../refresh/usage.ts';
@@ -363,6 +364,37 @@ export function listedUserHooksOf(runtime: Pick<CliRuntime, 'shippedHosts' | 'en
   });
 }
 
+/**
+ * The instruction files the hosts `ids` lists (a team's `hosts`, every shipped host when undefined) read in a folder,
+ * as plain file names, each once, in the hosts' order and then each host's own, leaving out the host `except` (the
+ * one whose setup asks): what that host is told to read too, so one rules file reaches every host of the team (T5577).
+ * A file a host reads below a folder of its own (`<folder>/<its folder>/<name>`) is no plain name and stays out,
+ * as is every file of a host whose paths port is not built. It never refuses.
+ */
+export function teamInstructionNamesOf(runtime: Pick<CliRuntime, 'shippedHosts' | 'env' | 'platform' | 'cwd'>, ids: readonly string[] | undefined, except: string | undefined): readonly string[] {
+  const seen = { env: runtime.env, platform: runtime.platform };
+  const shipped = new Map(Object.entries(runtime.shippedHosts));
+  const names = (ids ?? [...shipped.keys()]).filter((id) => id !== except).flatMap((id) => {
+    const paths = shipped.get(id)?.ports(seen).paths;
+    if (paths === undefined || isUnsupported(paths)) return [];
+    return paths.folderInstructions(runtime.cwd).flatMap((file) => plainNameIn(runtime.cwd, file));
+  });
+  return [...new Set(names)];
+}
+
+/**
+ * The name of `file` when it sits right in `folder`, compared part by part: an adapter may join with either separator
+ * (some join with the machine's own, whatever the run's platform), so a path module picked by that platform cannot tell.
+ */
+function plainNameIn(folder: string, file: string): readonly string[] {
+  const parts = (text: string): readonly string[] => text.split(/[\\/]+/u).filter((part) => part !== '');
+  const inFolder = parts(folder);
+  const ofFile = parts(file);
+  const name = ofFile.at(-1);
+  const sameFolder = ofFile.length === inFolder.length + 1 && inFolder.every((part, index) => part === ofFile[index]);
+  return sameFolder && name !== undefined && name !== '..' && name !== '.' ? [name] : [];
+}
+
 /** A hooks file of the person's whose host's lines run the kit launcher, with how teamrig's lines come out of it. */
 export interface KitLauncherHooks {
   readonly port: HostUserHooks;
@@ -575,11 +607,21 @@ export function stepsIfKnown(runtime: Pick<CliRuntime, 'host' | 'env' | 'platfor
   return isUnsupported(steps) ? undefined : steps;
 }
 
+/** What a text says for the host when no shipped adapter names it: never a host's own name. */
+export const UNNAMED_HOST = 'the AI CLI';
+
 /**
- * The run's host's name as people know it, or undefined on a host with no launcher: for a caller that goes on
- * without it, such as the status line, which never fails.
+ * The run's host's name as people know it, from its adapter's declaration (`ShippedHost.name`), its launcher built or
+ * not: a host whose sessions teamrig cannot start yet, such as Antigravity, is still the one a person works in, and a
+ * text naming another host there is wrong (T6154). A host no shipped adapter is (a team's own host) is named by its
+ * session launcher, never by the default host's declaration, which `hostIdOf` falls back to. Undefined when neither
+ * names it, for a caller that goes on without it, such as the status line, which never fails.
  */
-export function hostNameIfKnown(runtime: Pick<CliRuntime, 'host' | 'env' | 'platform'>): string | undefined {
+export function hostNameIfKnown(runtime: Pick<CliRuntime, 'host' | 'shippedHosts' | 'env' | 'platform'>): string | undefined {
+  const shipped = Object.values(runtime.shippedHosts).find((one) => one.ports === runtime.host);
+  if (shipped !== undefined) {
+    return shipped.name;
+  }
   const { launcher } = hostOf(runtime);
   return isUnsupported(launcher) ? undefined : launcher.programName;
 }
@@ -593,11 +635,20 @@ export function wakesThroughProgram(runtime: Pick<CliRuntime, 'host' | 'env' | '
   return !isUnsupported(launcher) && !isUnsupported(launcher.wake);
 }
 
-/** The run's host's name as people know it, from its launcher. A host with no launcher refuses with its own reason. */
-export function hostNameOf(runtime: Pick<CliRuntime, 'host' | 'env' | 'platform'>): string {
-  const { launcher } = hostOf(runtime);
-  if (isUnsupported(launcher)) {
-    throw new RefusedError(launcher.notice);
-  }
-  return launcher.programName;
+/**
+ * The run's host's name as people know it (`hostNameIfKnown`), for a text that names it: `UNNAMED_HOST` when no
+ * shipped adapter or session launcher names the run's host. It never refuses: a word in a text is no reason to stop a
+ * command.
+ */
+export function hostNameOf(runtime: Pick<CliRuntime, 'host' | 'shippedHosts' | 'env' | 'platform'>): string {
+  return hostNameIfKnown(runtime) ?? UNNAMED_HOST;
+}
+
+/**
+ * The name of the host a recorded session runs in, by its record's adapter id (absent: the default host), for a text
+ * about that session: in a team mixing AI CLIs it need not be the run's own host. `UNNAMED_HOST` when no shipped
+ * adapter has that id.
+ */
+export function recordHostNameOf(runtime: Pick<CliRuntime, 'shippedHosts'>, record: Pick<SessionRecord, 'host'>): string {
+  return runtime.shippedHosts[record.host ?? DEFAULT_HOST]?.name ?? UNNAMED_HOST;
 }

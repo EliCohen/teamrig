@@ -1,11 +1,12 @@
 import {
   isRecord,
   isStringArray,
+  jsonSettingsDocument,
+  type HostPaths,
   type HostPermissions,
   type JsonRecord,
   type PermissionsAnswer,
   type PermissionsReading,
-  type TrustedRoutesPlan,
 } from '../../../plugin-api/index.ts';
 
 /**
@@ -20,7 +21,6 @@ const DENY_KEY = 'deny';
 const TOOL_PERMISSION_KEY = 'toolPermission';
 const BYPASS_VALUE = 'always-proceed';
 const BARE_COMMAND_ALLOW = 'command(*)';
-const NO_ROUTES = 'Antigravity CLI has no auto-mode routes';
 
 /**
  * Only exact `command(...)` and root-relative `read_file(...)` rules without `~` or `*`:
@@ -74,20 +74,21 @@ function writeAllow(settings: JsonRecord, allow: readonly string[]): Permissions
   return { ok: true, value: { ...settings, [PERMISSIONS_KEY]: { ...permissions.value, [ALLOW_KEY]: [...allow] } } };
 }
 
-function noRoutes(): PermissionsAnswer<TrustedRoutesPlan> {
-  return { ok: false, problem: NO_ROUTES };
-}
+/** The name the person's settings are backed up under before a change, apart from other hosts' backups. */
+const BACKUP_NAME = 'antigravity-settings';
 
-/** The permissions port of the Antigravity CLI adapter. */
-export const antigravityPermissions: HostPermissions = {
+/** The permissions port of the Antigravity CLI adapter, over the person's own settings file where `paths` puts it. */
+export const antigravityPermissions = (paths: Pick<HostPaths, 'userSettings'>): HostPermissions => ({
+  document: jsonSettingsDocument((userHome) => paths.userSettings(userHome), BACKUP_NAME),
   allowSetting: `${PERMISSIONS_KEY}.${ALLOW_KEY}`,
   denySetting: `${PERMISSIONS_KEY}.${DENY_KEY}`,
-  routesSetting: 'none (Antigravity CLI has no routes setting)',
   read,
   denyLines: () => [...DENY_LINES],
   writeAllow,
   /** `agy 1.5.14` did not match trailing `*` (`command(echo *)`) in `allow` or `deny`, so prefix allow sync is empty. */
   prefixAllowRules: () => [],
-  installRoutes: () => noRoutes(),
-  uninstallRoutes: () => noRoutes(),
-};
+  /** Antigravity CLI has no setting of routes its automatic approval reads. */
+  routes: undefined,
+  /** It syncs no prefix allow rule (above), so no rule of teamrig's can approve another file of its name. */
+  programPins: undefined,
+});

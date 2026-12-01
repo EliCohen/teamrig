@@ -1,6 +1,6 @@
 import { basename, dirname, resolve } from 'node:path';
 import type { EntryKind, MoveProbe, ProgramsRead, TreeEntry, WorktreeFiles } from '../worktree/files.ts';
-import type { GitOutcome, WorktreeEntry, WorktreeGit } from '../worktree/git.ts';
+import type { GitOutcome, LocalBranch, LoggedCommit, WorktreeEntry, WorktreeGit } from '../worktree/git.ts';
 import type { WorktreePorts } from '../worktree/remove.ts';
 
 /** One thing in a fake tree: a folder, a file, or a link (a symlink or a junction) to `target`. */
@@ -198,6 +198,14 @@ export interface FakeGitAnswers {
   readonly deletion?: GitOutcome;
   /** Every local branch; `hasBranch` answers whether it lists the asked one. */
   readonly branches?: readonly string[] | undefined;
+  /** Every local branch with its tip, as `localBranches` lists them. */
+  readonly localBranches?: readonly LocalBranch[] | undefined;
+  /** The commits local branches hold and the base does not. */
+  readonly offBase?: readonly LoggedCommit[] | undefined;
+  /** The base's commits, newest first. */
+  readonly baseLog?: readonly LoggedCommit[] | undefined;
+  /** The patch id of each commit that changes anything, by id; `patchIds` answers from it, undefined as git that cannot tell. */
+  readonly patches?: Readonly<Record<string, string>> | undefined;
   readonly fetching?: GitOutcome;
   readonly adding?: GitOutcome;
   /** The URL of the remote `origin`. */
@@ -216,6 +224,8 @@ export class FakeWorktreeGit implements WorktreeGit {
   readonly bases: string[] = [];
   /** The base each `headCommitsNotOn` call compared with. */
   readonly headBases: string[] = [];
+  /** The ids each `patchIds` call asked for. */
+  readonly patchReads: (readonly string[])[] = [];
 
   private readonly answers: FakeGitAnswers;
   /** Runs after a removal that succeeds, such as deleting the worktree from a fake tree. */
@@ -286,6 +296,27 @@ export class FakeWorktreeGit implements WorktreeGit {
 
   hasBranch(_dir: string, branch: string): boolean | undefined {
     return this.answers.branches?.includes(branch);
+  }
+
+  localBranches(): readonly LocalBranch[] | undefined {
+    return this.answers.localBranches;
+  }
+
+  commitsOffBase(): readonly LoggedCommit[] | undefined {
+    return this.answers.offBase;
+  }
+
+  baseLog(): readonly LoggedCommit[] | undefined {
+    return this.answers.baseLog;
+  }
+
+  patchIds(_dir: string, ids: readonly string[]): ReadonlyMap<string, string> | undefined {
+    this.patchReads.push(ids);
+    const patches = this.answers.patches;
+    if (patches === undefined) {
+      return undefined;
+    }
+    return new Map(ids.flatMap((id) => (Object.hasOwn(patches, id) ? [[id, patches[id] ?? '']] : [])));
   }
 
   fetch(dir: string, remote: string, branch: string): GitOutcome {

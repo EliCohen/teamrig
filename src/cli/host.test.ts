@@ -8,7 +8,7 @@ import { DEFAULT_SECRET_PATHS } from '../secret-guard/paths.ts';
 import { secretRulesOf } from '../secret-guard/rules.ts';
 import { codexUserHooks } from '../adapters/hosts/codex-cli/user-hooks.ts';
 import { bareHost } from '../testing/bare-host.ts';
-import { HOOKS_ONLY_HOST, hostNaming, hostReadingLines, hostRunning, hostStarting, NO_PATHS_HOST, SHIPPED_HOST, SHIPPED_REPO_GLOBS, shippedHost, UNKNOWN_PLACES_HOST } from '../testing/host.ts';
+import { HOOKS_ONLY_HOST, hostCalled, hostNaming, hostReadingLines, hostRunning, hostStarting, NO_PATHS_HOST, SHIPPED_HOST, SHIPPED_REPO_GLOBS, shippedHost, UNKNOWN_PLACES_HOST } from '../testing/host.ts';
 import { quietWorld } from '../testing/quiet-world.ts';
 import { shippedModels } from '../testing/shipped-models.ts';
 import { shippedSteps } from '../testing/shipped-steps.ts';
@@ -21,6 +21,8 @@ import {
   hostHomeOf,
   hostNameIfKnown,
   hostNameOf,
+  recordHostNameOf,
+  UNNAMED_HOST,
   hostOf,
   identityOf,
   launcherIfTold,
@@ -41,6 +43,7 @@ import {
   sessionVariablesOf,
   stepsIfKnown,
   stepsOf,
+  teamInstructionNamesOf,
   transcriptsFolderOf,
   transcriptsIfKept,
   transcriptsOf,
@@ -297,6 +300,31 @@ describe('repoGlobsOf', () => {
   });
 });
 
+describe('teamInstructionNamesOf', () => {
+  const project = join('/', 'work', 'app');
+  /** A host reading AGENTS.md, CLAUDE.md as the shipped host does, a file below a folder, and one joined with `\`. */
+  const AGENTS_HOST: HostSource = (given) => {
+    const shippedPaths = SHIPPED_HOST(given).paths;
+    if (isUnsupported(shippedPaths)) throw new Error(shippedPaths.notice);
+    return {
+      ...SHIPPED_HOST(given),
+      paths: { ...shippedPaths, folderInstructions: (folder) => [join(folder, 'AGENTS.md'), join(folder, 'CLAUDE.md'), join(folder, '.agents', 'RULES.md'), `${folder}\\GEMINI.md`] },
+    };
+  };
+  const shippedHosts = { shipped: shippedHost(SHIPPED_HOST), agents: shippedHost(AGENTS_HOST), 'no-paths': shippedHost(NO_PATHS_HOST) };
+  const runtime = { shippedHosts, env: {}, platform: 'linux' as const, cwd: project };
+
+  it("gives the plain names the listed hosts read in a folder, in the team's order, each once, leaving out the asking host and files below a folder (T5577)", () => {
+    assert.deepEqual(teamInstructionNamesOf(runtime, ['agents', 'shipped', 'no-paths'], 'other'), ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CLAUDE.local.md']);
+    assert.deepEqual(teamInstructionNamesOf(runtime, ['shipped', 'agents'], 'agents'), ['CLAUDE.md', 'CLAUDE.local.md']);
+  });
+
+  it('reads every shipped host when the team lists none, and gives nothing for a host unknown or whose folders are not known', () => {
+    assert.deepEqual(teamInstructionNamesOf(runtime, undefined, 'shipped'), ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']);
+    assert.deepEqual(teamInstructionNamesOf(runtime, ['no-paths', 'missing'], undefined), []);
+  });
+});
+
 describe('secretFilesOf', () => {
   it('gives the secret guard the files of every shipped host, whatever host the run works in', () => {
     const { shippedHosts, platform } = quietWorld();
@@ -336,7 +364,7 @@ describe('secretFilesOf', () => {
       seen.push(given);
       return BARE;
     };
-    secretFilesOf({ host: watching, shippedHosts: { watching: { ports: watching, sessionVariables: { marks: [], identity: [] }, repoGlobs: [] } }, env: { RUN: 'one' }, platform: 'darwin' });
+    secretFilesOf({ host: watching, shippedHosts: { watching: { name: 'Some CLI', ports: watching, sessionVariables: { marks: [], identity: [] }, repoGlobs: [] } }, env: { RUN: 'one' }, platform: 'darwin' });
     assert.deepEqual(seen, [
       { env: { RUN: 'one' }, platform: 'darwin' },
       { env: { RUN: 'one' }, platform: 'darwin' },
@@ -534,7 +562,7 @@ describe('childEnvOf', () => {
   });
 
   it("parks the marks a shipped host declares while its session launcher is not built, and keeps its declared names from a child (T5188)", () => {
-    const unbuilt = { ports: bare, sessionVariables: { marks: ['UNBUILT_AGENT'], identity: ['UNBUILT_SESSION'] }, repoGlobs: [] };
+    const unbuilt = { name: 'Some CLI', ports: bare, sessionVariables: { marks: ['UNBUILT_AGENT'], identity: ['UNBUILT_SESSION'] }, repoGlobs: [] };
     const { session, parked } = childEnvOf({ host: bare, shippedHosts: { unbuilt }, env: {}, platform: 'linux' });
     assert.deepEqual([session, parked], [['UNBUILT_AGENT', 'UNBUILT_SESSION'], ['UNBUILT_AGENT']]);
   });
@@ -674,18 +702,38 @@ describe('stepsOf', () => {
 describe('hostNameOf', () => {
   it('gives the name of the host the run is in', () => {
     const world = quietWorld();
-    assert.equal(hostNameOf({ host: world.host, env: {}, platform: world.platform }), 'Claude Code');
+    assert.equal(hostNameOf({ ...world, env: {}, platform: 'linux' }), 'Claude Code');
   });
 
-  it('refuses with the reason of a host that does not say who it is', () => {
-    assert.throws(() => hostNameOf({ host: bare, env: {}, platform: 'linux' }), (error) => error instanceof RefusedError && error.message === 'no session of the host is told');
+  it('gives the declared name of a shipped host whose launcher is not built, never another host’s (T6154)', () => {
+    const shippedHosts = { ...quietWorld().shippedHosts, 'antigravity-cli': shippedHost(bare, [], 'Antigravity CLI') };
+    assert.equal(hostNameOf({ host: bare, shippedHosts, env: {}, platform: 'linux' }), 'Antigravity CLI');
+  });
+
+  it('says the unnamed host’s word when no shipped adapter is the run’s host, never refusing', () => {
+    assert.equal(hostNameOf({ host: bare, shippedHosts: {}, env: {}, platform: 'linux' }), UNNAMED_HOST);
   });
 });
 
 describe('hostNameIfKnown', () => {
-  it('gives the name of the host the run is in, or undefined on one that does not say who it is', () => {
+  it('gives the declared name of the run’s host, its launcher built or not, or undefined when no shipped adapter is it', () => {
     const world = quietWorld();
-    assert.equal(hostNameIfKnown({ host: world.host, env: {}, platform: world.platform }), 'Claude Code');
-    assert.equal(hostNameIfKnown({ host: bare, env: {}, platform: 'linux' }), undefined);
+    assert.equal(hostNameIfKnown({ ...world, env: {}, platform: 'linux' }), 'Claude Code');
+    assert.equal(hostNameIfKnown({ host: bare, shippedHosts: { 'antigravity-cli': shippedHost(bare, [], 'Antigravity CLI') }, env: {}, platform: 'linux' }), 'Antigravity CLI');
+    assert.equal(hostNameIfKnown({ host: bare, shippedHosts: {}, env: {}, platform: 'linux' }), undefined);
+  });
+
+  it('names a host no shipped adapter is by its own launcher, never by the default host it falls back to (T6154)', () => {
+    const world = quietWorld();
+    assert.equal(hostNameIfKnown({ ...world, host: hostCalled('Codex CLI', 'codex'), env: {}, platform: 'linux' }), 'Codex CLI');
+  });
+});
+
+describe('recordHostNameOf', () => {
+  it("names the host a session's record says it runs in, the default host when it says none, never the run's own", () => {
+    const shippedHosts = { 'claude-code': shippedHost(SHIPPED_HOST, [], 'Claude Code'), 'codex-cli': shippedHost(SHIPPED_HOST, [], 'Codex CLI') };
+    assert.equal(recordHostNameOf({ shippedHosts }, { host: 'codex-cli' }), 'Codex CLI');
+    assert.equal(recordHostNameOf({ shippedHosts }, {}), 'Claude Code');
+    assert.equal(recordHostNameOf({ shippedHosts }, { host: 'gone-cli' }), UNNAMED_HOST);
   });
 });

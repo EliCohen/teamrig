@@ -11,7 +11,7 @@ import { hostsOf } from "../issue-hosts.js";
 import { openTeamKit, requireConfig } from "../kit.js";
 import { EXIT } from "../runtime.js";
 import { CONNECTOR_OFF } from "../connector-off.js";
-import { runsHostSession } from "../session-process.js";
+import { hostSessionRunOf } from "../session-process.js";
 import { githubOffBy } from "./issue-sync-auto.js";
 import { issueSync } from "./issue-sync.js";
 import { githubState, openGithubState } from "../github-state.js";
@@ -184,7 +184,7 @@ async function beat(runtime, kit, config) {
 async function anySessionRuns(runtime, kit, config) {
     const records = await new SessionRecordStore(runtime.files, kit.paths).readEach(config.sessions);
     for (const record of records.values()) {
-        if (record !== undefined && (await runsHostSession(runtime, record.claudePid))) {
+        if (record !== undefined && (await hostSessionRunOf(runtime, record.claudePid)) !== 'other') {
             return true;
         }
     }

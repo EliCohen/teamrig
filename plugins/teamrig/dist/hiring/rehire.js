@@ -1,11 +1,11 @@
 const DAY_MS = 86_400_000;
 /** The verdict with its reason in words, the numbers included, at the clock's `now` (epoch ms). */
 export function resumeVerdict(facts, hiring, now) {
-    const { hostSession, changedAt, tokens } = facts;
+    const { host, hostSession, changedAt, tokens } = facts;
     if (hostSession === undefined) {
-        return { kind: 'fresh', detail: 'no Claude Code session of it is on record' };
+        return { kind: 'fresh', detail: `no ${host} session of it is on record` };
     }
-    const last = `its last Claude Code session ${hostSession}`;
+    const last = `its last ${host} session ${hostSession}`;
     if (changedAt === undefined) {
         return { kind: 'fresh', detail: `${last} has no transcript in this project folder` };
     }

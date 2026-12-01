@@ -1,14 +1,13 @@
-import { jsonObjectOf } from "./settings-env.js";
 async function readOne(permissions, files, path) {
     const text = await files.read(path);
     if (text === undefined) {
         return undefined;
     }
-    const settings = jsonObjectOf(text);
-    if (settings === undefined) {
+    const settings = permissions.document.parse(text);
+    if (!settings.ok) {
         return { kind: 'unreadable', path };
     }
-    return { kind: 'deny', path, deny: permissions.read(settings).deny };
+    return { kind: 'deny', path, deny: permissions.read(settings.value).deny };
 }
 /** The deny lines of each settings file that exists, in the order given. A missing file is left out; it only reads. */
 export async function readSettingsDeny(permissions, files, paths) {

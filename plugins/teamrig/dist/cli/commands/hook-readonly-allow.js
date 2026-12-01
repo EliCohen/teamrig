@@ -7,7 +7,8 @@ import { noPositionals } from "../args.js";
 import { pathsIfKnown, secretFilesOf } from "../host.js";
 import { openKit } from "../kit.js";
 import { EXIT } from "../runtime.js";
-import { readHookInput, sessionTeam, writeReply } from "./hook-input.js";
+import { readHookInput, sessionTeam } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 /** The team's read-only check, built whether `readonlyShell.enabled` is on or not: each hook decides when it applies. */
 export async function readonlyCheckOf(runtime, config) {
     const snapshots = pathsIfKnown(runtime)?.shellSnapshots(runtime.userHome);

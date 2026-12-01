@@ -19,21 +19,21 @@ export function refreshPrompt(team, id, handoverPath) {
 export function rehirePrompt(team, id, handoverPath) {
     return `You are the ${id} session of team ${team}, hired back after a retire. Read the handover your last run left, ${handoverPath}, first, then run \`${KIT_NAME} inbox read\` and \`${KIT_NAME} list --session ${id}\`, and start your first open task.`;
 }
-/** The first prompt of a session `teamrig close` ended, resumed in its last Claude Code session: its tasks may have moved. */
-export function reopenPrompt(team, id) {
-    return `You are the ${id} session of team ${team}, closed while idle to free the host and resumed in your last Claude Code session. Your tasks may have moved since: run \`${KIT_NAME} inbox read\` and \`${KIT_NAME} list --session ${id}\`, and start your first open task.`;
+/** The first prompt of a session `teamrig close` ended, resumed in its last session of `host` (the AI CLI's name): its tasks may have moved. */
+export function reopenPrompt(team, id, host) {
+    return `You are the ${id} session of team ${team}, closed while idle to free the host and resumed in your last ${host} session. Your tasks may have moved since: run \`${KIT_NAME} inbox read\` and \`${KIT_NAME} list --session ${id}\`, and start your first open task.`;
 }
-/** The first prompt of a rehired session resumed in its last Claude Code session: it knows its work, but its tasks may have moved. */
-export function resumePrompt(team, id) {
-    return `You are the ${id} session of team ${team}, hired back after a retire and resumed in your last Claude Code session. Your tasks may have moved since: run \`${KIT_NAME} inbox read\` and \`${KIT_NAME} list --session ${id}\`, and start your first open task.`;
+/** The first prompt of a rehired session resumed in its last session of `host`: it knows its work, but its tasks may have moved. */
+export function resumePrompt(team, id, host) {
+    return `You are the ${id} session of team ${team}, hired back after a retire and resumed in your last ${host} session. Your tasks may have moved since: run \`${KIT_NAME} inbox read\` and \`${KIT_NAME} list --session ${id}\`, and start your first open task.`;
 }
 /**
  * The first prompt of a session that ended outside teamrig (a crash, a reboot, a lost tab), neither closed nor
- * rehired, resumed in its last Claude Code session with `open --resume` (T1743): it knows its work, but its tasks may
+ * rehired, resumed in its last session of `host` with `open --resume` (T1743): it knows its work, but its tasks may
  * have moved.
  */
-export function recoverPrompt(team, id) {
-    return `You are the ${id} session of team ${team}, resumed in your last Claude Code session after its tab ended. Your tasks may have moved since: run \`${KIT_NAME} inbox read\` and \`${KIT_NAME} list --session ${id}\`, and carry on with your work.`;
+export function recoverPrompt(team, id, host) {
+    return `You are the ${id} session of team ${team}, resumed in your last ${host} session after its tab ended. Your tasks may have moved since: run \`${KIT_NAME} inbox read\` and \`${KIT_NAME} list --session ${id}\`, and carry on with your work.`;
 }
 /**
  * What a session hears when the owner meets it on its own cards waiting on them (`teamrig meet`, T1295): the line
@@ -46,12 +46,12 @@ export function meetAsk(id, ownerMarker) {
 export function meetPrompt(team, id, ownerMarker) {
     return `You are the ${id} session of team ${team}. ${meetAsk(id, ownerMarker)}`;
 }
-/** Why a prompt cannot be passed to Claude Code as its first message, or undefined when it can. */
+/** Why a prompt cannot be passed to the AI CLI as its first message, or undefined when it can. */
 export function promptProblem(prompt) {
     if (prompt.trim() === '') {
         return 'the prompt is empty';
     }
-    // Claude Code would read a leading dash as an option.
+    // The AI CLI's argument parser would read a leading dash as an option.
     if (prompt.startsWith('-')) {
         return 'the prompt cannot start with -';
     }

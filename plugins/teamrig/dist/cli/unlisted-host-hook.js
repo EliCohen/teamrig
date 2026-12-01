@@ -1,6 +1,7 @@
 import { KIT_NAME } from "../core/home.js";
 import { GUARD_HOOKS, GUARD_SET_HOOK } from "./guard-runner.js";
-import { readHookInput, writeReply } from "./commands/hook-input.js";
+import { readHookInput } from "./commands/hook-input.js";
+import { writeReply } from "./hook-reply.js";
 import { EXIT } from "./runtime.js";
 /** The hook that greets a session: the one that says, once, why the rest of the hooks are off. */
 const GREETING_HOOK = 'hook session-start';

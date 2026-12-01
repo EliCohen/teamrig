@@ -1,4 +1,4 @@
-import { lookUpSessionProcess, runsSession, sessionProcessOf } from "../open/session-processes.js";
+import { lookUpSessionProcess, runsSession, sessionProcessOf, sessionRunOf } from "../open/session-processes.js";
 import { sessionProcessCheckOf } from "./host.js";
 /**
  * Whether `pid` still runs a session, in the program of a host teamrig ships with or of the running host
@@ -6,6 +6,14 @@ import { sessionProcessCheckOf } from "./host.js";
  */
 export function runsHostSession(runtime, pid) {
     return runsSession(runtime.sessionProcesses, pid, sessionProcessCheckOf(runtime));
+}
+/**
+ * What `pid` runs now (`sessionRunOf`): a session in the program of a host teamrig ships with or of the running host,
+ * another program or none, or unknown when the system would not describe it. A caller that only keeps or refuses
+ * something on a live session reads `unknown` as live (T3496).
+ */
+export function hostSessionRunOf(runtime, pid) {
+    return sessionRunOf(runtime.sessionProcesses, pid, sessionProcessCheckOf(runtime));
 }
 /**
  * The session this run works under: the host program that started it, itself or through a shell between

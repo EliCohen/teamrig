@@ -3,16 +3,17 @@ import { TRANSCRIPT_TAIL_BYTES } from "../../names/title.js";
 import { readRunningKinds } from "../../refresh/running.js";
 import { helpersRun, readyWaitsOnHelpers, tabChangeOf, tabTitle, topicOf } from "../../tabs/status.js";
 import { noPositionals } from "../args.js";
-import { hooksIfRun, launcherIfTold, transcriptsIfKept } from "../host.js";
+import { hooksIfRun, hostNameOf, transcriptsIfKept } from "../host.js";
 import { openKit, rosterOf } from "../kit.js";
 import { EXIT } from "../runtime.js";
-import { readHookInput, sessionTeam, writeReply } from "./hook-input.js";
+import { readHookInput, sessionTeam } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 import { pickerRefusal } from "./hook-picker-guard.js";
 import { recordTabNeed } from "./hook-tab-need.js";
 /**
  * Who holds the run's tab title, as its host's hook port tells: the hooks when the host's title switch is on or it
- * names none (it writes no title of its own), else the host until that switch is set. Named by the host's program
- * where its launcher tells one.
+ * names none (it writes no title of its own), else the host until that switch is set. Named as its adapter's
+ * declaration names it (`hostNameOf`), its launcher built or not.
  */
 export function titleHoldOf(runtime) {
     const hooks = hooksIfRun(runtime);
@@ -23,7 +24,7 @@ export function titleHoldOf(runtime) {
     if (titleSwitch === undefined || titleSwitch.on(runtime.env)) {
         return { kind: 'hooks' };
     }
-    return { kind: 'host', hostName: launcherIfTold(runtime)?.programName ?? 'the host', variable: titleSwitch.variable, value: titleSwitch.value };
+    return { kind: 'host', hostName: hostNameOf(runtime), variable: titleSwitch.variable, value: titleSwitch.value };
 }
 /** Whether the host leaves the tab title to hooks: otherwise it writes its own over the circle. */
 export function titleLeftToHooks(runtime) {
@@ -61,7 +62,7 @@ export async function tabTitleOf(runtime, event, own, label) {
     }
     const reader = transcriptsIfKept(runtime);
     const tail = reader !== undefined && event.title === undefined ? await transcriptTailOf(runtime, event.transcript) : undefined;
-    return tabTitle(state, tabDisplayOf(own, topicOf(reader, event, tail)));
+    return tabTitle(state, tabDisplayOf(own, topicOf(reader, event, tail, hostNameOf(runtime))));
 }
 /**
  * The tab title this hook event sets; undefined with tab status off or no change. A question picker the picker

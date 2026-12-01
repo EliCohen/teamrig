@@ -26,7 +26,8 @@ import { DEFAULT_HOST } from "../../composition/adapters.js";
 import { hostIdOf, identityOf, transcriptsIfKept } from "../host.js";
 import { loginPageLogLine, loginPageOf, sendLoginPage } from "../login-page.js";
 import { EXIT } from "../runtime.js";
-import { readHookInput, writeReply } from "./hook-input.js";
+import { readHookInput } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 import { startOldKitSweep } from "./kit-sweep.js";
 /**
  * What a hook event reports to the tracker; undefined for one the tracker skips. A session start that follows a

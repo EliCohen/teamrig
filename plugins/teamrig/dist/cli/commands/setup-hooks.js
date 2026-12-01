@@ -5,7 +5,7 @@ import { hookLauncher, hookLauncherProblem } from "../../kit/hook-launcher.js";
 import { resolveKitHome } from "../../core/home.js";
 import { noPositionals, requiredFlag } from "../args.js";
 import { readUserSettings } from "../user-settings.js";
-import { userHooksHostId, userHooksOf } from "../host.js";
+import { teamInstructionNamesOf, userHooksHostId, userHooksOf } from "../host.js";
 import { teamHostsOf } from "../team-hosts.js";
 import { pluginRootOf } from "../plugin-root.js";
 import { EXIT, RefusedError } from "../runtime.js";
@@ -22,7 +22,9 @@ import { EXIT, RefusedError } from "../runtime.js";
  * in the host's own config file (the adapter's `configLines`, such as a host's interactive shells off) is set the
  * same way, every other line kept, the old file backed up; any file it cannot edit refuses the run before a write.
  * A set of config files the host layers over its main one (the adapter's `configFileSets`, such as Codex's
- * `<name>.config.toml` profiles) is edited file by file the same way; none is created.
+ * `<name>.config.toml` profiles) is edited file by file the same way; none is created. The setting that makes the
+ * host read the instruction files of the team's other hosts (the adapter's `instructionLines`, a fallback file
+ * list in its config) is written the same way, in one plan with the hooks' own setting where both are in one file.
  */
 /** The plugin's own hooks file, below its root. */
 const PLUGIN_HOOKS = ['hooks', 'hooks.json'];
@@ -90,28 +92,30 @@ export async function planHooksSetup(runtime, port, pluginRoot, team) {
     const target = port.file(runtime.userHome);
     const current = await readUserSettings(runtime, target);
     const kit = await launcherOf(runtime, port.kitLauncher !== undefined);
-    const unlisted = await unlistedHost(runtime, userHooksHostId(runtime, port.host), team);
+    const hostId = userHooksHostId(runtime, port.host);
+    const teamHosts = await teamHostsOf(runtime, team);
+    const unlisted = unlistedHost(hostId, teamHosts);
     const answer = port.merge(current.json, source, pluginRoot, kit.launcher);
-    return { target, existed: current.exists, kit, unlisted, answer, configs: await allConfigPlans(runtime, port, path) };
+    const instructions = port.instructionLines?.(teamInstructionNamesOf(runtime, teamHosts, hostId)) ?? [];
+    return { target, existed: current.exists, kit, unlisted, answer, configs: await allConfigPlans(runtime, port, instructions, path) };
 }
-async function allConfigPlans(runtime, port, path) {
+async function allConfigPlans(runtime, port, instructions, path) {
     const sets = await fileSetPlans(runtime, port.configFileSets ?? [], path);
     if (!sets.ok) {
         return sets;
     }
-    const main = await configPlans(runtime, port.configLines);
+    const main = await configPlans(runtime, [...port.configLines, ...instructions]);
     return main.ok ? { ok: true, plans: [...main.plans, ...sets.plans], skipped: sets.skipped } : main;
 }
 /**
  * Why the team this run is for cannot run the lines: each names `--host <id>`, and a hook run naming a host the team's
  * `hosts` does not list is refused (host-choice.ts), so every handler would exit 2 in its sessions. Undefined when no
- * team config loads (a first install) or the host is no shipped adapter, whose lines name no id.
+ * team config loads (a first install, `listed` undefined) or the host is no shipped adapter, whose lines name no id.
  */
-async function unlistedHost(runtime, hostId, team) {
+function unlistedHost(hostId, listed) {
     if (hostId === undefined) {
         return undefined;
     }
-    const listed = await teamHostsOf(runtime, team);
     if (listed === undefined || listed.includes(hostId)) {
         return undefined;
     }
@@ -146,18 +150,43 @@ async function pluginHooks(runtime, file) {
     }
 }
 const MAIN_CONFIG_LABEL = 'config';
+/**
+ * One plan per config file, its settings applied in turn to the text the one before left: two settings in one file
+ * (the hooks' own and the instruction files', T5577) each planned from the file on disk would have the second write
+ * drop the first.
+ */
 async function configPlans(runtime, lines) {
-    const plans = [];
+    const byFile = new Map();
     for (const config of lines) {
         const file = config.file(runtime.userHome);
+        byFile.set(file, [...(byFile.get(file) ?? []), config]);
+    }
+    const plans = [];
+    for (const [file, settings] of byFile) {
         const current = await runtime.files.read(file);
-        const plan = configPlan(file, config.setting, current, config.merge(current ?? ''), MAIN_CONFIG_LABEL);
+        const plan = configPlan(file, settings.map((config) => config.setting).join('; '), current, mergedInTurn(current ?? '', settings), MAIN_CONFIG_LABEL);
         if (!plan.ok) {
             return plan;
         }
         plans.push(plan.plan);
     }
     return { ok: true, plans, skipped: [] };
+}
+/** `current` with each setting merged into what the one before left; undefined text when none changes it. */
+function mergedInTurn(current, settings) {
+    let text = current;
+    let changed = false;
+    for (const config of settings) {
+        const answer = config.merge(text);
+        if (!answer.ok) {
+            return answer;
+        }
+        if (answer.text !== undefined) {
+            text = answer.text;
+            changed = true;
+        }
+    }
+    return { ok: true, text: changed ? text : undefined };
 }
 function configPlan(file, setting, current, answer, backupLabel) {
     if (!answer.ok) {

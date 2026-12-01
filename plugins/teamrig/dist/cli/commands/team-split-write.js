@@ -8,14 +8,14 @@ import { childRegisterOf, parentEventsOf, splitProblems } from "../../setup/spli
 import { splitTasksOf, trimmedParentOf } from "../../setup/team-split.js";
 import { checkedNextConfig, configFileJson, configLockOf, renameDepsOf } from "../kit.js";
 import { EXIT, RefusedError } from "../runtime.js";
-import { runsHostSession } from "../session-process.js";
+import { hostSessionRunOf } from "../session-process.js";
 import { teamRegister } from "../team-register.js";
 /** The moved sessions whose Claude Code still runs, by the record their hook keeps. */
 export async function liveSessionsOf(runtime, paths, ids) {
     const records = await new SessionRecordStore(runtime.files, paths).readEach(ids);
     const live = [];
     for (const [id, record] of records) {
-        if (record !== undefined && (await runsHostSession(runtime, record.claudePid))) {
+        if (record !== undefined && (await hostSessionRunOf(runtime, record.claudePid)) !== 'other') {
             live.push({ id, pid: record.claudePid });
         }
     }

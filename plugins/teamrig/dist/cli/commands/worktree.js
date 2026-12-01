@@ -2,9 +2,7 @@ import { join, resolve } from 'node:path';
 import { gitKeys } from "../../composition/git-keys.js";
 import { wireCredentialHelper } from "../../worktree/credential-helper.js";
 import { LeadTree } from "../../config/lead-tree.js";
-import { teamPlace } from "../../delivery/places.js";
 import { samePath } from "../../core/paths.js";
-import { resolveTeam } from "../../core/team.js";
 import { classOf } from "../../register/focus.js";
 import { itemTypeOf } from "../../register/item-types.js";
 import { JsonlEventLog } from "../../register/store.js";
@@ -14,10 +12,11 @@ import { removalRefusal } from "../../worktree/owner.js";
 import { carryOut, clearLeftover, describeLeftover, describePlan, planRemoval } from "../../worktree/remove.js";
 import { credentialFreeHooks } from "../../deploy/hooks.js";
 import { onePositional, UsageError } from "../args.js";
-import { identityOf } from "../host.js";
+import { hostNameOf, identityOf } from "../host.js";
 import { taskIdOf } from "../inputs.js";
-import { openKit, requireConfig, rosterOf, teamFolders } from "../kit.js";
+import { rosterOf } from "../kit.js";
 import { EXIT, RefusedError } from "../runtime.js";
+import { repoAt, reposOf, teamAt } from "../team-repos.js";
 import { worktreeFolderOf } from "../worktree-folder.js";
 import { tabSessionOf } from "./tab-session.js";
 /**
@@ -101,31 +100,12 @@ async function branchToAdd(args, runtime, team) {
     }
     return named.branch;
 }
-function addPlace(repo, runtime, team) {
-    const repos = reposOf(team);
-    if (repo !== undefined) {
-        if (team === undefined) {
-            throw new RefusedError(`--repo names a repository in a team's delivery.repos, and ${runtime.cwd} is in no team: run it in the repository instead`);
-        }
-        const listed = repos.find((entry) => entry.name === repo);
-        if (listed === undefined) {
-            const names = repos.map((entry) => entry.name);
-            throw new RefusedError(`team ${team.name} has no delivery.repos.${repo}${names.length === 0 ? '' : `: it lists ${names.join(', ')}`}`);
-        }
-        return placeOf(runtime, listed.mainDir, listed.config);
-    }
-    const [main] = runtime.worktrees.git.worktrees(runtime.cwd) ?? [];
-    if (main === undefined) {
-        throw new RefusedError(`${runtime.cwd} is in no git repository: run it in one, or give --repo <name>`);
-    }
-    return placeOf(runtime, main.path, repos.find((entry) => samePath(entry.mainDir, main.path, runtime.platform))?.config);
-}
 /**
  * A repository's place by its main checkout, with its delivery.repos entry's folder and setup; without one, the folder
  * the host makes its own worktrees in and no setup. Refused where neither names a folder, before any change.
  */
-function placeOf(runtime, mainCheckout, config) {
-    const mainDir = resolve(mainCheckout);
+function addPlace(repo, runtime, team) {
+    const { mainDir, config } = repoAt(repo, runtime, team);
     const folder = worktreeFolderOf(runtime, mainDir, config?.worktreeFolder);
     if (folder === undefined) {
         throw new RefusedError(`no worktree folder is set for ${mainDir} and the host names none: set worktreeFolder in its delivery.repos entry`);
@@ -191,7 +171,7 @@ export async function remove(args, runtime) {
 /**
  * Why the caller may not carry out `plan`, or undefined when it may: in a team, a session removes its own worktrees,
  * those of the sessions it leads, and a merged one on a detached HEAD (owner.ts). Nothing is checked outside a team,
- * nor for the person at a terminal outside Claude Code who names no session; a Claude Code tab bound to no session must
+ * nor for the person at a terminal outside the AI CLI who names no session; a tab of the AI CLI bound to no session must
  * name one.
  */
 async function callerRefusal(args, runtime, team, { onBranch, mergedInto }) {
@@ -201,8 +181,8 @@ async function callerRefusal(args, runtime, team, { onBranch, mergedInto }) {
     const { kit, config } = team;
     const caller = await tabSessionOf(args, runtime, kit, await rosterOf(runtime, kit, config), 'removes worktrees only as itself');
     if (caller === undefined) {
-        const inClaudeCode = identityOf(runtime).sessionId !== undefined;
-        return inClaudeCode ? `this Claude Code tab is bound to no session of team ${team.name}: give --session <id|name>` : undefined;
+        const inHostTab = identityOf(runtime).sessionId !== undefined;
+        return inHostTab ? `this ${hostNameOf(runtime)} tab is bound to no session of team ${team.name}: give --session <id|name>` : undefined;
     }
     const { state } = await new JsonlEventLog(runtime.files, kit.paths.events).read();
     return removalRefusal({ caller, branch: onBranch, mergedInto, ownerOf: (task) => state.tasks.get(task)?.owner, tree: new LeadTree(config) });
@@ -223,20 +203,4 @@ function worktreeFolders(runtime, team) {
         const folder = worktreeFolderOf(runtime, mainDir, configured);
         return folder === undefined ? [] : [{ folder, mainDir }];
     });
-}
-/** The team's delivery.repos entries, each with its main checkout resolved; none outside a team. */
-function reposOf(team) {
-    return team === undefined ? [] : Object.entries(team.config.delivery.repos).map(([name, config]) => ({ name, config, mainDir: teamPlace(team.kit.paths, config.mainCheckout) }));
-}
-/** The team the folder the command runs in belongs to, with its kit and config; undefined outside a team. */
-async function teamAt(runtime) {
-    const found = await resolveTeam(runtime.files, runtime.env, teamFolders(runtime, [runtime.cwd]));
-    if (found.kind === 'none') {
-        return undefined;
-    }
-    if (found.kind === 'broken') {
-        throw new RefusedError(`${found.from} ${found.problem}`);
-    }
-    const kit = await openKit(runtime, found.team);
-    return { name: found.team, kit, config: requireConfig(kit, runtime, 'read') };
 }

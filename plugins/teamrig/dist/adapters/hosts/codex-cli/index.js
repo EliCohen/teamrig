@@ -5,6 +5,7 @@ import { sessionLauncher } from "./session-launcher.js";
 import { codexSecretFiles } from "./secret-files.js";
 import { toolCallShape } from "./tool-call.js";
 import { usageMeter } from "./usage.js";
+import { codexPermissions } from "./permissions.js";
 import { codexPluginSkills } from "./plugin-skills.js";
 import { codexUserHooks } from "./user-hooks.js";
 /** The one reason every port gives until it is built in this folder. */
@@ -27,7 +28,7 @@ export default defineHost({
             statusLine: NOT_BUILT,
             paths: NOT_BUILT,
             secrets: { secretFiles: () => codexSecretFiles(deps.env, deps.platform) },
-            permissions: NOT_BUILT,
+            permissions: codexPermissions(deps.env, deps.platform),
             plugin: NOT_BUILT,
             launcher: sessionLauncher(deps.env, deps.platform),
             models: NOT_BUILT,

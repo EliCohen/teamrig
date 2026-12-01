@@ -3,7 +3,8 @@ import { missingCliLine, missingCliOf } from "../../hooks/missing-cli.js";
 import { noPositionals } from "../args.js";
 import { stepsIfKnown } from "../host.js";
 import { EXIT } from "../runtime.js";
-import { readHookInput, writeReply } from "./hook-input.js";
+import { readHookInput } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 /**
  * PostToolUse and PostToolUseFailure on Bash and PowerShell: after a call whose shell did not find the bare
  * command, hands the model one line to run this CLI by its path for the rest of the session (hooks/missing-cli.ts).

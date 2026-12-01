@@ -76,7 +76,7 @@ async function shellsUnder(ender, pid) {
  * A /clear needs no such look: it keeps the background shells.
  */
 export async function workCutOffBy(ender, claude) {
-    const unknown = `teamrig could not list what its Claude Code (${claude.pid}) runs`;
+    const unknown = `teamrig could not list what its AI CLI (${claude.pid}) runs`;
     const seen = await shellsUnder(ender, claude.pid);
     if (seen === undefined) {
         return unknown;
@@ -90,5 +90,5 @@ export async function workCutOffBy(ender, claude) {
         return unknown;
     }
     const lasting = again.filter((shell) => seen.some((first) => first.pid === shell.pid));
-    return lasting.length === 0 ? undefined : `ending its Claude Code would also end the background shells it runs (pid ${lasting.map((shell) => shell.pid).join(', ')})`;
+    return lasting.length === 0 ? undefined : `ending its AI CLI would also end the background shells it runs (pid ${lasting.map((shell) => shell.pid).join(', ')})`;
 }

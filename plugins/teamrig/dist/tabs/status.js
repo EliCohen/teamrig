@@ -13,8 +13,6 @@ export const TAB_CIRCLES = {
 };
 /** The most characters (code points) a title's text shows, so the circle and the start of the text stay in view. */
 export const TITLE_MAX_CHARS = 40;
-/** The tab's text when nothing better names the session. */
-export const FALLBACK_TOPIC = 'Claude Code';
 /** The background work that keeps a tab working past its turn's end: helpers, and the workflows that run them. */
 const HELPER_KINDS = new Set(['helper', 'workflow']);
 /** The one kind of transcript entry a first prompt can be. */
@@ -143,11 +141,11 @@ function folderNameOf(path) {
 }
 /**
  * What the tab calls the session, the first of: the session's title (the hook event's, else the newest
- * the user gave in the transcript), the title Claude Code made up, the first prompt (from a whole
- * transcript, else this event's own), the folder's name, then `FALLBACK_TOPIC`. With no `reader` (a
+ * the user gave in the transcript), the title the host made up, the first prompt (from a whole
+ * transcript, else this event's own), the folder's name, then `fallback`: the host's name. With no `reader` (a
  * host that keeps no transcript teamrig can read) the transcript's candidates are skipped.
  */
-export function topicOf(reader, event, tail) {
+export function topicOf(reader, event, tail, fallback) {
     const read = reader === undefined || tail === undefined ? undefined : { reader, tail };
     const candidates = [
         () => event.title,
@@ -163,5 +161,5 @@ export function topicOf(reader, event, tail) {
             return text;
         }
     }
-    return FALLBACK_TOPIC;
+    return fallback;
 }

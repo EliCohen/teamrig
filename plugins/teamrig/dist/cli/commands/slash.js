@@ -72,7 +72,7 @@ export function slashCommand(deps) {
         noPositionals(args);
         // Its stdin says who typed the line, and whoever runs it writes that stdin, so only the mod runs it (T3081). The
         // mod runs it without the host's mark of an agent's run; a tool call, a script and a hook have it.
-        refuseUnlessPerson(runtime, `${KIT_NAME} hook slash-command`, (mark) => `${KIT_NAME} hook slash-command answers /${KIT_NAME} typed in a tab and runs only from the ${KIT_NAME} mod; ${mark} is set, so Claude Code started this run (a tool call, a script it runs or a hook). Type /${KIT_NAME} <command> in the tab instead.`);
+        refuseUnlessPerson(runtime, `${KIT_NAME} hook slash-command`, (mark) => `${KIT_NAME} hook slash-command answers /${KIT_NAME} typed in a tab and runs only from the ${KIT_NAME} mod; ${mark} is set, so ${hostNameOf(runtime)} started this run (a tool call, a script it runs or a hook). Type /${KIT_NAME} <command> in the tab instead.`);
         const request = await readModRequest(runtime);
         const input = slashInputOf(request?.fields);
         const words = splitWords(input.args);
@@ -86,7 +86,7 @@ export function slashCommand(deps) {
             return EXIT.ok;
         }
         if (plan.kind === 'internal') {
-            runtime.out.stderr(deps.help.usageError(`${KIT_NAME} ${plan.command} is run by Claude Code or by ${KIT_NAME} itself, never from /${KIT_NAME}`, plan.command));
+            runtime.out.stderr(deps.help.usageError(`${KIT_NAME} ${plan.command} is run by ${hostNameOf(runtime)} or by ${KIT_NAME} itself, never from /${KIT_NAME}`, plan.command));
             return EXIT.usage;
         }
         if (plan.effect === 'write' && (input.origin === undefined || !PERSON_ORIGINS.has(input.origin))) {

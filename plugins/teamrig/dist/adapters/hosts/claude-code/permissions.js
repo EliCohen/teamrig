@@ -1,4 +1,4 @@
-import { isRecord, isStringArray } from "../../../plugin-api/index.js";
+import { isRecord, isStringArray, jsonSettingsDocument } from "../../../plugin-api/index.js";
 /**
  * Claude Code's permission rules: `permissions.allow` and `permissions.deny` in a settings file, the deny lines that
  * keep a session's tools off the credential homes, and auto mode's `autoMode.environment`, the trusted facts its
@@ -157,15 +157,18 @@ function without(record, key) {
 function sameList(left, right) {
     return left.length === right.length && left.every((item, index) => item === right[index]);
 }
-/** The permissions port of the Claude Code adapter. */
-export const hostPermissions = {
+/** The name earlier backups of the person's settings were stored under; changing it would lose sight of them. */
+const BACKUP_NAME = 'claude-settings';
+/** The permissions port of the Claude Code adapter, over the person's own settings file where `paths` puts it. */
+export const hostPermissions = (paths) => ({
+    document: jsonSettingsDocument((userHome) => paths.userSettings(userHome), BACKUP_NAME),
     allowSetting: `${PERMISSIONS_KEY}.${ALLOW_KEY}`,
     denySetting: `${PERMISSIONS_KEY}.${DENY_KEY}`,
-    routesSetting: `${AUTO_MODE_KEY}.${ENVIRONMENT_KEY}`,
     read,
     denyLines: secretDenyLines,
     writeAllow,
     prefixAllowRules,
-    installRoutes,
-    uninstallRoutes,
-};
+    routes: { routesSetting: `${AUTO_MODE_KEY}.${ENVIRONMENT_KEY}`, installRoutes, uninstallRoutes },
+    /** Its Bash and PowerShell rules match the command line as typed, so `/work/teamrig list` never matches `teamrig list *`. */
+    programPins: undefined,
+});

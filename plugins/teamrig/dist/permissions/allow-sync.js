@@ -13,6 +13,11 @@ import { READ_ROUTE_COMMANDS } from "./route-read.js";
  *
  * A sync owns only the rules it wrote, as its record names them (src/cli/allow-record.ts): it takes out an owned rule
  * that is no longer synced, and never one the person wrote, even one equal to a synced rule.
+ *
+ * On a host whose allow rule matches a program run by its full path by the file's name alone, and also runs it outside
+ * the host's sandbox (Codex CLI), the rules would approve any file named `teamrig` the model wrote in its workspace. On
+ * such a host install also pins the kit's program to the installed launchers ({@link planProgramPin}, security verdict
+ * T6174 C1), so a file of that name anywhere else matches no rule and the host asks.
  */
 /** The S1 route's commands, as the CLI names them: the register route's, then the read route's. */
 export const ROUTE_COMMANDS = [...new Set([...REGISTER_COMMANDS, ...READ_ROUTE_COMMANDS.keys()])];
@@ -76,6 +81,21 @@ function standingOf(permissions, settings, owned, commands) {
     const stale = held.filter((rule) => !wanted.includes(rule));
     const kept = held.filter((rule) => wanted.includes(rule));
     return { ok: true, value: { allow: allow.value, missing, stale, kept } };
+}
+/** The settings with the kit's program pinned to exactly `files`, the installed launchers, on a host that pins programs. */
+export function planProgramPin(permissions, settings, files) {
+    const pins = permissions.programPins;
+    if (pins === undefined) {
+        return { ok: true, value: { settings: undefined, removed: [], added: [] } };
+    }
+    const held = pins.read(settings, KIT_NAME);
+    const removed = held.filter((file) => !files.includes(file));
+    const added = files.filter((file) => !held.includes(file));
+    if (removed.length === 0 && added.length === 0) {
+        return { ok: true, value: { settings: undefined, removed, added } };
+    }
+    const written = pins.write(settings, KIT_NAME, files);
+    return written.ok ? { ok: true, value: { settings: written.value, removed, added } } : written;
 }
 /**
  * The team's keep-list with the synced rules on it, so `permissions trim` never takes out a rule install puts back,

@@ -5,7 +5,8 @@ import { hookLogOf } from "../hook-logs.js";
 import { EXIT } from "../runtime.js";
 import { guardLoadOf } from "./hook-guard-load.js";
 import { bashGuardAnswersOf } from "./hook-guard-outputs.js";
-import { envSession, readHookInput, writeReply } from "./hook-input.js";
+import { envSession, readHookInput } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 import { roleAllowReplyOf } from "./hook-role-allow.js";
 import { callRouteOf } from "./hook-route-context.js";
 /** True when every teamrig guard passed the call, with the same config load its own hook reads (Q7.1). */

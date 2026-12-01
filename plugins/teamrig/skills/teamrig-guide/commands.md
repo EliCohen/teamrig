@@ -3583,8 +3583,8 @@ teamrig sessions --pass
 Output:
 
 ```text
-lead shop-lead: running in Claude Code 6900, 850 MB, 1900 MB committed
-api shop-api: closed: the Claude Code it last started in has ended
+lead shop-lead: running in AI CLI process 6900, 850 MB, 1900 MB committed
+api shop-api: closed: the AI CLI process it last started in has ended
 web shop-site: no start recorded
 1 running hold 850 MB, 1900 MB committed; 1 closed; 1 with no start recorded
 host: 21400 MB free; commit 85300 of 100700 MB (85%)
@@ -3599,7 +3599,7 @@ PASS 3 session(s): 0 to close, 0 to wake, 1 to reopen, 0 to reopen later, 1 kept
 
 ### teamrig close
 
-Ends an idle session's Claude Code and its tab to free the host, and logs it in `state/session-log.jsonl`, so
+Ends an idle session's AI CLI and its tab to free the host, and logs it in `state/session-log.jsonl`, so
 [teamrig open](#teamrig-open) goes on in that Claude Code session later (`teamrig close <id|name>`; the lead only).
 It refuses the lead of the tree's root team (every team's lead with [open.idle.leaders] `all`), the delivery owner and a
 session listed in `open.idle.keepOpen`, one in the owner's open booked
@@ -3643,7 +3643,7 @@ teamrig close api --yes --session lead
 Output:
 
 ```text
-CLOSED shop-api (session api): quiet 75 min, its Claude Code holds 1300 MB, now free; teamrig open shop-api resumes it
+CLOSED shop-api (session api): quiet 75 min, its AI CLI holds 1300 MB, now free; teamrig open shop-api resumes it
 ```
 
 ### teamrig cleanup launchers
@@ -4338,7 +4338,9 @@ stays the root team's own.
 The day's first `meeting start` opens the owner's daily meeting. One started after it the same day, on the team's
 clock, is an extra meeting: it holds messages and prints the agenda as the daily one does, its start line says so
 (`MEETING started Thu 10-15 15:00 IDT, an extra meeting after the day's daily one: ...`) and the lead's status line
-reads `Meeting: extra`. The next day's first start opens the daily meeting again.
+reads `Meeting: extra`. The next day's first start opens the daily meeting again. It is refused while another meeting
+is on in the tree, a booked one or another team's daily one, as a booked start is (below): `--switch` ends the team's
+live booked meetings first (each noted `ended to start the daily meeting`).
 
 
 With a meeting id, `meeting start M3` starts a scheduled meeting instead, one booked with `meeting schedule`: any
@@ -4352,12 +4354,19 @@ met's window dims until the meeting ends, or 15 minutes past its booked length
 lapse 4 hours after the start), the context refresh of the session met and of those joining waits (no handover ask,
 no restart), unless a context reaches `refresh.compactCeilingTokens`.
 
+The owner meets one session at a time (T4299): `meeting start M3` is refused while another meeting is on anywhere in
+the tree of teams, a booked or on-the-spot one, or the lead's daily meeting, and the refusal names both. It offers the
+two ways on: remind (`meeting move M3 --in <minutes>`, as the notice is sent again then) or switch (`--switch`), which
+ends the caller's team's live booked meetings the caller may change (each `done` with the note `ended to start M3`,
+its spotlight lifted, those it met told) and starts M3. A daily meeting, or one in another team, is never ended by
+`--switch`: the refusal names its own `meeting end` to run first.
+
 Flags:
 
 With `--about`, `meeting start --about "<what>"` is the owner's meeting on the spot, unplanned, with any session, a
 worker as well as a lead (T2985): the caller's own, as when the owner asks the session in its tab for a meeting now,
 else the one `--meets` names (the lead or that session runs it). It is booked and started at once under the next id,
-so it lists, notifies and ends as a booked one does; it is refused while that session is in a meeting already.
+so it lists, notifies and ends as a booked one does; it is refused while another meeting is on in the tree, as above.
 Started in the session met's own tab, the opening prompt prints there (`MEETING in this tab: ...`) and no line is
 posted to it; else it goes to its tab as above. While any booked or on-the-spot meeting is on, its session's tab is
 in meeting mode, as the lead's is in the daily one: messages to it are held but a `CRITICAL` one (the cold-send
@@ -4373,6 +4382,7 @@ focus where it was. A session that is not the lead and runs `meeting start` with
 - `--with a,b`: with `--about`, the sessions joining, as in `meeting schedule`.
 - `--tasks T1,T2`: with `--about`, the tasks it is about, as in `meeting schedule`.
 - `--brief <path>`: with `--about`, the brief the session met reads first, as in `meeting schedule`.
+- `--switch`: end the team's live booked meeting first, then start this one (the daily meeting too).
 
 Example:
 
@@ -4594,6 +4604,8 @@ done or dropped is refused.
 Flags:
 
 - `--at <time>`: the new start, ahead of now, as `meeting schedule` takes it.
+- `--in <minutes>`: the new start that many minutes from now (1 to 480), in place of `--at`: "remind me in N
+  minutes" for a meeting held back by one that is still on.
 - `--note "<why>"`: one line, kept on the meeting and added to the line those it meets get.
 - `--session <area>`: who you are: the lead or the session met.
 
@@ -4601,6 +4613,7 @@ Example:
 
 ```sh
 teamrig meeting move M3 --at "2026-10-15 16:00" --note "the owner is out at two" --session lead
+teamrig meeting move M3 --in 15 --session lead
 ```
 
 Output:
@@ -5071,7 +5084,7 @@ PREVIEW owner enrol: windows-hello makes the key teamrig-owner after the owner's
 
 ### teamrig launch
 
-What a tab started by `open` runs: it sets the session's variables and starts Claude Code under the session's
+What a tab started by `open` runs: it sets the session's variables and starts its AI CLI under the session's
 name, model and effort. You do not run it yourself; `open` writes it. When the automatic context refresh ends
 Claude Code for a fresh start, launch starts it again in the same tab, fresh, with a prompt to read its handover
 first. Claude Code starts without the credential variables (see [teamrig queue](#teamrig-queue)) but its own login
@@ -5187,7 +5200,7 @@ teamrig restore run
 Output:
 
 ```text
-Claude Code sessions the last shutdown interrupted (2):
+Sessions the last shutdown interrupted (2):
   shop-lead   [killed without exiting; continue: lead]   /home/you/shop
   shop-web   [killed without exiting; continue: mid-turn]   /home/you/shop
 Sessions marked "continue" resume with a message to re-check the state and carry on (mid-turn, an API error, work live at the shutdown, or the lead); the others reopen idle, with no prompt.
@@ -5660,7 +5673,7 @@ teamrig idle-close web --team shop --project /home/you/shop
 Output:
 
 ```text
-CLOSED shop-web (session web): quiet 75 min, its Claude Code holds 1300 MB, now free
+CLOSED shop-web (session web): quiet 75 min, its AI CLI holds 1300 MB, now free
 ```
 
 A lead it could not tell leaves the close done, with `; lead not told: <why>` at the end of the `CLOSED` line. It
@@ -6267,6 +6280,12 @@ records the rules it wrote in `synced-allow-rules.json` in the kit's home, and t
 longer syncs them; it never touches a rule you wrote, `deny` or `ask`. A record that does not parse is refused before
 anything is written. `automode uninstall` leaves these rules, as every team on the machine shares them.
 
+On a host with no auto mode setting, install writes only the allow rules, in the host's own rule form and in a rules
+file teamrig keeps for itself beside yours, which it never edits; a stricter rule of yours still wins. Where one
+unreadable line would make the host drop every rule, teamrig writes only lines it formats itself and refuses its file
+when it holds a line teamrig did not write, without changing it: move your own rules to another file and run install
+again; without `--yes`, install names the file. `automode uninstall` there has no lines to take out.
+
 Run it again after a config change or a teamrig upgrade: it rewrites only lines that differ. Without `--yes` it shows the change and writes nothing; with `--yes` it first keeps
 the old settings file in the kit's `backups` folder. It changes your settings, not a team's, so it takes no
 `--session`. Claude Code's auto mode refuses a session that edits its own settings, and teamrig
@@ -6583,7 +6602,11 @@ dist/cli/main.js`), and a hooks file with a key the host refuses is refused too;
 `SKIPPED` line per teamrig handler the host has no event or field for, and `NOTE` lines on what to do next; when the
 file already holds the same handlers, one `UNCHANGED` line. Where the host's hooks need a setting in a config file
 beside them, one more line per file does the same for that setting: every other line of the file stays, the old file
-is kept in `backups`, and a file whose setting teamrig cannot change safely is refused with nothing written. It never
+is kept in `backups`, and a file whose setting teamrig cannot change safely is refused with nothing written. Where the
+host can be told to read more rules files in a folder, the same line also adds those the team's other hosts read
+(the team's `hosts`, every shipped host when no team config loads), so one rules file a project keeps reaches every
+host the team runs; the parity page's `rules.instruction-files` row says each host's setting and its limits. The
+settings of one file are written as one change. It never
 trusts a handler for you: where the host runs a new or changed hook only once you trust it, a `NOTE` line says how,
 after every write; a teamrig update writes nothing, so the trust holds. Its `--yes` changes a permission, the owner's
 to make, so it is refused where an agent runs it; the preview stays open.
@@ -7051,6 +7074,43 @@ link that would not go, or git refusing the removal) first puts each link it unl
 `(its links are back: node_modules)`, so the worktree still builds; a link it cannot put back is named with its target,
 to link again by hand.
 
+### teamrig branch prune
+
+Deletes the local branches whose work is already on the base, so merged and dead branches do not pile up in a
+repository. It reads the branches, the worktrees and the history in three git calls, as of the last fetch, so fetch
+first. A branch with no commit off the base is deleted as it is. A branch whose every own commit has a twin that the
+base gained after the branch parted from it, with the same subject and the same patch (a rebase merge leaves it so),
+is first saved as a git bundle in the team's state archive (`archive/branches/<branch>-<tip>.bundle`), which
+`git fetch <bundle> <branch>:<branch>` brings back; outside a team, with no archive, it is kept. A subject alone
+proves nothing, since generic ones such as `build: rebuild the plugin dist` recur: a branch on the base by subject but
+not by patch is kept.
+
+Always kept: the base itself, a branch checked out in any worktree, a branch with a commit whose subject the base
+lacks, one on the base by subject but not by patch, and one sharing no history with the base. Without `--yes` it is a
+dry run: it lists each delete and the counts and changes nothing. It refuses (exit 2) when git cannot list the
+branches, worktrees and history; a delete that fails ends `FAILED` (exit 1), naming each branch git kept, the rest
+carried out.
+
+Flags:
+
+- `--repo <name>`: the team repository (`delivery.repos.<name>`) to prune; default the repository it runs in.
+- `--base <ref>`: the branch the work lands on; default the branch `origin/HEAD` names.
+- `--yes`: deletes the branches the dry run lists.
+
+Example:
+
+```sh
+teamrig branch prune --yes
+```
+
+Output:
+
+```text
+deleted t1-merged
+saved t2-landed to /home/you/.teamrig/teams/app/state/archive/branches/t2-landed-4f2a9c1.bundle, then deleted it
+OK origin/main: 2 branch(es) deleted, 1 of them saved first; kept 3: 1 the base itself, 1 with a commit whose subject is not on the base, 1 on the base by subject but not by patch
+```
+
 ### teamrig queue
 
 Runs one queued step (a build, a test run, a database script) under the host lock, so the host's queued steps run one
@@ -7251,9 +7311,12 @@ whoever started the dispatcher (a session's `--detach`, or a start or idle pass)
 the session variables of its host (Claude Code's, and any other host's teamrig ships) never reach a step: it keeps
 its own parker's session id, project folder and the mark that an agent runs it, which are parked with it, and goes
 without a messaging socket or token. No credential variable is parked, whatever a host names. The dispatcher ends
-once nothing is
-parked or running, and its
-own lines go to `<delivery dir>/detached/dispatcher.log`. Steps left parked with no dispatcher running, as after a
+once nothing is parked or running, and its own lines go to `<delivery dir>/detached/dispatcher.log`. While it runs,
+it samples the host lock's line once a minute into `<delivery dir>/line-samples.jsonl`: what ran against the team's
+`maxHeavyParallel` and `maxSmallParallel` caps, how many steps waited and on what cause, and the step at the front.
+The ledger sums a step's wait only when it starts; the samples say why the line waited while capacity looked free. The
+file rolls to `line-samples.1.jsonl` once its first sample is a day old, so about two days are kept. A failed sample
+is told once in the dispatcher's log and never holds a step. Steps left parked with no dispatcher running, as after a
 reboot, get a new one from the next `teamrig start` of any session of the team or the next idle pass. The hidden run
 outlives the shell, so it watches no shell; it waits for memory and the lock like any step, and its output and the
 queue's own lines go to
@@ -9479,8 +9542,8 @@ each reason.
 
 Before a Write, Edit, MultiEdit, NotebookEdit, Bash or PowerShell call, refuses one that would write a tree's pass
 record: a file tool naming a path in a `local-ci` folder, or a shell line naming `local-ci` as a word of its own. It
-also refuses a file tool's write of the delivery queue's own files (the parked and detached runs, the ledger, the host
-lock and its line, the pipeline freezes). The Read and Grep tools stay open. See
+also refuses a file tool's write of the delivery queue's own files (the parked and detached runs, the ledger, the line
+samples, the host lock and its line, the pipeline freezes). The Read and Grep tools stay open. See
 [Hooks and permissions](hooks.md#before-a-write-or-a-shell-command-the-pass-record-guard) and
 [the delivery guard](hooks.md#before-a-file-write-the-delivery-guard).
 
@@ -10097,7 +10160,9 @@ at its `start`, or `missed` past it with no `meeting start`, as the team config'
 sent under the meetings lock, so one tab sends it; a tab that looks late sends only the latest stage due. With
 `osToast` on, its OS notification starts hidden: a toast from Windows PowerShell on Windows, a banner from `osascript`
 on macOS, `notify-send` on Linux. Its title reads "teamrig meeting M3 in 10 min", "... now" or "... missed", and its
-line names the session met, the topic, the length and `teamrig meeting start M3`. The meeting's words reach the
+line names the session met, the topic, the length and `teamrig meeting start M3`; while other meetings are on in the
+tree, it names them instead and offers remind (`teamrig meeting move M3 --in <minutes>`) or switch (`teamrig meeting
+start M3 --switch`). The meeting's words reach the
 notification as a variable or a run argument, never inside a script. A missed meeting with `leadInbox` on also posts
 the lead one inbox line (a refused line is told on stderr). A moved meeting sends its stages again. A notification
 starts nothing: the owner starts the meeting. Stdin: `{"session_id", "cwd"}`.

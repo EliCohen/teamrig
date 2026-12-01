@@ -3,7 +3,8 @@ import { combinedReply } from '../../hooks/guard-set.ts';
 import type { HookEvent, HookReply } from '../../ports/host/index.ts';
 import type { ParsedArgs } from '../args.ts';
 import { EXIT, type CliRuntime, type ExitCode } from '../runtime.ts';
-import { readHookInput, writeReply } from './hook-input.ts';
+import { readHookInput } from './hook-input.ts';
+import { writeReply } from '../hook-reply.ts';
 import { membersNamed } from './hook-set-names.ts';
 
 /**
@@ -11,8 +12,9 @@ import { membersNamed } from './hook-set-names.ts';
  * where each `hook <name>` once started its own process and loaded the whole CLI again. They read the same input, run
  * side by side, and answer as one reply, combined as the host combines separate hooks (hooks/guard-set.ts): the
  * replaced tool output from the first that gives one (only secret-redact does), the lines for the model joined in the
- * set's order. A member that throws gives no answer and leaves one line on stderr naming it, so the others still
- * answer; none of them can refuse anything after the call has run.
+ * set's order, and a block from any (only secret-redact gives one, where the host takes the whole answer from the model
+ * on a block instead of a replacement, T5569). A member that throws gives no answer and leaves one line on stderr
+ * naming it, so the others still answer.
  */
 
 /** The word after `hook` that names this set, as guard-runner.ts's GUARD_SET_HOOK names the guard set. */

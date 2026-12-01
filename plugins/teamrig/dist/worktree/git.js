@@ -1,9 +1,48 @@
 import { outcome, runGit } from "../core/git-run.js";
+import { WORK_LOG_OPTIONS, workCommitsOfLog } from "../merge/git.js";
 /** Long enough for git to delete a large worktree. */
 const REMOVE_TIMEOUT_MS = 120_000;
 /** Long enough to fetch over a slow link, or for git to write out a large worktree. */
 const ADD_TIMEOUT_MS = 120_000;
 const BRANCH_REF = 'refs/heads/';
+/** Long enough for git to list the history of a large repository. */
+const LOG_TIMEOUT_MS = 60_000;
+/** The separator between the fields of one line of {@link LOG_FORMAT} or {@link BRANCH_FORMAT}: no id, ref name or subject holds it. */
+const UNIT = '\x1f';
+/** One commit per line: its id, its parents' ids (space-separated), its subject. */
+const LOG_FORMAT = '--format=%H%x1f%P%x1f%s';
+/** How many commit ids one `patchIds` read names, so its command line stays far below the 32K characters Windows allows. */
+const PATCH_BATCH = 200;
+/** One branch per line: its tip, then its full ref name. */
+const BRANCH_FORMAT = '--format=%(objectname)%1f%(refname)';
+/** Non-empty lines, whatever the line ends. */
+function lines(text) {
+    return text.replaceAll('\r\n', '\n').split('\n').filter((line) => line !== '');
+}
+/** The output of `git log` in {@link LOG_FORMAT}; undefined when a line is not one it prints. */
+export function parseLog(text) {
+    const commits = [];
+    for (const line of lines(text)) {
+        const [id, parents, ...subject] = line.split(UNIT);
+        if (id === undefined || id === '' || parents === undefined) {
+            return undefined;
+        }
+        commits.push({ id, parents: parents.split(' ').filter((parent) => parent !== ''), subject: subject.join(UNIT) });
+    }
+    return commits;
+}
+/** The output of `git for-each-ref` in {@link BRANCH_FORMAT} over `refs/heads`; undefined when a line is not one it prints. */
+export function parseBranches(text) {
+    const branches = [];
+    for (const line of lines(text)) {
+        const [tip, ref] = line.split(UNIT);
+        if (tip === undefined || tip === '' || ref?.startsWith(BRANCH_REF) !== true) {
+            return undefined;
+        }
+        branches.push({ name: ref.slice(BRANCH_REF.length), tip });
+    }
+    return branches;
+}
 /** NUL-separated fields, without the empty one after the last NUL. */
 function fields(text) {
     return text.split('\0').filter((field) => field !== '');
@@ -64,6 +103,11 @@ export function worktreeGit(run) {
     /** A query's stdout when git exits 0, else undefined. */
     const query = (dir, args) => {
         const result = ask(dir, args);
+        return result.status === 0 ? result.stdout : undefined;
+    };
+    /** A query over a repository's whole history, given the time that takes; its stdout when git exits 0, else undefined. */
+    const logQuery = (dir, args) => {
+        const result = ask(dir, args, LOG_TIMEOUT_MS);
         return result.status === 0 ? result.stdout : undefined;
     };
     /** A one-line query, trimmed; an empty answer reads as unknown too. */
@@ -141,6 +185,35 @@ export function worktreeGit(run) {
             // Exit 0: the ref exists; 1: it does not; anything else: git could not tell.
             const status = ask(dir, ['show-ref', '--verify', '--quiet', `${BRANCH_REF}${branch}`]).status;
             return status === 0 ? true : status === 1 ? false : undefined;
+        },
+        localBranches(dir) {
+            const text = query(dir, ['for-each-ref', BRANCH_FORMAT, BRANCH_REF]);
+            return text === undefined ? undefined : parseBranches(text);
+        },
+        // The caller refuses a base that starts with `-`, which git would read as an option.
+        commitsOffBase(dir, base) {
+            const text = logQuery(dir, ['log', LOG_FORMAT, '--branches', '--not', base]);
+            return text === undefined ? undefined : parseLog(text);
+        },
+        baseLog(dir, base) {
+            const text = logQuery(dir, ['log', '--topo-order', LOG_FORMAT, base]);
+            return text === undefined ? undefined : parseLog(text);
+        },
+        patchIds(dir, ids) {
+            const patches = new Map();
+            for (let at = 0; at < ids.length; at += PATCH_BATCH) {
+                // --no-walk: each named commit alone, not its history. A user's diff.relative would cut the diff, as in merge/git.ts.
+                const text = logQuery(dir, ['-c', 'diff.relative=false', 'log', '--no-walk=unsorted', ...WORK_LOG_OPTIONS, '--end-of-options', ...ids.slice(at, at + PATCH_BATCH)]);
+                if (text === undefined) {
+                    return undefined;
+                }
+                for (const commit of workCommitsOfLog(text)) {
+                    if (!commit.merge) {
+                        patches.set(commit.sha, commit.patch);
+                    }
+                }
+            }
+            return patches;
         },
         // The remote and branch come from origin/HEAD, never from the caller's words, so neither starts with `-`.
         fetch: (dir, remote, branch) => outcome(run(dir, ['fetch', '--quiet', remote, branch], ADD_TIMEOUT_MS), 'git fetch'),

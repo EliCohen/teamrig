@@ -1,5 +1,6 @@
 import { posix, win32 } from 'node:path';
 import { LEDGER_FILE } from "../delivery/ledger.js";
+import { LINE_SAMPLES_FILE, LINE_SAMPLES_ROLLED_FILE } from "../delivery/line-samples.js";
 import { deliveryDirOf, DETACHED_DIR, hostLockOf } from "../delivery/places.js";
 import { PIPELINE_FREEZES_FILE, PIPELINE_FREEZES_LOCK_FILE } from "../delivery/pipeline-freezes.js";
 import { refusal } from "./permission.js";
@@ -14,7 +15,13 @@ export function deliveryWritePlacesOf(delivery, paths) {
     const lockDir = win32.dirname(hostLock);
     return {
         folders: [placeOf(win32.join(dir, DETACHED_DIR))],
-        files: [win32.join(dir, LEDGER_FILE), win32.join(lockDir, PIPELINE_FREEZES_FILE), win32.join(lockDir, PIPELINE_FREEZES_LOCK_FILE)].map(placeOf),
+        files: [
+            win32.join(dir, LEDGER_FILE),
+            win32.join(dir, LINE_SAMPLES_FILE),
+            win32.join(dir, LINE_SAMPLES_ROLLED_FILE),
+            win32.join(lockDir, PIPELINE_FREEZES_FILE),
+            win32.join(lockDir, PIPELINE_FREEZES_LOCK_FILE),
+        ].map(placeOf),
         stems: [placeOf(hostLock)],
     };
 }
@@ -47,7 +54,7 @@ export function deliveryWriteReach(event, places) {
 /** Why the call is refused, with what to do instead. */
 export function deliveryWriteReason(reach) {
     return (`teamrig delivery guard: ${reach}. Only the teamrig CLI writes the queue's files (its parked and detached runs, ` +
-        "the host lock and its line, the ledger, the pipeline freezes): the queue runs and learns from what they say. Use " +
+        "the host lock and its line, the ledger, the line samples, the pipeline freezes): the queue runs and learns from what they say. Use " +
         'the commands that keep them (`teamrig queue`, `teamrig withdraw`, `teamrig pipeline`), and read a file with a ' +
         'read tool. Do not retry this or route around it: a file that looks wrong goes to the lead.');
 }

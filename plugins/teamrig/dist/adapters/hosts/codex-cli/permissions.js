@@ -1,0 +1,225 @@
+import { posix, win32 } from 'node:path';
+import { isRecord, isStringArray } from "../../../plugin-api/index.js";
+import { codexHomeOf } from "./codex-home.js";
+/**
+ * Codex CLI's command approvals: Starlark `prefix_rule` lines in `*.rules` files under `<CODEX_HOME>/rules/`, every
+ * file loaded beside the others (rust-v0.171.0 `core/src/exec_policy.rs` `policy_files`). teamrig keeps its own
+ * `teamrig.rules` there and never edits the person's `default.rules`, which Codex's "always allow" answers write into.
+ *
+ * One parse error in any rules file makes Codex drop every user rule (`load_exec_policy_with_warning`), so teamrig
+ * writes only lines `format` prints from one fixed grammar, and a `teamrig.rules` holding any other line is a problem
+ * the core words, never a file it rewrites.
+ *
+ * A command run by its full path matches a rule by its file name alone (`execpolicy/src/policy.rs`
+ * `match_host_executable_rules`), and an `allow` rule also runs the command outside Codex's sandbox
+ * (`exec_policy.rs`), so `prefix_rule(["teamrig", "list"])` would approve a `teamrig.cmd` the model wrote in its
+ * workspace. A `host_executable` line pins the name to the installed files: once a name has one, a path not on it
+ * matches no rule and Codex prompts (security verdict T6174 C1).
+ */
+const ALLOW_KEY = 'allow';
+const DENY_KEY = 'deny';
+/** Codex's decision words: `allow` runs with no prompt, `forbidden` refuses the call. */
+const ALLOW_DECISION = 'allow';
+const FORBIDDEN_DECISION = 'forbidden';
+const RULES_FOLDER = 'rules';
+const RULES_FILE = 'teamrig.rules';
+const WORD_SEPARATOR = ' ';
+/** The record's pins: each program's name to the files it may be. */
+const PINS_KEY = 'programs';
+/** What Codex strips from a file name on Windows before it compares it with a rule's program (`executable_name.rs`). */
+const WINDOWS_PROGRAM_SUFFIXES = ['.exe', '.cmd', '.bat', '.com'];
+/** A path Rust reads as absolute on Windows: a drive and its root, or a UNC or verbatim prefix. */
+const WINDOWS_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+const HEADER = '# Written by teamrig automode install; a line in any other form makes Codex drop every rules file.';
+/** One pin line, as `format` prints it: the program's name, then its files, as JSON strings. */
+const PIN_LINE = /^host_executable\(name = (".*"), paths = \[(.*)\]\)$/;
+/** One rule line, as `format` prints it: the pattern's words as JSON strings, then the decision. */
+const RULE_LINE = /^prefix_rule\(pattern = \[(.*)\], decision = "(allow|forbidden)"\)$/;
+/** A rule's text in the record is its command words joined by one space, so `teamrig list` is the rule of that prefix. */
+function wordsOf(rule) {
+    return rule.split(WORD_SEPARATOR);
+}
+function ruleLine(rule, decision) {
+    const pattern = wordsOf(rule).map((word) => JSON.stringify(word)).join(', ');
+    return `prefix_rule(pattern = [${pattern}], decision = "${decision}")`;
+}
+/** The pattern's words, when the text between the brackets is a list of JSON strings. */
+function patternWords(inner) {
+    try {
+        const words = JSON.parse(`[${inner}]`);
+        return isStringArray(words) && words.length > 0 ? words : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+function pinLine(program, files) {
+    return `host_executable(name = ${JSON.stringify(program)}, paths = [${files.map((file) => JSON.stringify(file)).join(', ')}])`;
+}
+/** The name Codex compares with a rule's program (`executable_lookup_key`): on Windows lowercased, less its suffix. */
+function lookupKey(name, platform) {
+    if (platform !== 'win32') {
+        return name;
+    }
+    const lower = name.toLowerCase();
+    const suffix = WINDOWS_PROGRAM_SUFFIXES.find((ending) => lower.endsWith(ending));
+    return suffix === undefined ? lower : lower.slice(0, -suffix.length);
+}
+/**
+ * Why Codex would refuse to load this pin, which would drop every rules file: the name must be a bare program name,
+ * and every file absolute and named as the program (`parser.rs` `host_executable`). Undefined when it loads.
+ */
+function pinProblem(program, files, platform) {
+    const path = platform === 'win32' ? win32 : posix;
+    const separators = platform === 'win32' ? /[\\/:]/ : /\//;
+    if (program === '' || program === '.' || program === '..' || separators.test(program)) {
+        return `the pin's name ${JSON.stringify(program)} is not a bare program name`;
+    }
+    if (files.length === 0) {
+        return `a pin of ${program} to no file would refuse every run of it by path`;
+    }
+    const absolute = (file) => (platform === 'win32' ? WINDOWS_ABSOLUTE.test(file) : file.startsWith('/'));
+    const wrong = files.filter((file) => !absolute(file) || lookupKey(path.basename(file), platform) !== lookupKey(program, platform));
+    return wrong.length === 0 ? undefined : `${String(wrong.length)} of the files pinned to ${program} are not absolute paths named ${program}`;
+}
+/** The pin a line holds, only when `format` would print it as this very line and Codex would load it. */
+function parsePin(line, platform) {
+    const match = PIN_LINE.exec(line);
+    const name = match?.[1];
+    const inner = match?.[2];
+    if (name === undefined || inner === undefined) {
+        return undefined;
+    }
+    const files = patternWords(inner);
+    const program = patternWords(name)?.[0];
+    if (files === undefined || program === undefined || pinLine(program, files) !== line) {
+        return undefined;
+    }
+    return pinProblem(program, files, platform) === undefined ? { program, files } : undefined;
+}
+/** The rule a line holds, only when `format` would print that rule as this very line. */
+function parseLine(line) {
+    const match = RULE_LINE.exec(line);
+    const inner = match?.[1];
+    const decision = match?.[2];
+    if (inner === undefined || decision === undefined) {
+        return undefined;
+    }
+    const words = patternWords(inner);
+    if (words === undefined) {
+        return undefined;
+    }
+    const rule = words.join(WORD_SEPARATOR);
+    return ruleLine(rule, decision) === line ? { decision, rule } : undefined;
+}
+function parse(text, platform) {
+    const allow = [];
+    const deny = [];
+    const pins = {};
+    const lines = text.split(/\r?\n/);
+    for (const [index, raw] of lines.entries()) {
+        const line = raw.trim();
+        if (line === '' || line.startsWith('#')) {
+            continue;
+        }
+        // A line is never quoted in a problem: a hand edit can hold a credential.
+        const pin = parsePin(line, platform);
+        if (pin !== undefined) {
+            if (Object.hasOwn(pins, pin.program)) {
+                // Codex keeps the last pin of a name, so a second one would quietly widen or narrow the first.
+                return { ok: false, problem: `line ${index + 1} pins a program an earlier line pins` };
+            }
+            pins[pin.program] = [...pin.files];
+            continue;
+        }
+        const parsed = parseLine(line);
+        if (parsed === undefined) {
+            return { ok: false, problem: `line ${index + 1} is not a prefix_rule or host_executable line teamrig writes` };
+        }
+        (parsed.decision === ALLOW_DECISION ? allow : deny).push(parsed.rule);
+    }
+    return { ok: true, value: { ...(Object.keys(pins).length === 0 ? {} : { [PINS_KEY]: pins }), [ALLOW_KEY]: allow, [DENY_KEY]: deny } };
+}
+function listIn(record, key) {
+    const list = record[key];
+    return Array.isArray(list) ? list.filter((rule) => typeof rule === 'string') : [];
+}
+function pinsIn(record) {
+    const pins = record[PINS_KEY];
+    return isRecord(pins) ? pins : {};
+}
+function pinnedFiles(record, program) {
+    const files = pinsIn(record)[program];
+    return isStringArray(files) ? files : [];
+}
+/** The pins first, so a reader sees which files the rules below may run before the rules. */
+function format(record) {
+    const pins = pinsIn(record);
+    const lines = [
+        HEADER,
+        ...Object.keys(pins).map((program) => pinLine(program, pinnedFiles(record, program))),
+        ...listIn(record, ALLOW_KEY).map((rule) => ruleLine(rule, ALLOW_DECISION)),
+        ...listIn(record, DENY_KEY).map((rule) => ruleLine(rule, FORBIDDEN_DECISION)),
+    ];
+    return `${lines.join('\n')}\n`;
+}
+function read(settings) {
+    const allow = settings[ALLOW_KEY] ?? [];
+    return {
+        allow: isStringArray(allow) ? { ok: true, value: allow } : { ok: false, problem: `${ALLOW_KEY} is not a list of texts` },
+        deny: listIn(settings, DENY_KEY),
+        // Codex's bypass is `approval_policy` and `sandbox_mode` in config.toml, which this file never holds (T6163).
+        bypass: undefined,
+    };
+}
+function writeAllow(settings, allow) {
+    return { ok: true, value: { ...settings, [ALLOW_KEY]: [...allow] } };
+}
+/**
+ * Command prefixes whose output is a credential. A prefix rule refuses the words with any arguments after them, so a
+ * bare `env` has no line here: its rule would refuse `env NAME=value command` too. A read of a credential file by the
+ * model's own file tool has no Codex rule at all.
+ */
+const SHARED_DENY_LINES = ['printenv', 'kubectl get secret', 'kubectl get secrets', 'cat .env', 'cat secrets.yaml'];
+/** Codex parses a PowerShell script into its commands before the rules match (`exec_policy.rs`), so these hold there. */
+const WINDOWS_DENY_LINES = ['Get-ChildItem env:', 'Get-Content .env', 'Get-Content secrets.yaml', 'type .env', 'type secrets.yaml'];
+function denyLines(platform) {
+    return platform === 'win32' ? [...SHARED_DENY_LINES, ...WINDOWS_DENY_LINES] : SHARED_DENY_LINES;
+}
+/** Where teamrig's rules file sits: `teamrig.rules` in the `rules` folder of Codex's own home. */
+function rulesDocument(env, platform) {
+    const path = platform === 'win32' ? win32 : posix;
+    const home = codexHomeOf(env, platform);
+    return {
+        path: (userHome) => path.join(home(userHome), RULES_FOLDER, RULES_FILE),
+        backupName: 'codex-rules',
+        backupExtension: '.rules',
+        parse: (text) => parse(text, platform),
+        format,
+    };
+}
+/** The `host_executable` pins, refusing one Codex would not load on this platform. */
+function programPins(platform) {
+    return {
+        pinsSetting: 'host_executable paths',
+        read: pinnedFiles,
+        write: (settings, program, files) => {
+            const problem = pinProblem(program, files, platform);
+            return problem === undefined ? { ok: true, value: { ...settings, [PINS_KEY]: { ...pinsIn(settings), [program]: [...files] } } } : { ok: false, problem };
+        },
+    };
+}
+/** The permissions port of the Codex CLI adapter, over teamrig's own `rules/teamrig.rules` in Codex's home. */
+export const codexPermissions = (env, platform) => ({
+    document: rulesDocument(env, platform),
+    allowSetting: `prefix_rule decision "${ALLOW_DECISION}"`,
+    denySetting: `prefix_rule decision "${FORBIDDEN_DECISION}"`,
+    read,
+    denyLines,
+    writeAllow,
+    /** A prefix rule matches the command's words with any arguments after them, so one rule covers the prefix. */
+    prefixAllowRules: (prefix) => [prefix],
+    /** Codex CLI has no setting of routes its automatic approval reads. */
+    routes: undefined,
+    programPins: programPins(platform),
+});

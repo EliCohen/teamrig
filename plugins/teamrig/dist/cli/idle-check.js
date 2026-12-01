@@ -24,15 +24,15 @@ import { queuedTasksOf } from "../wake/rush-poke.js";
 import { inboxDepsOf } from "./commands/inbox.js";
 import { readIdlePassState } from "./idle-pass-check.js";
 import { measureTranscript } from "./commands/rehire.js";
-import { hostProgramsOf, sessionProcessCheckOf, transcriptsFolderIfKnown, transcriptsIfKept } from "./host.js";
+import { hostProgramsOf, recordHostNameOf, sessionProcessCheckOf, transcriptsFolderIfKnown, transcriptsIfKept } from "./host.js";
 import { teamZone } from "./kit.js";
 import { RefusedError } from "./runtime.js";
 import { teamRegister } from "./team-register.js";
 const MINUTE_MS = 60_000;
-/** `quiet <n> min, its Claude Code holds <MB> MB[, <MB> MB committed]`, as close and the idle pass print it. */
+/** `quiet <n> min, its AI CLI holds <MB> MB[, <MB> MB committed]`, as close and the idle pass print it. */
 export function closableText(closable) {
     const committed = closable.committedMb === undefined ? '' : `, ${closable.committedMb} MB committed`;
-    return `quiet ${closable.idleMinutes} min, its Claude Code holds ${closable.heldMb} MB${committed}`;
+    return `quiet ${closable.idleMinutes} min, its AI CLI holds ${closable.heldMb} MB${committed}`;
 }
 /** Why a tab's last turn keeps it open (or refuses the owner's wake), by where it stands. */
 export const TAB_ACTIVITY_CLAUSES = {
@@ -258,7 +258,7 @@ export async function idleVerdictOf(runtime, config, roster, facts, id, options)
             return { kind: 'wake', ids, why: `${label} ${work}; its wake at ${zone.clock(new Date(woken.at))} posted no line, so the idle pass wakes it again rather than close it` };
         }
     }
-    const resume = resumeVerdict({ hostSession: record.hostSession, changedAt: last.changedAt, tokens: last.tokens }, config.hiring, now);
+    const resume = resumeVerdict({ host: recordHostNameOf(runtime, record), hostSession: record.hostSession, changedAt: last.changedAt, tokens: last.tokens }, config.hiring, now);
     // A ready refresh reopens fresh on its handover (open.ts, T2354), so the size of the old context no longer matters.
     if (resume.kind === 'fresh' && !facts.readyHandovers.has(id)) {
         return keep(`could not be resumed once closed (${resume.detail}); retire it with its handover instead`);

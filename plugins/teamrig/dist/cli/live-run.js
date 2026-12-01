@@ -38,9 +38,9 @@ export async function liveRunOf(runtime, paths, ids, id, own) {
     const place = runningPlaces(measureSessions(records, rows)).find((running) => running.id === id);
     return place === undefined ? undefined : { claudePid: place.claudePid, tree: new Set(treeOf(place.claudePid, rows).map((row) => row.pid)), record };
 }
-/** Why `name` (session `id`) gets no second Claude Code while it runs in `run`. */
-export function liveRunText(name, id, run) {
-    return `${name} (session ${id}) already runs in Claude Code process ${run.claudePid}, and a second one would work beside it on the same tasks: use its tab, or end that one first (${KIT_NAME} sessions lists what runs)`;
+/** Why `name` (session `id`) gets no second run while it runs in `run`, a process of the host named `host`. */
+export function liveRunText(name, id, run, host) {
+    return `${name} (session ${id}) already runs in ${host} process ${run.claudePid}, and a second one would work beside it on the same tasks: use its tab, or end that one first (${KIT_NAME} sessions lists what runs)`;
 }
 /**
  * Whether the Claude Code process `pid` is the live run's own session, not a second one: inside its tree, or a forked

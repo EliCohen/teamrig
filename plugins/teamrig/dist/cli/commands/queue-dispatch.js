@@ -15,6 +15,32 @@ export const DISPATCH_POLL_MS = 2_000;
 /** The switch that runs `queue` as the dispatcher, the words a dispatcher's command line holds. */
 export const DISPATCH_SWITCH = 'dispatch';
 const DISPATCH_WORDS = `queue --${DISPATCH_SWITCH}`;
+/** How often the dispatcher samples the host lock's line while it runs (T4266): once a minute. */
+export const LINE_SAMPLE_EVERY_MS = 60_000;
+/**
+ * A sampler that runs `sample` at most once every {@link LINE_SAMPLE_EVERY_MS}, and tells only its first failure in
+ * the dispatcher's log: a sample is evidence for a later read, so a failed one never stops a step.
+ */
+function pacedSampler(runtime, sample) {
+    let last;
+    let told = false;
+    return async () => {
+        const now = runtime.clock.now();
+        if (last !== undefined && now - last < LINE_SAMPLE_EVERY_MS) {
+            return;
+        }
+        last = now;
+        try {
+            await sample();
+        }
+        catch (error) {
+            if (!told) {
+                told = true;
+                runtime.out.stdout(`line sample failed, told once: ${errorMessage(error)}`);
+            }
+        }
+    };
+}
 function parseDispatcher(text) {
     let value;
     try {
@@ -136,9 +162,10 @@ async function runParked(runtime, step, run) {
  * runs it in this process, at once and side by side, so every step waits for its turn here and none holds a node
  * process of its own; a step's tickets and run record carry this pid, so they live and die with the dispatcher, and
  * a sweep tells a dead dispatcher's steps as died (detached-sweep.ts). It ends once nothing is parked or running.
- * A second dispatcher finds the first's record and ends at once.
+ * A second dispatcher finds the first's record and ends at once. Given `sample`, it samples the host lock's line once
+ * a minute while it runs (T4266).
  */
-export async function dispatch(runtime, dir, run) {
+export async function dispatch(runtime, dir, run, sample) {
     if (!(await holdFolder(runtime, dir))) {
         runtime.out.stdout(`a dispatcher already runs for ${dir}`);
         return EXIT.ok;
@@ -146,7 +173,9 @@ export async function dispatch(runtime, dir, run) {
     runtime.out.stdout(`dispatcher pid ${runtime.pid} for ${dir}`);
     const running = new Set();
     const told = new Set();
+    const sampled = sample === undefined ? undefined : pacedSampler(runtime, sample);
     for (;;) {
+        await sampled?.();
         const claimed = await claimParked(runtime.files, parkedDirOf(dir));
         for (const path of claimed.unreadable.filter((name) => !told.has(name))) {
             told.add(path);

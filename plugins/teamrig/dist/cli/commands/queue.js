@@ -20,6 +20,7 @@ import { errorMessage } from "../../core/guards.js";
 import { heldBackCredentials, parkedEnvOf, withoutCredentials } from "../../core/child-env.js";
 import { PARKED_FORMAT } from "../../delivery/parked.js";
 import { DISPATCH_SWITCH, dispatch, parkStep } from "./queue-dispatch.js";
+import { teamLineSampler } from "./queue-line-sampler.js";
 import { stepGuardRefusal } from "./queue-step-guards.js";
 import { ENV } from "../../core/home.js";
 import { SecretScanner } from "../../core/secrets.js";
@@ -378,7 +379,7 @@ async function dispatchParked(args, runtime) {
     }
     const kit = await openTeamKit(runtime);
     const config = requireConfig(kit, runtime, 'read');
-    return dispatch(runtime, detachedDirOf(config.delivery, kit.paths), queue);
+    return dispatch(runtime, detachedDirOf(config.delivery, kit.paths), queue, teamLineSampler(runtime, kit, config));
 }
 /**
  * The step's session: `--session`, else `$TEAMRIG_SESSION`, else the parent step's (a git hook's checks under

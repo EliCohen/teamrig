@@ -1,9 +1,11 @@
+import { isAbsolute } from 'node:path';
 import { DEFAULT_HOST } from '../composition/adapters.ts';
 import { loadHostPorts, type HostSource, type ShippedHost } from '../composition/host-ports.ts';
 import { loadHost } from '../composition/loader.ts';
-import type { JsonRecord } from '../core/guards.ts';
+import { isRecord, isStringArray, type JsonRecord } from '../core/guards.ts';
 import {
   isUnsupported,
+  type HostProgramPins,
   unsupported,
   type ChildEnvironment,
   type DatedRateLimits,
@@ -46,13 +48,22 @@ async function declaredRepoGlobs(): Promise<readonly string[]> {
 
 /**
  * A shipped-host entry for `ports`, as `loadShippedHosts` gives one: the session variables it declares are its session
- * launcher's when that launcher is built, else none, and its repository globs `repoGlobs`. For a spec that ships a
- * fake host beside the real ones.
+ * launcher's when that launcher is built, else none, and its repository globs `repoGlobs`. Its name is `name`, else
+ * its launcher's program name, else `Some CLI`. For a spec that ships a fake host beside the real ones.
  */
-export function shippedHost(ports: HostSource, repoGlobs: readonly string[] = []): ShippedHost {
+export function shippedHost(ports: HostSource, repoGlobs: readonly string[] = [], name?: string): ShippedHost {
   const { launcher } = ports({ env: {}, platform: 'linux' });
-  return { ports, sessionVariables: isUnsupported(launcher) ? { marks: [], identity: [] } : launcher.variables, repoGlobs };
+  const told = !isUnsupported(launcher);
+  return {
+    name: name ?? (told ? launcher.programName : 'Some CLI'),
+    ports,
+    sessionVariables: told ? launcher.variables : { marks: [], identity: [] },
+    repoGlobs,
+  };
 }
+
+/** The name the quiet world's one shipped host goes by (src/testing/quiet-host.ts), for a spec of a text naming it. */
+export const SHIPPED_HOST_NAME: string = shippedHost(SHIPPED_HOST).name;
 
 /**
  * A bare host (`bareHost`) whose hooks still run: the shipped host's hook bridge and tool calls, and no other port.
@@ -72,10 +83,55 @@ export const HOOKS_ONLY_HOST: HostSource = (given) => {
 export const SESSIONS_ONLY_HOST: HostSource = (given) => ({ ...bareHost(), launcher: SHIPPED_HOST(given).launcher });
 
 /**
- * The shipped host, telling none of its folders: every other port is the shipped one. For a spec of what a run does
- * with no place of the host known, while its hooks, transcript and usage are still read.
+ * The shipped host, telling none of its folders: every other port is the shipped one, but the permissions port, whose
+ * rules file is one of those folders. For a spec of what a run does with no place of the host known, while its hooks,
+ * transcript and usage are still read.
  */
-export const NO_PATHS_HOST: HostSource = (given) => ({ ...SHIPPED_HOST(given), paths: unsupported('no folder of the host is known') });
+export const NO_PATHS_HOST: HostSource = (given) => {
+  const unknown = unsupported('no folder of the host is known');
+  return { ...SHIPPED_HOST(given), paths: unknown, permissions: unknown };
+};
+
+/**
+ * The shipped host whose permission rules have no trusted routes setting, as the Antigravity CLI's do: every other
+ * port, and every other part of its permission rules, the shipped one. For a spec of `automode` on such a host.
+ */
+export const NO_ROUTES_HOST: HostSource = (given) => {
+  const ports = SHIPPED_HOST(given);
+  const { permissions } = ports;
+  return isUnsupported(permissions) ? ports : { ...ports, permissions: { ...permissions, routes: undefined } };
+};
+
+/** The setting a {@link PINS_HOST} keeps its program pins in: each program's name to its files. */
+export const FAKE_PINS_SETTING = 'pins';
+
+function fakePinsIn(settings: JsonRecord): JsonRecord {
+  const pins = settings[FAKE_PINS_SETTING];
+  return isRecord(pins) ? pins : {};
+}
+
+/** Program pins kept as a list per program in one JSON setting, refusing a file that is not absolute, as a host would. */
+export const FAKE_PROGRAM_PINS: HostProgramPins = {
+  pinsSetting: FAKE_PINS_SETTING,
+  read: (settings, program) => {
+    const files = fakePinsIn(settings)[program];
+    return isStringArray(files) ? files : [];
+  },
+  write: (settings, program, files) =>
+    files.length > 0 && files.every((file) => isAbsolute(file))
+      ? { ok: true, value: { ...settings, [FAKE_PINS_SETTING]: { ...fakePinsIn(settings), [program]: [...files] } } }
+      : { ok: false, problem: `a pin of ${program} names no file or a relative one` },
+};
+
+/**
+ * The shipped host with no trusted routes whose allow rules match a program run by its path by its name alone, as the
+ * Codex CLI's do, so it pins the program ({@link FAKE_PROGRAM_PINS}). For a spec of `automode install` on such a host.
+ */
+export const PINS_HOST: HostSource = (given) => {
+  const ports = SHIPPED_HOST(given);
+  const { permissions } = ports;
+  return isUnsupported(permissions) ? ports : { ...ports, permissions: { ...permissions, routes: undefined, programPins: FAKE_PROGRAM_PINS } };
+};
 
 /**
  * The shipped host, its paths answering undefined for every place a host may not have (`unknownPlacesPaths`), as the

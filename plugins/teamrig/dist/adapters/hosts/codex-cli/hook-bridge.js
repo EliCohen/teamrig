@@ -52,17 +52,23 @@ function helperOf(payload) {
     const helper = { id: stringField(payload, 'agent_id'), type: stringField(payload, 'agent_type'), transcript: stringField(payload, 'agent_transcript_path') };
     return helper.id === undefined && helper.type === undefined && helper.transcript === undefined ? undefined : helper;
 }
-/** Codex takes no replacement of a tool's answer (its PostToolUse output names no such field), so no call is `replaceable`. */
+/**
+ * Codex takes no replacement of a tool's answer (its PostToolUse output names no such field; `updatedMCPToolOutput` is
+ * refused as unsupported), so no call is `replaceable`. A PostToolUse block drops the answer of any tool and sends the
+ * model the block's reason in its place (`core/src/tools/registry.rs`, tag rust-v0.171.0), so every answer is
+ * `withheldOnBlock` (T5569).
+ */
 function callOf(payload, shape) {
     const tool = stringField(payload, 'tool_name');
     if (tool === undefined) {
         return undefined;
     }
     const id = stringField(payload, 'tool_use_id');
+    const answered = Object.hasOwn(payload, 'tool_response');
     return {
         ...shape.normalize(tool, recordField(payload, 'tool_input') ?? {}),
         ...(id === undefined ? {} : { id }),
-        ...(Object.hasOwn(payload, 'tool_response') ? { response: payload['tool_response'] } : {}),
+        ...(answered ? { response: payload['tool_response'], withheldOnBlock: payload['tool_response'] } : {}),
     };
 }
 /**

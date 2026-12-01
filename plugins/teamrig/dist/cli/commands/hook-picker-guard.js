@@ -9,7 +9,8 @@ import { noPositionals } from "../args.js";
 import { openKit, rosterOf } from "../kit.js";
 import { EXIT } from "../runtime.js";
 import { loadTree } from "../tree.js";
-import { readHookInput, sessionTeam, teamSessionOf, writeReply } from "./hook-input.js";
+import { readHookInput, sessionTeam, teamSessionOf } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 /**
  * Whether the owner's daily meeting is open now (src/meeting/state.ts). An unreadable meeting file reads as closed:
  * the meeting only picks the refusal's reason, so the guard refuses the picker either way (T3015).

@@ -28,13 +28,6 @@ export async function readModRequest(runtime) {
     const event = hooksOf(runtime).parse(raw, runtime.hostEvent);
     return isRecord(fields) && event !== undefined ? { event, fields } : undefined;
 }
-/** Prints what the host reads for a hook's `reply` to the event `on`; nothing when the hook has nothing to say. */
-export function writeReply(runtime, on, reply) {
-    const text = reply === undefined ? '' : hooksOf(runtime).reply(on, reply);
-    if (text !== '') {
-        runtime.out.stdout(text);
-    }
-}
 /**
  * The team a session's hooks run for: `$TEAMRIG_TEAM`, else the nearest pointer above the folder the
  * session started in (the project folder the host tells the run), then above `folder`, the one the hook

@@ -2,6 +2,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { CLAIMS_LOCK_FILE, CLAIMS_MD_FILE } from "./freeze-store.js";
 import { CLAIMS_FILE } from "./freezes.js";
 import { LEDGER_FILE, LEDGER_MD_FILE } from "./ledger.js";
+import { LINE_SAMPLES_FILE, LINE_SAMPLES_ROLLED_FILE } from "./line-samples.js";
 import { PIPELINE_FREEZES_FILE, PIPELINE_FREEZES_LOCK_FILE } from "./pipeline-freezes.js";
 /** The host lock's file name in the kit home, where every team on the host shares it. */
 export const HOST_LOCK_FILE = 'host.lock';
@@ -55,5 +56,7 @@ export function deliveryPlaces(config, paths) {
         reviewHolds: join(dir, REVIEW_HOLDS_DIR),
         gateHolds: join(dir, GATE_HOLDS_DIR),
         merges: join(dir, MERGES_FILE),
+        lineSamples: join(dir, LINE_SAMPLES_FILE),
+        lineSamplesRolled: join(dir, LINE_SAMPLES_ROLLED_FILE),
     };
 }

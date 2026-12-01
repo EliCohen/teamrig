@@ -111,9 +111,9 @@ export async function bindByProcess(deps, hostSession, now) {
     await deps.marks.append(mark);
     return { id: only, mark };
 }
-/** The SessionStart note for a tab bound by its Claude Code process after a /clear. */
-export function processBoundNote(id) {
-    return `This tab was bound to the \`${id}\` session: /clear kept the Claude Code process that session refreshed in; nothing was marked read.`;
+/** The SessionStart note for a tab bound by its host process (named `host`) after a /clear. */
+export function processBoundNote(id, host) {
+    return `This tab was bound to the \`${id}\` session: /clear kept the ${host} process that session refreshed in; nothing was marked read.`;
 }
 /**
  * Binds a tab `$TEAMRIG_SESSION` names as `id` under the Claude Code session it just started: a /clear gives the tab
@@ -129,16 +129,16 @@ export async function bindByEnv(marks, id, hostSession, now) {
     await marks.append(mark);
     return mark;
 }
-/** The prompt hook's line for a tab just bound: which session it is now, and that nothing was marked read. */
-export function boundPromptNote(outcome, own, command) {
+/** The prompt hook's line for a tab just bound by its title in `host`: which session it is now, and that nothing was marked read. */
+export function boundPromptNote(outcome, own, command, host) {
     return outcome.kind === 'bound'
-        ? `${command}: this tab is now the \`${outcome.id}\` session of team ${own.team} (name \`${own.roster.nameOf(outcome.id) ?? outcome.id}\`), from its Claude Code title; nothing was marked read.`
+        ? `${command}: this tab is now the \`${outcome.id}\` session of team ${own.team} (name \`${own.roster.nameOf(outcome.id) ?? outcome.id}\`), from its ${host} title; nothing was marked read.`
         : undefined;
 }
-/** The SessionStart note for a tab bound as it started. */
-export function boundStartNote(outcome) {
+/** The SessionStart note for a tab bound as it started, by its title in `host`. */
+export function boundStartNote(outcome, host) {
     return outcome.kind === 'bound'
-        ? `This tab was bound to the \`${outcome.id}\` session from its Claude Code title; nothing was marked read.`
+        ? `This tab was bound to the \`${outcome.id}\` session from its ${host} title; nothing was marked read.`
         : undefined;
 }
 /** Why a tab is not bound, as the hint log keys it: each reason is told once per Claude Code session. */

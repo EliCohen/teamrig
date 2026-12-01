@@ -9,7 +9,8 @@ import { openKit, rosterOf } from "../kit.js";
 import { EXIT } from "../runtime.js";
 import { meterTabMidTurn } from "./hook-budget.js";
 import { loadTree } from "../tree.js";
-import { readHookInput, sessionTeam, teamSessionOf, turnLeadPathsOf, writeReply } from "./hook-input.js";
+import { readHookInput, sessionTeam, teamSessionOf, turnLeadPathsOf } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 /** The tool the hook fires for, from the event's call; undefined for an event with no call or a call with no id. */
 function currentToolOf(event) {
     const { call } = event;

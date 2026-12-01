@@ -11,7 +11,8 @@ import { readContextEstimate } from "../../refresh/usage.js";
 import { contextSourceIfTold, identityOf, transcriptsFolderIfKnown, transcriptsIfKept } from "../host.js";
 import { noPositionals } from "../args.js";
 import { EXIT } from "../runtime.js";
-import { hookScopeOf, readHookInput, readModRequest, writeReply } from "./hook-input.js";
+import { hookScopeOf, readHookInput, readModRequest } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 const OFF = { kind: 'wait', nextAt: null };
 const GO = { kind: 'go' };
 function answer(runtime, value) {

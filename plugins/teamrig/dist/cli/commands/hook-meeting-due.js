@@ -4,6 +4,9 @@ import { postLine } from "../../inbox/inbox.js";
 import { dueStage, nextStageAt } from "../../meeting/notice-stage.js";
 import { noticeOf, showNotice } from "../../meeting/notify.js";
 import { MeetingSchedule } from "../../meeting/schedule.js";
+import { liveMeetingsOf, liveNameOf } from "../../meeting/live.js";
+import { MeetingStore } from "../../meeting/state.js";
+import { otherTeamsMeetingsOf } from "../tree-meetings.js";
 import { noPositionals } from "../args.js";
 import { EXIT } from "../runtime.js";
 import { readHookInput } from "./hook-input.js";
@@ -44,11 +47,22 @@ async function tellLead(runtime, kit, config, from, notice, now) {
     }
 }
 /**
+ * The meetings live now in the tree but `meeting` itself, as its team reads them (T4299): its notice names them, since the
+ * owner meets one at a time.
+ */
+async function onNowOf(runtime, kit, meeting, now) {
+    const team = kit.paths.team;
+    const booked = (await new MeetingSchedule(runtime.files, kit.paths.meetings).read()).meetings;
+    const daily = await new MeetingStore(runtime.files, kit.paths.meeting).read();
+    const live = liveMeetingsOf([{ team, booked, daily }, ...(await otherTeamsMeetingsOf(runtime, team))], now);
+    return live.filter((each) => !(each.kind === 'booked' && each.team === team && each.meeting.id === meeting.id)).map((each) => liveNameOf(each, team));
+}
+/**
  * `hook meeting-due`, run by the mod's MeetingHand in every open tab of the team once the meetings file changed or
  * the time it was told came (T1358, T2405). Each scheduled meeting with a notice stage due (`meetingNotices`: before
  * its slot, at it, missed after it) is marked notified under the meetings lock, so only one tab sends it: the OS
  * notification starts hidden (`osToast`), the tab shows it (`tabToast`), and a missed one goes to the lead's inbox
- * (`leadInbox`). A busy lock is asked again at the mod's next look.
+ * (`leadInbox`). While other meetings are on in the tree, the notice names them and offers remind or switch. A busy lock is asked again at the mod's next look.
  */
 export async function meetingDue(args, runtime) {
     noPositionals(args);
@@ -76,7 +90,10 @@ export async function meetingDue(args, runtime) {
         throw error;
     }
     const settings = config.meetingNotices;
-    const notices = marked.due.map(({ meeting, stage }) => noticeOf(meeting, stage, now));
+    const notices = [];
+    for (const { meeting, stage } of marked.due) {
+        notices.push(noticeOf(meeting, stage, now, await onNowOf(runtime, kit, meeting, now)));
+    }
     for (const notice of notices) {
         if (settings.osToast) {
             await showNotice(runtime.processes, runtime.platform, notice, runtime.env, runtime.cwd);

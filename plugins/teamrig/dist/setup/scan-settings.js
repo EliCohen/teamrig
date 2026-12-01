@@ -1,6 +1,5 @@
 import { formatCount } from "../budget/format.js";
 import { clipEnd } from "../core/clip.js";
-import { jsonObjectOf } from "../doctor/settings-env.js";
 import { hookCommandLine, hookCommandsOf } from "../doctor/settings-hooks.js";
 import { countOf, formatCounts } from "../permissions/allow-rules.js";
 import { planScope } from "../permissions/trim.js";
@@ -49,7 +48,8 @@ export async function scanSettings(permissions, files, userSettings, scope, keep
         if (plan.kind !== 'read') {
             continue;
         }
-        const settings = jsonObjectOf(plan.text) ?? {};
+        const parsed = permissions.document.parse(plan.text);
+        const settings = parsed.ok ? parsed.value : {};
         const reading = permissions.read(settings);
         denies ||= reading.deny.length > 0;
         const file = plan.file.projectFile ?? plan.file.path;

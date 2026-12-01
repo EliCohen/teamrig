@@ -1,5 +1,6 @@
 import { KIT_NAME } from "../core/home.js";
 import { GUARD_HOOKS } from "./guard-runner.js";
+import { writeReply } from "./hook-reply.js";
 import { hooksOf } from "./host.js";
 /** The words a hook command's name starts with in the command table (`hook push-guard`). */
 const HOOK_PREFIX = 'hook ';
@@ -24,11 +25,8 @@ export async function guardInputGate(command, runtime) {
     if (reason === undefined) {
         return { ...runtime, readStdin: () => Promise.resolve(raw) };
     }
-    const text = hooks.reply('tool-start', {
+    writeReply(runtime, 'tool-start', {
         verdict: { kind: 'deny', reason: `${KIT_NAME}: ${command.slice(HOOK_PREFIX.length)} refused this call: ${reason}, so it cannot check it` },
     });
-    if (text !== '') {
-        runtime.out.stdout(text);
-    }
     return undefined;
 }

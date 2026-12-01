@@ -5,7 +5,8 @@ import { TRANSCRIPT_TAIL_BYTES } from "../../names/title.js";
 import { noPositionals } from "../args.js";
 import { transcriptsOf } from "../host.js";
 import { EXIT } from "../runtime.js";
-import { readHookInput, sessionTeam, writeReply } from "./hook-input.js";
+import { readHookInput, sessionTeam } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 /**
  * How much of a helper's own transcript a SubagentStop reads: past the largest seen (15 MB), so a
  * helper's whole run is checked, not only its last calls. A session's turn is its transcript's tail.

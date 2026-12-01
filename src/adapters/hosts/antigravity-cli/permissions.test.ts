@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import { PERMISSIONS_CONTRACT, type PermissionsWorld } from '../../../conformance/index.ts';
 import { isRecord, isStringArray, type JsonRecord } from '../../../plugin-api/index.ts';
 import { declaration } from './declaration.ts';
-import { antigravityPermissions } from './permissions.ts';
+import { hostPaths } from './paths.ts';
+import { antigravityPermissions as permissionsOver } from './permissions.ts';
+
+const antigravityPermissions = permissionsOver(hostPaths('linux'));
 
 describe('antigravityPermissions', () => {
-  it('names permissions.allow, permissions.deny, and no routes setting', () => {
+  it('names permissions.allow, permissions.deny, and has no trusted routes', () => {
     assert.equal(antigravityPermissions.allowSetting, 'permissions.allow');
     assert.equal(antigravityPermissions.denySetting, 'permissions.deny');
-    assert.equal(antigravityPermissions.routesSetting, 'none (Antigravity CLI has no routes setting)');
+    assert.equal(antigravityPermissions.routes, undefined);
   });
 
   it('reads allow, deny, and toolPermission bypass from settings and refuses malformed shapes', () => {
@@ -39,7 +42,7 @@ describe('antigravityPermissions', () => {
     assert.deepEqual(antigravityPermissions.writeAllow({ permissions: 'bad' }, []), { ok: false, problem: 'permissions is not an object' });
   });
 
-  it('produces proven denyLines with no ~ or *, empty prefixAllowRules, and refuses routes', () => {
+  it('produces proven denyLines with no ~ or *, and empty prefixAllowRules', () => {
     const denySupport = declaration.manifest['permissions.deny-lines'];
     assert.equal(denySupport.kind, 'partial');
     assert.ok(denySupport.notice.includes('~') && denySupport.notice.includes('*'));
@@ -54,8 +57,6 @@ describe('antigravityPermissions', () => {
       );
     }
     assert.deepEqual(antigravityPermissions.prefixAllowRules('teamrig list'), []);
-    assert.equal(antigravityPermissions.installRoutes({}, 'tag:', ['a']).ok, false);
-    assert.equal(antigravityPermissions.uninstallRoutes({}, 'tag:').ok, false);
   });
 });
 

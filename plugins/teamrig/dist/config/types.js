@@ -66,6 +66,10 @@ export const ROUTE_ALLOWS = ['on', 'off'];
 export function isRouteAllow(value) {
     return ROUTE_ALLOWS.some((choice) => choice === value);
 }
+export const REFUSAL_TRIAGES = ['on', 'off'];
+export function isRefusalTriage(value) {
+    return REFUSAL_TRIAGES.some((choice) => choice === value);
+}
 export const SECRET_READS = ['deny', 'ask', 'allow'];
 export function isSecretReads(value) {
     return SECRET_READS.some((choice) => choice === value);

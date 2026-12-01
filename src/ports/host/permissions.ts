@@ -13,6 +13,24 @@ export interface PermissionsReading {
   readonly bypass: string | undefined;
 }
 
+/**
+ * The file a person's own permission rules live in, and how its text reads as the record the port's other calls take.
+ * The core reads, backs up and writes the file; the document only says where it is and how its text turns into that
+ * record and back, so a host whose rules are not JSON settings still goes through the same readers.
+ */
+export interface PermissionsDocument {
+  /** The person's own rules file under this home. */
+  path(userHome: string): string;
+  /** The name its backups are stored under, kept stable: earlier backups are found by it. */
+  readonly backupName: string;
+  /** The extension its backups carry, with the dot, so a backup opens as the file it copies. */
+  readonly backupExtension: string;
+  /** The text as the record, or a problem that never quotes the text: it can hold a credential. */
+  parse(text: string): PermissionsAnswer<JsonRecord>;
+  /** The record as the host writes the file; `parse` reads it back as the same record. */
+  format(record: JsonRecord): string;
+}
+
 /** A change to the trusted routes, or none when the settings already read this way. */
 export interface TrustedRoutesPlan {
   /** The settings to write; undefined when nothing changes. */
@@ -24,15 +42,43 @@ export interface TrustedRoutesPlan {
 }
 
 /**
+ * The trusted routes a host's automatic approval reads as facts of the setup, kept in the same rules file as the
+ * allow and deny lists. Only a host with such a setting has them.
+ */
+export interface HostTrustedRoutes {
+  /** The setting's name, as a person would look it up in the host's settings. */
+  readonly routesSetting: string;
+  /** Puts the lines starting with `tag` in: where its lines were, else after the ones already there. */
+  installRoutes(settings: JsonRecord, tag: string, lines: readonly string[]): PermissionsAnswer<TrustedRoutesPlan>;
+  /** Takes the lines starting with `tag` out, and leaves every other line as it was. */
+  uninstallRoutes(settings: JsonRecord, tag: string): PermissionsAnswer<TrustedRoutesPlan>;
+}
+
+/**
+ * The setting that pins a program's name to the files it may be, on a host that matches a program run by its full path
+ * by the file's name alone: there an allow rule for `teamrig` also approves any file named `teamrig` the model wrote and
+ * ran by its path, until the name is pinned to the installed files.
+ */
+export interface HostProgramPins {
+  /** The setting's name, as a person would look it up in the host's settings. */
+  readonly pinsSetting: string;
+  /** The files these settings pin the program to; none when it is not pinned. */
+  read(settings: JsonRecord, program: string): readonly string[];
+  /** The settings with the program pinned to exactly these files, every other setting as it was; a problem when the host would refuse one. */
+  write(settings: JsonRecord, program: string, files: readonly string[]): PermissionsAnswer<JsonRecord>;
+}
+
+/**
  * The host's permission rules: the allow and deny lists a settings file holds, the deny lines that keep a session off
- * the well-known credential homes, and the trusted routes the host's automatic approval reads as facts of the setup.
+ * the well-known credential homes, and, where the host has them, its trusted routes.
  * The core reads and writes the settings files; this port only reads their content and says how it changes.
  */
 export interface HostPermissions {
+  /** The person's own rules file the core reads and writes through this port. */
+  readonly document: PermissionsDocument;
   /** The settings names, as a person would look them up in the host's settings. */
   readonly allowSetting: string;
   readonly denySetting: string;
-  readonly routesSetting: string;
   read(settings: JsonRecord): PermissionsReading;
   /** The deny lines that keep a session's tools off the credential homes of this platform. */
   denyLines(platform: NodeJS.Platform): readonly string[];
@@ -43,8 +89,11 @@ export interface HostPermissions {
    * follow, in every shell tool the host has: how teamrig words the rules it syncs for its own commands.
    */
   prefixAllowRules(prefix: string): readonly string[];
-  /** Puts the lines starting with `tag` in: where its lines were, else after the ones already there. */
-  installRoutes(settings: JsonRecord, tag: string, lines: readonly string[]): PermissionsAnswer<TrustedRoutesPlan>;
-  /** Takes the lines starting with `tag` out, and leaves every other line as it was. */
-  uninstallRoutes(settings: JsonRecord, tag: string): PermissionsAnswer<TrustedRoutesPlan>;
+  /** The trusted routes; undefined on a host that has no such setting, where `automode install` syncs only the allow rules. */
+  readonly routes: HostTrustedRoutes | undefined;
+  /**
+   * The program pins; undefined on a host whose allow rules match only the program word as typed, where a file of the
+   * same name run by its path is never approved by them.
+   */
+  readonly programPins: HostProgramPins | undefined;
 }

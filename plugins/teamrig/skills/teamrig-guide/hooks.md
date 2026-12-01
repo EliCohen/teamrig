@@ -17,7 +17,7 @@ When the team's `hosts` does not list the host a hook line names (a team made af
 | `PreToolUse` on `Bash`, `PowerShell`, `Read`, `Grep`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook secret-guard` | Refuses a call that would print a secret file, a secret variable, the whole environment, a Kubernetes secret's data or a dump command's output into the conversation, or whose command line or written text holds a secret ([the secret guard](#before-a-shell-command-or-a-read-the-secret-guard)) |
 | `PreToolUse` on `Bash` and `PowerShell` | `hook db-write-guard` | Refuses a line that writes to a database by hand (a built-in SQL client, a database program or Node client module the team names, a data script the team names run with its apply flag), naming the counts or preview to show the owner first, unless `dbWriteGuard.writes` is `allow` ([the db-write guard](#before-a-shell-command-the-db-write-guard)) |
 | `PostToolUse` on `Bash`, `PowerShell`, `Read` and `Grep` | `hook secret-redact` | Replaces each secret a call's result holds before Claude and the transcript see it, and tells the session which kinds it held and the task it filed to rotate each ([the secret redactor](#after-a-tool-call-the-secret-redactor)) |
-| `PreToolUse` on `Bash` and `PowerShell` | `hook exec-guard` | Refuses a privileged command's review run as another session or the owner, any `exec` call through a client that is no install of the plugin, or one changed after its build, every `owner note` or `owner next`, which act as the owner, a settings writer's `--yes` write, which changes a permission, every `hook` command, which takes its tab from its stdin, a bound tab's `start` or `inbox read` as another session, a line that changes `$CLAUDECODE`, a shell fed its commands from a pipe, a raw `gh` write on one of the team's repositories, and a raw read on one of their owners ([the exec guard](#before-a-shell-command-the-exec-guard)) |
+| `PreToolUse` on `Bash` and `PowerShell` | `hook exec-guard` | Refuses a privileged command's review run as another session or the owner, any `exec` call through a client that is no install of the plugin, or one changed after its build, every `owner note` or `owner next`, which act as the owner, a settings writer's `--yes` write, which changes a permission, every `hook` command, which takes its tab from its stdin, a bound tab's `start` or `inbox read` as another session, a line that changes `$CLAUDECODE`, a shell fed its commands from a pipe, a raw `gh` write on one of the team's repositories, a raw read on one of their owners, and a raw `git worktree remove`, and names `teamrig worktree add` beside a raw `git worktree add` ([the exec guard](#before-a-shell-command-the-exec-guard)) |
 | `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook pass-record-guard` | Refuses a session's own write of a tree's pass record, the proof that lets a push or a merge skip the checks the tree passed ([the pass-record guard](#before-a-write-or-a-shell-command-the-pass-record-guard)), and a file tool's write of the delivery queue's own files ([the delivery guard](#before-a-file-write-the-delivery-guard)) |
 | `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook install-guard` | Refuses a session's own write of teamrig's install in the kit home or a host's hook files, which every guard runs from ([the install guard](#before-a-write-or-a-shell-command-the-install-guard)) |
 | `PreToolUse` on `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | `hook service-role-guard` | Refuses a session's `teamrig roles grant` or `revoke` (the owner runs it from their own terminal), and refuses a session's own write of `serviceRoles` in the team config ([the service-role guard](#before-a-write-or-a-shell-command-the-service-role-guard)) |
@@ -94,7 +94,10 @@ The injected context holds:
 5. **The team's own `rules.md`**, when it exists. In a sub-team, the `rules.md` of each team above comes first, the
    root's first, headed `Team <id>'s rules (a team above yours; they win over a lower team's)`. The files share one
    budget of 2,254 characters, in that order: one that does not fit comes as a pointer to it, with the room that was
-   left, and `teamrig doctor` names it. Where one of them, a CLAUDE.md, a rules file, a skill, memory or a hook's
+   left, and `teamrig doctor` names it. A session whose AI CLI reads only its own rules files, with no setting
+   naming others, also gets, last within that budget, each rules file in its folder that the team's other AI CLIs read
+   (such as `CLAUDE.md`), headed `Rules from this project's <name> (the team's other AI CLIs read it; yours does
+   not)`. Where one of them, a CLAUDE.md, a rules file, a skill, memory or a hook's
    text conflicts with the core rules, the core rules win, except the local rules the team kept (`teamrig rules
    keep`), which the core rules list under `Kept local rules`: in a sub-team, those of each team above first, root
    first, tagged `(team <id>)`. `teamrig rules scan` lists the lines to settle.
@@ -227,7 +230,8 @@ INBOX web, new in /home/you/.teamrig/teams/shop/state/inbox/web.md (each line is
 ```
 
 Read them there: each line is shown once per Claude Code session (recorded in `state/inbox-shown.jsonl`), and being
-shown does not mark it read. `teamrig inbox read --session web` then marks them read without printing them again. A
+shown does not mark it read. A compaction drops the turns that showed them, so the next prompt shows the unread ones
+once more. `teamrig inbox read --session web` then marks them read without printing them again. A
 first line over 1,500 characters is cut, and a note names the command that prints it whole.
 
 ### Each prompt: the leader digest
@@ -536,6 +540,15 @@ route, never the command (a commit message is free text). `prompts.routeAllow: o
 release; no config adds a route. With asks on it never answers for a route; a service role's call it answers either
 way ([the service-role allow](#before-a-shell-command-the-service-role-allow)).
 
+With asks off no person reads a refusal, so a guard's false flag would go unseen. Each refusal of a tool call (any
+teamrig hook's refusal before the call runs, or a refused permission prompt, in every AI CLI) also goes as one silent
+inbox line, with no wake, to the team's security reviewer [roles.securityReviewer]: the session, its task in progress,
+what the call acts on (the first 200 characters of a command, or the path, files, URL, skill, helper type or message
+receiver), masked as above, and the guard's reason. Security judges each one safe or a false flag,
+and for a false flag raises with the lead whether the guard rule or the session guideline changes. A Stop block and a
+prompt refused for a secret are not sent. `prompts.refusalTriage: off` sends none [prompts.refusalTriage]; with no
+security reviewer, or with asks on, none goes. A line that cannot be posted is dropped: the refusal still stands.
+
 ## Before a shell command or a read: the secret guard
 
 A secret printed into the session stays in its transcript and in every prompt after it. Before Claude runs a Bash,
@@ -686,6 +699,12 @@ naming the kinds, never a value:
 ```text
 teamrig: this result held a secret (GitHub token); it was redacted before you saw it. Treat it as leaked: security rotates it in T42. Do not print it again.
 ```
+
+A host that takes no replaced result, but drops a result a hook blocks after the call, gets the whole result withheld
+instead (its block after the call sends the model the block's reason in place of the result). The model gets
+the same kinds and rotation task, never a value, with "it was withheld whole before you saw it" and a hint to run the
+step again so its output leaves the secret out; the host's own session file may still keep the raw output. The parity
+page marks this host's row partial.
 
 Each kind found gets a priority 1 task to rotate it, filed by the session for the team's `roles.securityReviewer`,
 else its lead, who gets an inbox line ("Rotate the GitHub token a Bash result showed web on 2026-10-29"). A reviewer
@@ -875,8 +894,11 @@ them (`echo "exec approve R1"`). A command word only known when it runs counts o
   on its `-R` repository, before or after the command, and those its words name, else on `GH_REPO` or the folder's
   git remotes (gh's `{owner}/{repo}` and `:owner/:repo` in a `gh api` path too). The reason names
   the teamrig command that writes it with the team's saved key: `teamrig issue reply` for a comment, `issue close`,
-  `issue edit`, `issue label` and `issue assign`, `teamrig add --issue` to open an issue, and `teamrig merge` for a
-  pull request; a write no command does goes to the session's lead. A write it cannot place is refused too: an
+  `issue reopen`, `issue edit`, `issue label` and `issue assign`, `teamrig add --issue` or `teamrig issue open` to
+  open an issue, `teamrig pr approve` for an approving review, `teamrig pr merge` to land a pull request, `teamrig
+  merge` to land your own branch and `teamrig ci rerun` to run a failed check again; a write no command does is one
+  no session can do on the team's saved key, so a person does it by hand or it gets a teamrig command of its own. A
+  write it cannot place is refused too: an
   account or organization write, an alias or extension, a GraphQL mutation, a word only known when it runs (in a
   `gh api` call or as the group, a read-looking one too, since it may split into a write), a `gh api` path with a
   `.`, `..` or `%` segment, or a folder's write on a line that may change which repository the folder is (`git remote
@@ -893,6 +915,19 @@ them (`echo "exec approve R1"`). A command word only known when it runs counts o
   route refuses itself passes (the tool's own login, settings, aliases and extensions, `--hostname`), as does a
   folder's read through a program only known when it runs (`$TOOL api user`), since `run`, `status` and `api` are
   words of other programs too. While the team config does not load, or names no team repository, reads pass.
+- **a raw git call teamrig does safely**: `git worktree remove`, in any repository, as it empties the folder a
+  worktree's link points to (a `node_modules` junction into the main checkout); `teamrig worktree remove <path>`
+  unlinks the links first, then has git remove the worktree.
+
+Each raw git call teamrig has a command for, and what the guard does with it (the raw writes on the team's
+repositories are above). A call whose teamrig command does only part of what it may mean passes, and the guard hands
+the model that command as a hint: `teamrig worktree add` makes only a new branch's worktree from the fetched default
+branch, so a plain `git worktree add` of a branch that exists stays.
+
+| Raw call | teamrig command | Guard |
+| --- | --- | --- |
+| `git worktree remove` | `teamrig worktree remove` | refused |
+| `git worktree add` | `teamrig worktree add` | passes, with a hint |
 
 It always refuses and never asks; no config key turns it off. The guard reads only the call, so it cannot see:
 
@@ -959,14 +994,14 @@ one account.
 ## Before a file write: the delivery guard
 
 The delivery queue runs and learns from its own files: the parked and detached runs under `<delivery dir>/detached/`,
-the ledger (`<delivery dir>/ledger.jsonl`), the host lock with its line and the files named after it, and the
-pipeline freezes beside it. Only the teamrig CLI writes them. The same hook, `hook pass-record-guard`, refuses a
-Write, Edit, MultiEdit or NotebookEdit call whose file is one of them, a relative path read from the call's folder and
-any spelling of the path (slashes, `.` and `..`, case). The reason: "teamrig delivery guard: this Write writes
-<path>, a file of the delivery queue. Only the teamrig CLI writes the queue's files (its parked and detached runs,
-the host lock and its line, the ledger, the pipeline freezes): the queue runs and learns from what they say. Use the
-commands that keep them (`teamrig queue`, `teamrig withdraw`, `teamrig pipeline`), and read a file with the Read
-tool. Do not retry this or route around it: a file that looks wrong goes to the lead." The hand-written `ledger.md`
+the ledger (`<delivery dir>/ledger.jsonl`), the dispatcher's line samples (`<delivery dir>/line-samples.jsonl` and
+its rolled file), the host lock with its line and the files named after it, and the pipeline freezes beside it. Only
+the teamrig CLI writes them. The same hook, `hook pass-record-guard`, refuses a Write, Edit, MultiEdit or NotebookEdit
+call whose file is one of them, a relative path read from the call's folder and any spelling of the path (slashes, `.`
+and `..`, case). The reason: "teamrig delivery guard: this Write writes <path>, a file of the delivery queue. Only the
+teamrig CLI writes the queue's files (its parked and detached runs, the host lock and its line, the ledger, the line
+samples, the pipeline freezes): the queue runs and learns from what they say. Use the commands that keep them
+(`teamrig queue`, `teamrig withdraw`, `teamrig pipeline`), and read a file with a read tool. Do not retry this or route around it: a file that looks wrong goes to the lead." The hand-written `ledger.md`
 stays open, as do the Read and Grep tools. It reads only file tools' calls, so a shell call opens no team config.
 
 As the guard reads only the call, the queue checks again where it runs: before a parked step waits for its turn,
@@ -1638,7 +1673,7 @@ A meeting the owner booked with one session (`teamrig meeting schedule`) needs s
 interactive tab, every 30 s whether or not a turn runs, the mod runs
 [`teamrig hook meeting-due`](commands.md#teamrig-hook-meeting-due) once the team's meetings file
 (`<team>/state/meetings.jsonl`) changed, the next notice's time came or 10 minutes passed. A meeting tells of itself
-in three stages, each once, set by the team config's `meetingNotices` block: `beforeMinutes` before its slot ("teamrig meeting M3 in 10 min", default 10), at its slot ("teamrig meeting M3
+in three stages, each once, set by the team config's `meetingNotices` block: `beforeMinutes` before its slot ("teamrig meeting M3 in 5 min", default 5), at its slot ("teamrig meeting M3
 now", `atStart`), and `missedAfterMinutes` past its slot with no `meeting start` ("teamrig meeting M3 missed", default
 5, raised up to 12 hours late, so a tab opened later that day still raises it). The CLI marks each stage sent under
 the meetings lock, so one tab of the team sends it, and a tab that first looks late sends only the latest stage due.
@@ -1646,7 +1681,9 @@ Each goes to the channels the block keeps on: the OS notification (`osToast`: a 
 `notify-send` on Linux) naming the session met, the topic, the length and the start command; the same as a toast in
 the tab that sent it (`tabToast`), a missed alert's staying a minute, the longest Claude Code shows a toast; and for a
 missed meeting one inbox line to the
-team's lead (`leadInbox`). A notice starts nothing: the owner runs `teamrig meeting start M3` from any tab, which opens
+team's lead (`leadInbox`). While another meeting is on anywhere in the tree (a booked one started, or a team's daily
+meeting), the notice names it and offers the two ways on in place of the plain start: remind, `teamrig meeting move M3
+--in <minutes>`, or switch, `teamrig meeting start M3 --switch`, since the owner meets one at a time. A notice starts nothing: the owner runs `teamrig meeting start M3` from any tab, which opens
 it in the session met's tab. While no tab of the team is open, nothing is sent; a moved meeting sends its stages again.
 On Windows the toast runs in a hidden Windows PowerShell given a console of its own that never shows: without one,
 as before 0.342.0, Windows PowerShell exits at once having run nothing, so no toast showed.

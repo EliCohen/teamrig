@@ -155,7 +155,12 @@ export const DEFAULT_PACKAGE_GUARD = { adHocRunners: 'deny', installs: 'deny', c
 /** Refused by default: the hooks are the repository's own checks, and a session that skips them ships what they would catch. */
 export const DEFAULT_COMMIT_GUARD = { skipHooks: 'deny' };
 /** Refused by default: a prompt holds a session while nobody answers it (owner order T3356, 11-16). */
-export const DEFAULT_PROMPTS = { hookAsks: 'refuse', routeAllow: 'on', serviceRoleDailyCap: 10 };
+export const DEFAULT_PROMPTS = {
+    hookAsks: 'refuse',
+    routeAllow: 'on',
+    serviceRoleDailyCap: 10,
+    refusalTriage: 'on',
+};
 /** Refused by default: a secret printed into a session lands in its transcript and every later prompt (T660, 10-19). */
 export const DEFAULT_SECRET_GUARD = { secretReads: 'deny', writes: 'deny', paths: [], envNames: [], commands: [], redact: true };
 /**
@@ -259,10 +264,10 @@ export const DEFAULT_LEAD_BOUNDARY = { enabled: true, ownPaths: [], searchNudgeA
 export const DEFAULT_TURN_LOG = { enabled: true, keepHours: 24 };
 /** On for every ask but an API error, which needs no answer; no OS notification (the owner's order, T2511). */
 export const DEFAULT_NEEDS_YOU = { enabled: true, kinds: ['permission', 'question', 'elicitation', 'decision'], osToast: false };
-/** The owner's order (T2405): 10 minutes ahead and at the slot, and a missed alert 5 minutes in, on every channel. */
+/** The owner's orders (T2405, T4299): 5 minutes ahead and at the slot, and a missed alert 5 minutes in, on every channel. */
 export const DEFAULT_MEETING_NOTICES = {
     enabled: true,
-    beforeMinutes: 10,
+    beforeMinutes: 5,
     atStart: true,
     missedAfterMinutes: 5,
     osToast: true,

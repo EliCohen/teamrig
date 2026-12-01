@@ -406,6 +406,9 @@ function weekSplitLine(budget) {
  * lead stands over theirs (rule 1).
  */
 function rulesTitleOf(rules) {
+    if (rules.project !== undefined) {
+        return `Rules from this project's ${rules.project} (the team's other AI CLIs read it; yours does not)`;
+    }
     return rules.ancestor === undefined ? "Your team's rules" : `Team ${rules.ancestor}'s rules (a team above yours; they win over a lower team's)`;
 }
 /**

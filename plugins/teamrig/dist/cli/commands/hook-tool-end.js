@@ -1,7 +1,8 @@
 import { noPositionals } from "../args.js";
 import { EXIT } from "../runtime.js";
 import { askedLinesOf } from "./hook-asked-lines.js";
-import { readHookInput, writeReply } from "./hook-input.js";
+import { readHookInput } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 import { trackRestore } from "./hook-restore-track.js";
 import { recordTabNeed } from "./hook-tab-need.js";
 import { tabStatusTitleOf } from "./hook-tab-status.js";

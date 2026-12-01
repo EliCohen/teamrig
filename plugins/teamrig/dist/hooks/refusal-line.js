@@ -1,0 +1,68 @@
+import { maskCommand } from "./log-mask.js";
+import { ASK_REFUSED_NOTE } from "./permission.js";
+import { LOGGED_COMMAND_CHARS } from "./prompt-refuse.js";
+/** How many characters of a guard's reason the security reviewer's line keeps. */
+export const REFUSAL_REASON_CHARS = 300;
+/** Where a refused call stood when its hook refused it, as the reviewer's line says it. */
+const EVENT_WORDS = {
+    'tool-start': 'before it ran',
+    'permission-prompt': 'at its permission prompt',
+};
+function given(text) {
+    return text === undefined || text.trim() === '' ? undefined : text;
+}
+/**
+ * What a refused call acts on, by its kind: a shell call's command, the path a read or a search takes (else the
+ * search's glob), the files an edit writes, a page's URL, a skill, a helper's type or a message's receiver;
+ * undefined when it names none. A message's text and a question stay out: the reviewer judges the call, not its words.
+ */
+export function callShownOf(call) {
+    switch (call.kind) {
+        case 'shell':
+            return given(call.command);
+        case 'read':
+            return given(call.path);
+        case 'search':
+            return given(call.path) ?? given(call.glob);
+        case 'edit':
+            return given(call.files.flatMap((file) => given(file.path) ?? []).join(', '));
+        case 'web':
+            return given(call.url);
+        case 'skill':
+            return given(call.skill);
+        case 'helper':
+            return given(call.type);
+        case 'message':
+            return given(call.to);
+        case 'ask':
+        case 'schedule':
+        case 'task-input':
+        case 'other':
+            return undefined;
+    }
+}
+function oneLine(text) {
+    return text.replace(/\s+/g, ' ').trim();
+}
+function cut(text, max) {
+    return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+/**
+ * A text masked as a hook log masks a command (a secret's value never survives it), on one line and cut, its last
+ * full stop left to the line. The note an ask turned refusal carries is the same on every such refusal, so it goes;
+ * the guard's own reason stays.
+ */
+function shown(text, max, scanner) {
+    return cut(oneLine(maskCommand(text.replace(ASK_REFUSED_NOTE, ''), scanner)).replace(/\.$/, ''), max);
+}
+/** The one silent inbox line that asks the security reviewer to judge a hook refusal safe or a false flag. */
+export function refusalLine(facts, scanner) {
+    const who = facts.session ?? 'a tab with no team session';
+    const tasks = facts.tasks.length === 0 ? 'no task in progress' : facts.tasks.join(', ');
+    const tool = facts.tool ?? 'tool';
+    const call = facts.call === undefined ? undefined : shown(facts.call, LOGGED_COMMAND_CHARS, scanner);
+    const reason = shown(facts.refusal.reason, REFUSAL_REASON_CHARS, scanner);
+    return (`Hook refusal to triage: ${who} (${tasks}) had a ${tool} call refused ${EVENT_WORDS[facts.refusal.event]}` +
+        `${call === undefined ? '' : `: ${call}`}. Reason: ${reason === '' ? 'none given' : reason}. ` +
+        `Judge it safe or a false flag; for a false flag, raise with ${facts.lead} whether the guard rule or the session guideline changes.`);
+}

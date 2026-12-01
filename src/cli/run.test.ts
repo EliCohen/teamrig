@@ -16,6 +16,8 @@ import { ASK_REFUSED_NOTE } from '../hooks/permission.ts';
 import { APP, bash, CLAUDE_SESSION, CliHarness, CONFIG_PATH, contextOf, decisionOf, EVENTS_PATH, KIT, OVERSEEN_TEAM, POINTER, reasonOf, SKILLS_DIR, TEAM, TEAM_HOME, USER_HOME, type CliResult, type RunOptions } from '../testing/cli-harness.ts';
 import { HOOKS_ONLY_HOST, hostTelling, NO_PATHS_HOST, NO_SESSION_HOST, SHIPPED_HOST, shippedHost } from '../testing/host.ts';
 import type { HostSource } from '../composition/host-ports.ts';
+import { isUnsupported } from '../ports/host/index.ts';
+import { antigravityUserHooks } from '../adapters/hosts/antigravity-cli/user-hooks.ts';
 import { codexUserHooks } from '../adapters/hosts/codex-cli/user-hooks.ts';
 import { cutLineMessage } from './cmd-shim.ts';
 import { FULL_HELP_POINTER } from './help.ts';
@@ -1198,6 +1200,36 @@ describe('runCli: hook session-start', () => {
     assert.ok(contextOf(result).endsWith([above('app'), above('web'), "# Your team's rules\n- ui rule."].join('\n\n')));
   });
 
+  it("shows a session whose AI CLI reads only its own files the project's file the team's other AI CLI reads, after the team's rules (T6158)", async () => {
+    // A host reading only AGENTS.md in a folder, with no setting naming others, as Antigravity CLI is.
+    const startHost: HostSource = (given) => {
+      const shipped = SHIPPED_HOST(given);
+      const { paths } = shipped;
+      if (isUnsupported(paths)) throw new Error('the shipped host has a paths port');
+      return {
+        ...shipped,
+        paths: { ...paths, folderInstructions: (folder) => [join(folder, 'AGENTS.md')] },
+        userHooks: antigravityUserHooks(given.platform),
+      };
+    };
+    const shippedHosts = { 'claude-code': shippedHost(SHIPPED_HOST), 'antigravity-cli': shippedHost(startHost) };
+    const kit = new CliHarness({ ...TEAM, hosts: ['antigravity-cli', 'claude-code'] });
+    await kit.files.write(join(KIT, 'teams', 'app', 'rules.md'), 'Ship small.');
+    await kit.files.write(join(APP, 'CLAUDE.md'), '- Project rule.');
+    await kit.files.write(join(APP, 'AGENTS.md'), '- Read by the host itself.');
+    const result = await kit.run(['hook', 'session-start'], {
+      env: { TEAMRIG_SESSION: 'app-alpha' },
+      stdin: JSON.stringify({ cwd: APP }),
+      host: startHost,
+      shippedHosts,
+    });
+    assert.equal(result.stdout.length, 1, JSON.stringify(result));
+    const text = contextOf(result);
+    const project = "# Rules from this project's CLAUDE.md (the team's other AI CLIs read it; yours does not)\n- Project rule.";
+    assert.ok(text.endsWith(`# Your team's rules\nShip small.\n\n${project}`), text);
+    assert.doesNotMatch(text, /Read by the host itself/);
+  });
+
   it("gives a child team's session the kept local rules of a team above it, tagged with that team", async () => {
     const kit = await treeHarness({ ruleConflicts: [KEPT_PUSH_RULE] });
     const result = await kit.run(['hook', 'session-start'], { env: { TEAMRIG_TEAM: 'ui', TEAMRIG_SESSION: 'pixel' }, stdin: JSON.stringify({ cwd: APP }) });
@@ -1243,8 +1275,8 @@ describe('runCli: which team', () => {
     // The default host tells no project folder, so only a run in the named host finds the team from APP's pointer.
     const emptyVariables = { marks: [], identity: [] };
     const shippedHosts = {
-      'claude-code': { ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables, repoGlobs: [] },
-      other: { ports: SHIPPED_HOST, sessionVariables: emptyVariables, repoGlobs: [] },
+      'claude-code': { name: 'Some CLI', ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables, repoGlobs: [] },
+      other: { name: 'Some CLI', ports: SHIPPED_HOST, sessionVariables: emptyVariables, repoGlobs: [] },
     };
     const options: RunOptions = { cwd: ELSEWHERE, host: NO_SESSION_HOST, shippedHosts };
     assert.deepEqual(await kit.run(['config', 'validate', '--host', 'claude-code'], options), VALID);
@@ -1259,8 +1291,8 @@ describe('runCli: which team', () => {
   describe('a hook line naming a host the team does not list, as a team made after the install has (T5735)', () => {
     const emptyVariables = { marks: [], identity: [] };
     const shippedHosts = {
-      'claude-code': { ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables, repoGlobs: [] },
-      other: { ports: SHIPPED_HOST, sessionVariables: emptyVariables, repoGlobs: [] },
+      'claude-code': { name: 'Some CLI', ports: hostTelling({ projectDir: APP }), sessionVariables: emptyVariables, repoGlobs: [] },
+      other: { name: 'Some CLI', ports: SHIPPED_HOST, sessionVariables: emptyVariables, repoGlobs: [] },
     };
     const options: RunOptions = { cwd: ELSEWHERE, host: NO_SESSION_HOST, shippedHosts };
     const sessionStart = JSON.stringify({ hook_event_name: 'SessionStart', session_id: CLAUDE_SESSION, source: 'startup' });

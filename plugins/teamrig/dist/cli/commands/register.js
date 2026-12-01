@@ -57,7 +57,7 @@ import { logSizeWarnings } from "../log-size-check.js";
 import { githubLateWarnings } from "../github-late-check.js";
 import { promptHoldWarnings } from "../prompt-hold-page.js";
 import { restartStalledWarnings } from "../restart-stalled-check.js";
-import { runsHostSession } from "../session-process.js";
+import { hostSessionRunOf } from "../session-process.js";
 import { resetExpiryWarnings } from "../reset-expiry-check.js";
 import { idlePassWarnings } from "../idle-pass-check.js";
 import { restoreLauncherWarnings } from "../launcher-record-check.js";
@@ -1135,7 +1135,8 @@ export async function checkReport(args, runtime) {
         const kit = await openKit(runtime, own.team);
         return tabCapExcessOf(runtime, kit, own.config, own.roster, await idleFactsOf(runtime, kit, own.config, own.roster));
     }, (id) => own.roster.nameOf(id) ?? id);
-    const sessionRuns = (pid) => runsHostSession(runtime, pid);
+    // A tab the system would not describe may still run: the warning stays, since leaving it out hides a stalled tab.
+    const sessionRuns = async (pid) => (await hostSessionRunOf(runtime, pid)) !== 'other';
     const stalled = await restartStalledWarnings(transcriptsIfKept(runtime), runtime.files, sessionRuns, own.paths, own.config, zone, now.getTime());
     const autoMode = await autoModeStaleWarnings(runtime, own.paths, own.config);
     const roles = oversightRoleWarnings(loaded.tree, own.team);

@@ -42,7 +42,7 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   team split <team> --lead <id> --sessions <id,id> [--dry-run]
       moves sessions of the lead's team, with the tasks they own, into a new child team under it:
       the child's config and register, their files and renames, the parent's config trimmed; refused
-      while a moved session's Claude Code runs or a staying task waits on a moved session's decision
+      while a moved session's AI CLI runs or a staying task waits on a moved session's decision
       or approval; --dry-run prints the plan, with what crosses the new border, and writes nothing
   team tree                    the tree of teams this team is in, with each team's lead and sessions
   open <id|name|team/id> [--prompt "<first prompt>"] [--terminal <name>] [--project <dir>] [--resume]
@@ -51,7 +51,7 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       it takes no --session, as the session it opens is its argument; --terminal print opens no tab
       and prints the command to run, as open does when no terminal it tries opens (exit 3);
       a rehired session reads the handover it left first, or,
-      with --resume, goes on in its last Claude Code session when that is small and recent enough,
+      with --resume, goes on in its last AI CLI session when that is small and recent enough,
       as does one whose tab ended outside teamrig (a crash or reboot), on a prompt to re-read its list;
       a session teamrig close ended goes on in its last one by those limits, else opens fresh (on its
       handover while its refresh is ready, as a resume never takes it); any
@@ -97,12 +97,12 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       owner.proof.adapter, the old config kept; without --yes it shows what it would do and asks nothing;
       refused when a key is pinned already or was ever enrolled, the adapter cannot make a key on this
       system, the gesture is declined, and with --yes where Claude Code sets $CLAUDECODE
-  restore                      what a restore would do now with each Claude Code session this machine
+  restore                      what a restore would do now with each AI CLI session this machine
       recorded: RESTORE (how it comes back, at which effort), CLOSED (kept, reopened only on ask), HUNG
       (still running but mid-turn with its transcript unwritten 3 h, ended and reopened only on ask),
       KEEP or DISCARD (a tab teamrig closed, as the idle pass does, until teamrig reopens it), and why;
       it only reads
-  restore run [--since <time>] [--terminal <name>] [--home <dir>] [--tab]   reopens the Claude Code
+  restore run [--since <time>] [--terminal <name>] [--home <dir>] [--tab]   reopens the AI CLI
       sessions the last shutdown killed, after a 60 s countdown (Enter: now, i: all with no prompt,
       a: also the tabs closed outside a shutdown in the last 48 h, k: also end and reopen the tabs
       hung mid-turn, q: cancel), else those closed ones: a team session through launch, any other
@@ -181,7 +181,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       session the owner's answers recorded on its tasks (update --decided or --later) by one inbox
       line, and no other session, and carries each card asked with no answer to the next meeting, whose
       agenda asks it first; in a tree of teams each team's lead holds its own, and its stats,
-      decisions and end cover every team under it; a card decided there leaves the root's agenda
+      decisions and end cover every team under it; a card decided there leaves the root's agenda. Start is
+      refused while another meeting is on in the tree, as meeting start <id> is (--switch)
   meeting schedule --meets <id|name|team/id> --at <time> --about "<one line>" [--minutes <n>] [--with a,b]
       [--tasks T1,T2] [--brief <path>]   books the owner's meeting with one session at a set time, apart
       from the daily one: it prints its id (M3) and tells the session met and those joining by one inbox
@@ -189,15 +190,17 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   meeting list [--all] [--json]   the scheduled and started meetings by time, one line each, a scheduled
       one past its slot shown as missed; --all: those done or dropped in the last week too; --json: as
       JSON, for the task pane
-  meeting move <id> --at <time> [--note "<why>"]   a new time for a scheduled meeting; those it meets
-      are told
-  meeting start <id>   the owner starts a scheduled meeting, from any session: the session met gets its
-      opening prompt (the topic, tasks, brief and those joining), its running tab brought to the front
-      and woken once idle or a closed one opened, and those joining are told by one inbox line; started
-      in the session met's own tab, the prompt prints there instead
+  meeting move <id> --at <time>|--in <minutes> [--note "<why>"]   a new time for a scheduled meeting, or
+      one N minutes from now; those it meets are told
+  meeting start <id> [--switch]   the owner starts a scheduled meeting, from any session: the session met
+      gets its opening prompt (the topic, tasks, brief and those joining), its running tab brought to the
+      front and woken once idle or a closed one opened, and those joining are told by one inbox line;
+      started in the session met's own tab, the prompt prints there instead. Refused while another
+      meeting is on in the tree, naming both: remind with meeting move <id> --in <minutes>, or --switch
+      ends the team's live booked one first (a daily meeting or another team's ends in its own team)
   meeting start --about "<one line>" [--meets <id|name|team/id>] [--minutes <n>] [--with a,b] [--tasks T1,T2]
-      [--brief <path>]   the owner's meeting on the spot with any session, a worker too: the caller's own,
-      else --meets's; booked and started at once (M3), refused while that session is in one already.
+      [--brief <path>] [--switch]   the owner's meeting on the spot with any session, a worker too: the
+      caller's own, else --meets's; booked and started at once (M3), refused while another is on, as above.
       While a meeting is on, its tab is in meeting mode: messages to its session are held but CRITICAL
       ones, the question picker asks in plain text and its status line leads with Meeting: <its title>
   meeting end <id> [--note "<what came of it>"] | meeting drop <id> --note "<why>"   the meeting was
@@ -477,11 +480,11 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       --finished-within says otherwise. It holds state/publisher.lock while it runs: a second one
       ends with an ENDED line and exit 0. --publish refuses --documents, --team, --owner,
       --conversation, --task and --range
-  sessions [--pass] [--project <dir>]   each session: running (and the MB its Claude Code's processes
+  sessions [--pass] [--project <dir>]   each session: running (and the MB its AI CLI's processes
       hold), closed or never recorded; then the host's free memory and commit charge. --pass: what an
       idle pass would close and reopen (one reopen a pass, with room on the host) and why it keeps or
       leaves each other session; it changes nothing
-  close <id|name> [--project <dir>] [--yes]   (the lead) ends an idle session's Claude Code and its tab
+  close <id|name> [--project <dir>] [--yes]   (the lead) ends an idle session's AI CLI and its tab
       to free the host, logged, so teamrig open resumes it; it refuses the lead, the delivery owner,
       a session with work it can start (until a wake by the idle pass went unanswered) or a time
       wait ending within 30 min, quiet under
@@ -489,7 +492,7 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       person, running background work or shells, or too big or old to resume with no refresh ready;
       without --yes it shows the close and ends nothing
   cleanup launchers [--yes]    lists each teamrig launch process on this host (a tab's root, which runs
-      its Claude Code) and which lost their tab: the terminal that started it has ended; without --yes
+      its AI CLI) and which lost their tab: the terminal that started it has ended; without --yes
       it ends nothing, with --yes it ends each orphaned one and what it started, never its own tab's
   rename <id|name> <new-name>  records a session's new name; its old names keep finding it
       (the session itself or the lead); then prints the follow-up steps under the new name
@@ -748,9 +751,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       worktree, delivering one's own work through teamrig's merge, pull request, issue and CI commands on
       the config's repositories) into Claude Code's autoMode.environment, the facts auto mode trusts, and
       adds teamrig's own allow rules for the commands that touch only the team's files, taking out only
-      rules it wrote that are no longer synced; run it again after a config change or an upgrade (check
-      flags AUTOMODE-STALE until then); without --yes it shows
-      the change and writes nothing
+      rules it wrote that are no longer synced (on a host with no auto mode setting, only the allow
+      rules); run it again after a config change or an upgrade (check flags AUTOMODE-STALE until
+      then); without --yes it shows the change and writes nothing
   automode uninstall [--yes]   takes the team's lines back out, leaving every other line and teamrig's
       allow rules
   permissions trim [--all] [--yes]   removes the local allow rules off the config's permissions.keepAllow
@@ -842,6 +845,15 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       partway, as a rerun no longer knows the branch; in a team, one on --base by subject alone (a
       rebase merge changed a patch) is saved as a git bundle in the state archive first; --dry-run:
       prints the steps
+  branch prune [--repo <name>] [--base <ref>] [--yes]   deletes the local branches whose work is on --base
+      (default the branch origin/HEAD names) in the repository --repo names, else the one it runs in:
+      a branch with no commit off the base as it is; one whose every commit the base gained after the
+      branch parted from it under the same subject and patch (a rebase merge) saved as a git bundle in
+      the state archive first, kept outside a team. Always kept: the base, a branch checked out in any
+      worktree, one with a commit whose subject the base lacks, one on the base by subject but not by
+      patch, one sharing no history with it. A dry
+      run by default: lists each delete and the counts; --yes deletes them. REFUSED when git cannot
+      list the branches and history; FAILED when a delete failed, the rest carried out
   queue --what <label> [--session <id|name>] [--max-minutes <n>] [--kind <kind>] [--task <T id>] [--memory-mb <MB>] [--small] [--exclusive] [--pre-push] [--detach] -- <command ...>   runs one queued step
       (a build, a test run, a database script) in its turn under the host lock, so the host runs only what its memory allows, and at
       below-normal CPU priority (nice 10 on POSIX), which every process it starts inherits, so your
@@ -852,13 +864,13 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       command; a ship, merge or deploy holds its repository's ship slot: a second one there waits as shipSlot while other steps
       pass it) and --task (default the first task id in --what, else for a ship tool's step the task its worktree's branch
       names); once the shell that started it ends, it kills a running step (exit 129); a
-      waiting one goes on as a detached run that keeps its place in line while the tab's Claude Code runs (not a git hook's
+      waiting one goes on as a detached run that keeps its place in line while the tab's AI CLI runs (not a git hook's
       step), its session told, else stops; REFUSED from delivery.schedule.queueCutoffUtc to midnight UTC and once its line has not
       moved for delivery.queue.waitMinutes; exit 0 when the command passed, 1 when it failed or was killed. The
       command after -- is read as test reads it: one quoted word runs as a shell line, several as one command
       with each word passed as is. Its processes get $TEAMRIG_HOST_LOCK: a queued step started under a live lock (a git hook's checks
       under queue, merge or deploy) runs at once under it. No --session: $TEAMRIG_SESSION, the
-      parent step's session, else the session this Claude Code tab is bound to. Every step, merge and
+      parent step's session, else the session this AI CLI tab is bound to. Every step, merge and
       deploy waits in its turn for host memory: the least of 3 free-memory reads 1 s apart over
       delivery.queue.memoryFloorMb (an eighth of a smaller host's RAM) plus the MB held for it, for the small steps running and for the tabs
       still loading (at most half the host's RAM), and the commit charge under open.headroom.commitMaxPct
@@ -889,7 +901,7 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       --what picks those whose purpose holds the text. Each stops at its next look and runs nothing;
       RUNNING when it took its turn first, LEFT when it left the line first, KEPT when an older
       teamrig queued it (its step runs anyway). With neither flag: lists them, REFUSED. No --session:
-      $TEAMRIG_SESSION, else the session this Claude Code tab is bound to; REFUSED for another
+      $TEAMRIG_SESSION, else the session this AI CLI tab is bound to; REFUSED for another
       session's steps from a bound tab. Exit 0 each withdrawn or none waits, 1 any RUNNING, LEFT, KEPT
   step-away                    run inside a queued step while it only waits on a remote service (a
       merge waiting on its pull request's checks): sets its host share aside, so the ship slot, its
@@ -1051,9 +1063,9 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
   hook slash-command
       (run by the plugin's mod: /teamrig <command> typed in a Claude Code tab; /teamrig alone tells what it runs)
   launch <id> --team <team> --project <dir> [--home <dir>] [--encoded-prompt <text> | --no-prompt] [--resume <session>] [--effort <level>] [--step [--ended <how> --started-at <ms>]]
-      (run by the tab that open starts: sets the session and starts Claude Code; --step hands one start to the session launcher)
+      (run by the tab that open starts: sets the session and starts its AI CLI; --step hands one start to the session launcher)
   restore resume <claude-session> --project <dir> [--home <dir>] [--effort <level>] [--encoded-prompt <text>] [--step [--ended <how> --started-at <ms>]]
-      (run by the tab restore run starts for a session outside any team: resumes it in Claude Code)
+      (run by the tab restore run starts for a session outside any team: resumes it in its AI CLI)
   restart <id> --team <team> --at <time> --project <dir>
       (run hidden by the Stop hook: starts the session fresh once its handover is written and it is idle)
   idle-close <id> --team <team> --project <dir>

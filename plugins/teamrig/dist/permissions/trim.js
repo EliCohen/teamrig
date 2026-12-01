@@ -1,16 +1,17 @@
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { jsonObjectOf } from "../doctor/settings-env.js";
+import { formatJsonObject } from "../ports/host/index.js";
 import { countOf, mergeCounts, planAllowTrim } from "./allow-rules.js";
 /** The plan for one file's text (undefined: no file). A parse error's message is never kept: it can quote the file. */
 export function planFile(permissions, file, text, keep, mode, secrets) {
     if (text === undefined) {
         return { file, kind: 'absent' };
     }
-    const json = jsonObjectOf(text);
-    if (json === undefined) {
-        return { file, kind: 'unreadable', why: 'not a JSON object' };
+    const parsed = permissions.document.parse(text);
+    if (!parsed.ok) {
+        return { file, kind: 'unreadable', why: parsed.problem };
     }
+    const json = parsed.value;
     const allow = permissions.read(json).allow;
     if (!allow.ok) {
         return { file, kind: 'unreadable', why: allow.problem };
@@ -21,7 +22,7 @@ export function planFile(permissions, file, text, keep, mode, secrets) {
     if (written !== undefined && !written.ok) {
         return { file, kind: 'unreadable', why: written.problem };
     }
-    const next = written === undefined ? undefined : settingsText(written.value);
+    const next = written === undefined ? undefined : permissions.document.format(written.value);
     return { file, kind: 'read', text, total: allow.value.length, trim, next };
 }
 /** The plan of every file in scope, read now. */
@@ -36,10 +37,6 @@ export function wideAllowOf(plans) {
         return { files: these.length, counts: mergeCounts(these.map((plan) => plan.trim.removed)) };
     };
     return { local: of(false), committed: of(true) };
-}
-/** Settings as the host writes them: two-space JSON and a final line break. */
-function settingsText(json) {
-    return `${JSON.stringify(json, null, 2)}\n`;
 }
 /** The plans a trim rewrites the files of. */
 export function rewritesOf(plans) {
@@ -63,8 +60,8 @@ function sha256(text) {
 }
 /** The allow list of a file as written, or undefined when it cannot be read as one. */
 function allowOf(permissions, text) {
-    const json = text === undefined ? undefined : jsonObjectOf(text);
-    const allow = json === undefined ? undefined : permissions.read(json).allow;
+    const json = text === undefined ? undefined : permissions.document.parse(text);
+    const allow = json?.ok === true ? permissions.read(json.value).allow : undefined;
     return allow?.ok === true ? allow.value : undefined;
 }
 function sameList(left, right) {
@@ -84,7 +81,7 @@ export async function applyTrim(permissions, files, plans, backupDir, now) {
         createdAt: new Date(now).toISOString(),
         files: steps.map(({ plan, name }) => ({ path: plan.file.path, backup: name, sha256: sha256(plan.text), rules: plan.total })),
     };
-    await claim(files, join(backupDir, MANIFEST), settingsText(manifest));
+    await claim(files, join(backupDir, MANIFEST), formatJsonObject(manifest));
     const written = [];
     for (const { plan, name } of steps) {
         written.push({ plan, backup: join(backupDir, name), result: await rewrite(permissions, files, plan) });

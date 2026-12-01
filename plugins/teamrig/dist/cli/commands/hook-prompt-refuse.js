@@ -10,7 +10,8 @@ import { hookLogOf } from "../hook-logs.js";
 import { hostNameIfKnown, permissionsIfKept } from "../host.js";
 import { openKit } from "../kit.js";
 import { EXIT } from "../runtime.js";
-import { envSession, readHookInput, sessionTeam, writeReply } from "./hook-input.js";
+import { envSession, readHookInput, sessionTeam } from "./hook-input.js";
+import { writeReply } from "../hook-reply.js";
 import { readonlyCheckOf } from "./hook-readonly-allow.js";
 import { callRouteOf } from "./hook-route-context.js";
 /**

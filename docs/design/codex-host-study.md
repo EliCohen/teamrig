@@ -55,9 +55,11 @@ metered, and no line wakes a session: each session reads its own inbox.
 3. Give each Codex session its name: start it as `TEAMRIG_SESSION=<name> codex` (in PowerShell, set
    `$env:TEAMRIG_SESSION` first). Codex puts its own thread id in every shell it runs, as `CODEX_THREAD_ID`
    (`protocol/src/shell_environment.rs`), but teamrig does not read it yet.
-4. Let Codex read the same rules files as Claude Code: in `~/.codex/config.toml` set
-   `project_doc_fallback_filenames = ["CLAUDE.md"]`, and trust the project in Codex, which skips `AGENTS.md` and its
-   fallbacks in an untrusted one.
+4. Let Codex read the same rules files as Claude Code: trust the project in Codex, which skips `AGENTS.md` and its
+   fallbacks in an untrusted one. Step 7's `setup hooks` adds the rules files of the team's other hosts (Claude Code's
+   `CLAUDE.md` and `CLAUDE.local.md`) to `project_doc_fallback_filenames` in `~/.codex/config.toml` (T5577); without
+   it, set `project_doc_fallback_filenames = ["CLAUDE.md"]` there by hand. Codex reads only the first such file a
+   folder holds, `AGENTS.md` before any fallback, so a folder with both gets only its `AGENTS.md`.
 5. Make teamrig's skills visible: copy or link the folders under `plugins/teamrig/skills/` into `~/.agents/skills/`.
 6. Start each work block with `teamrig start --session <name>`, and read the inbox with `teamrig inbox read --session
    <name>`: no hook shows the lines.
@@ -99,7 +101,7 @@ named.
 | teamrig feature | Claude Code | Codex 0.170.0 | On Codex |
 | --- | --- | --- | --- |
 | Team rules, identity and live tasks at start | SessionStart `additionalContext` | SessionStart `additionalContext`, spilled to a file past about 2,500 tokens (`protocol/src/hooks.rs`) | with change: `additionalContextLimit: 0` on the handler |
-| Every-turn rules files (`CLAUDE.md`) | read natively, nested ones on file access | `AGENTS.md` root to the working folder, `project_doc_fallback_filenames`, 32 KiB cap, read once per run, skipped in an untrusted project (`core/src/agents_md.rs`) | with change: fallback name `CLAUDE.md`; nested files below the working folder are not read |
+| Every-turn rules files (`CLAUDE.md`) | read natively, nested ones on file access | `AGENTS.md` root to the working folder, `project_doc_fallback_filenames`, 32 KiB cap, read once per run, skipped in an untrusted project (`core/src/agents_md.rs`) | built in part: `setup hooks` adds the fallback names `CLAUDE.md`, `CLAUDE.local.md` (T5577); a folder's `AGENTS.md` wins over them, and nested files below the working folder are not read |
 | `.claude/rules/*.md` | read natively | none | nearest: fold into `AGENTS.md` |
 | Auto memory | a file per fact and an index | model-made memories, not files teamrig can read | nearest: team facts stay in teamrig's notes and skills |
 | Inbox lines, digest and budget line at each prompt | UserPromptSubmit `additionalContext` | the same | works |
@@ -117,9 +119,9 @@ named.
 | Refusing a question to the person when asks are off | PreToolUse on `AskUserQuestion` | `request_user_input`, off with `[tools.experimental_request_user_input] enabled = false` | with change, and stronger: the tool is never offered |
 | Refusing permission prompts when asks are off | PermissionRequest `behavior` | the same shape; `approval_policy = "never"` | works |
 | Telling the restriction a session runs under | hook `permission_mode` | hook `permission_mode` is only `bypassPermissions` (approval `never`) or `default`, nothing of the sandbox (`core/src/hook_runtime.rs`); each rollout `turn_context` holds `approval_policy`, the legacy `sandbox_policy` (always written) and `active_permission_profile.id` | with change (T5089): read from the rollout tail's newest `turn_context`; `bypassPermissions` read as approval `never`, never sandbox-off; teamrig changes no setting |
-| Redacting a secret in tool output | PostToolUse `updatedToolOutput` | no output rewrite (`updatedMCPToolOutput` "not supported yet") | cannot redact: the result is blocked whole; Codex's session file still keeps the raw output, up to 64 KiB (`rollout/src/policy.rs`) |
+| Redacting a secret in tool output | PostToolUse `updatedToolOutput` | no output rewrite (`updatedMCPToolOutput` "not supported yet") | built (T5569), withheld rather than redacted: a result holding a secret gets a PostToolUse block, so Codex drops it and sends the model the block's reason (kinds and rotation task, never a value) in its place (`core/src/tools/registry.rs`); Codex's session file still keeps the raw output, up to 64 KiB (`rollout/src/policy.rs`) |
 | A secret pasted in a prompt | UserPromptSubmit block, `suppressOriginalPrompt` | UserPromptSubmit block, run before the prompt is written (`core/src/hook_runtime.rs`) | with change: drop `suppressOriginalPrompt` |
-| `permissions.deny` lines, their doctor checks and trim | `settings.json` | execpolicy `prefix_rule(..., decision = forbidden \| prompt \| allow)`, `codex execpolicy check`; rules see only commands run outside the sandbox | with change: a rules writer and its own doctor |
+| `permissions.deny` lines, their doctor checks and trim | `settings.json` | execpolicy `prefix_rule(..., decision = forbidden \| prompt \| allow)`, `codex execpolicy check`; rules see only commands run outside the sandbox | allow rules built (T6144): `automode install` writes teamrig's allow rules as `prefix_rule` lines in its own `rules/teamrig.rules`, and a `host_executable` line pinning `teamrig` to the kit home's launchers, since a rule matches a full path by its file name alone and an allowed command runs outside the sandbox; deny lines are command prefixes only (no rule refuses a file read); doctor and trim with change |
 | Auto mode's granted push and deploy routes | `autoMode.environment` | no classifier | nearest: `allow` rules for the granted routes |
 
 ### Sessions

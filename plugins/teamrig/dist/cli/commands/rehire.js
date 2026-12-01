@@ -5,9 +5,9 @@ import { lastHostSessionOf } from "../../inbox/marks.js";
 import { JsonlMarkLog } from "../../inbox/store.js";
 import { resumeVerdict } from "../../hiring/rehire.js";
 import { readContextTokens } from "../../refresh/usage.js";
-import { contextSourceIfTold, transcriptsFolderOf } from "../host.js";
+import { contextSourceIfTold, hostNameOf, transcriptsFolderOf } from "../host.js";
 /**
- * Measures whether rehired session `id` resumes its last Claude Code session in `project`: that session is the
+ * Measures whether rehired session `id` resumes its last host session in `project`: that session is the
  * one that last read its inbox, its transcript is `<projects>/<project slug>/<session>.jsonl`, its idle time
  * that file's last change and its size the context at its last turn. A failed measure starts it fresh, with why.
  */
@@ -17,21 +17,21 @@ export async function resumeVerdictOf(runtime, paths, hiring, id, project) {
         return await hostSessionVerdict(runtime, hiring, lastHostSessionOf(marks, id), project);
     }
     catch (error) {
-        return unmeasured(error);
+        return unmeasured(error, hostNameOf(runtime));
     }
 }
-/** Whether Claude Code session `hostSession` (undefined: none on record) in `project` is small and recent enough to resume. */
+/** Whether host session `hostSession` (undefined: none on record) in `project` is small and recent enough to resume. */
 export async function hostSessionVerdict(runtime, hiring, hostSession, project) {
     try {
         const last = hostSession === undefined ? undefined : await lastSessionOf(runtime, hostSession, project);
-        return resumeVerdict({ hostSession, changedAt: last?.changedAt, tokens: last?.tokens }, hiring, runtime.clock.now());
+        return resumeVerdict({ host: hostNameOf(runtime), hostSession, changedAt: last?.changedAt, tokens: last?.tokens }, hiring, runtime.clock.now());
     }
     catch (error) {
-        return unmeasured(error);
+        return unmeasured(error, hostNameOf(runtime));
     }
 }
-function unmeasured(error) {
-    return { kind: 'fresh', detail: `its last Claude Code session could not be measured: ${errorMessage(error)}` };
+function unmeasured(error, host) {
+    return { kind: 'fresh', detail: `its last ${host} session could not be measured: ${errorMessage(error)}` };
 }
 /** Measures Claude Code session `hostSession` in `project`: `<projects>/<project slug>/<session>.jsonl`. It throws when a read fails. */
 export function lastSessionOf(runtime, hostSession, project) {
