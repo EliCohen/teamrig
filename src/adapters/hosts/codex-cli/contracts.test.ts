@@ -91,6 +91,8 @@ const permissionsWorld: PermissionsWorld = {
   },
   routes: () => ({ allow: [], deny: [] }),
   routesOf: () => undefined,
+  /** The person's own approvals sit in `default.rules`, which teamrig never rewrites. */
+  allowRules: undefined,
 };
 
 /** Why a route case is left out: `permissions.auto-mode-routes` is unsupported on Codex CLI. */
@@ -122,7 +124,7 @@ const BOUND = [
     contract: PERMISSIONS_CONTRACT,
     make: () => ({ port: codexPermissions({}, 'linux'), world: permissionsWorld }),
     without: {
-      'permissions.names-bypass': "Codex CLI's bypass is approval_policy and sandbox_mode in config.toml, which teamrig's rules file never holds (T6163)",
+      'permissions.names-bypass': "Codex CLI's bypass is approval_policy in config.toml, which teamrig's rules file never holds; the port's bypassFiles reads it instead (T6163)",
       'permissions.installs-routes': NO_ROUTES,
       'permissions.keeps-other-routes': NO_ROUTES,
       'permissions.uninstall-leaves-none': NO_ROUTES,

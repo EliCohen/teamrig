@@ -1,4 +1,5 @@
 import { isRecord, isStringArray, jsonSettingsDocument } from "../../../plugin-api/index.js";
+import { claudeAllowGrammar } from "./allow-grammar.js";
 /**
  * Claude Code's permission rules: `permissions.allow` and `permissions.deny` in a settings file, the deny lines that
  * keep a session's tools off the credential homes, and auto mode's `autoMode.environment`, the trusted facts its
@@ -168,7 +169,10 @@ export const hostPermissions = (paths) => ({
     denyLines: secretDenyLines,
     writeAllow,
     prefixAllowRules,
+    allowGrammar: claudeAllowGrammar,
     routes: { routesSetting: `${AUTO_MODE_KEY}.${ENVIRONMENT_KEY}`, installRoutes, uninstallRoutes },
     /** Its Bash and PowerShell rules match the command line as typed, so `/work/teamrig list` never matches `teamrig list *`. */
     programPins: undefined,
+    /** `permissions.defaultMode` in the same settings file turns its prompts off (`read`'s `bypass`). */
+    bypassFiles: undefined,
 });

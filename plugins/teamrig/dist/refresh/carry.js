@@ -212,9 +212,9 @@ export function parseCarriedJobs(text) {
 export function formatCarriedJobs(jobs) {
     return toJsonlLine({ [VERSION_FIELD]: REFRESH_FORMAT, ...jobs });
 }
-/** A /clear starts the fresh session in the process it cleared; every other fresh start is a new process. */
-export function carryStartOf(source) {
-    return source === 'clear' ? 'same-process' : 'new-process';
+/** A clear starts the fresh session in the process it cleared; every other fresh start is a new process. */
+export function carryStartOf(start) {
+    return start === 'cleared' ? 'same-process' : 'new-process';
 }
 /**
  * The lines that tell a fresh session what to take over: its jobs, to make again only those CronList does not

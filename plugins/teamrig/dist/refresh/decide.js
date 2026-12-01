@@ -544,16 +544,16 @@ export function decideReady(state, handover, handoverPath, now, maxBytes) {
         },
     };
 }
-/** Starts that drop the old context; a `compact`, `resume` or `fork` start keeps it, so the handover waits. */
-const FRESH_SOURCES = new Set(['clear', 'startup']);
+/** Starts that drop the old context; a compacted, resumed or forked start keeps it, so the handover waits. */
+const FRESH_STARTS = new Set(['cleared', 'new']);
 /** Starts after which the context is small again, so the task count starts over: a compaction too. */
-const SMALL_SOURCES = new Set([...FRESH_SOURCES, 'compact']);
+const SMALL_STARTS = new Set([...FRESH_STARTS, 'compacted']);
 /**
  * A start that leaves the context small: the task count starts over, a fresh start (a /clear, a new process) waits for
  * its baseline to be measured again and a compaction drops it. The same state when nothing changes.
  */
-function smallAgain(state, source) {
-    const fresh = FRESH_SOURCES.has(source);
+function smallAgain(state, start) {
+    const fresh = FRESH_STARTS.has(start);
     const baselineSame = fresh ? state.baseline === null : state.baseline === undefined;
     const countSame = state.phase === 'refreshed' || state.finished === 0;
     if (baselineSame && countSame) {
@@ -571,15 +571,15 @@ function smallAgain(state, source) {
  * size a refresh the session went on from was asked at, so its next ask comes at the threshold again. A fresh start
  * (the refresh's own, or a /clear by hand) has its first turn end measure its baseline (`smallAgain`).
  */
-export function decideStart(state, source, settings, handoverPath, now) {
-    if (!settings.enabled || state === undefined || source === undefined) {
+export function decideStart(state, start, settings, handoverPath, now) {
+    if (!settings.enabled || state === undefined || start === undefined) {
         return { kind: 'none' };
     }
-    if ((state.phase === 'boundary' || state.phase === 'idle' || state.phase === 'refreshed') && SMALL_SOURCES.has(source)) {
-        const reset = smallAgain(state, source);
+    if ((state.phase === 'boundary' || state.phase === 'idle' || state.phase === 'refreshed') && SMALL_STARTS.has(start)) {
+        const reset = smallAgain(state, start);
         return reset === state ? { kind: 'none' } : { kind: 'reset', state: reset };
     }
-    if (state.phase === 'ready' && FRESH_SOURCES.has(source)) {
+    if (state.phase === 'ready' && FRESH_STARTS.has(start)) {
         const after = state.task === null ? 'mid-task' : `after ${state.task}`;
         return {
             kind: 'inject',
@@ -588,7 +588,7 @@ export function decideStart(state, source, settings, handoverPath, now) {
             state: { phase: 'refreshed', task: state.task, at: now, baseline: null },
         };
     }
-    if ((state.phase === 'asked' || state.phase === 'ready') && state.tokens !== null && SMALL_SOURCES.has(source)) {
+    if ((state.phase === 'asked' || state.phase === 'ready') && state.tokens !== null && SMALL_STARTS.has(start)) {
         return { kind: 'reset', state: { ...state, tokens: null } };
     }
     return { kind: 'none' };

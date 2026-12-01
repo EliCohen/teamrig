@@ -543,10 +543,10 @@ export class GitHubIssueHost {
         return access instanceof NoAccessError ? { kind: 'failed', reason: access.message } : listLinks(this.gh, access, repo);
     }
     addSubIssue(parent, childId) {
-        return this.write(parent, { args: subIssueAddArgs(parent, childId) }, 'add a sub-issue to');
+        return this.linkWrite(parent, { args: subIssueAddArgs(parent, childId) }, 'add a sub-issue to');
     }
     addBlockedBy(target, blockerId) {
-        return this.write(target, { args: blockedByAddArgs(target, blockerId) }, 'add a blocker to');
+        return this.linkWrite(target, { args: blockedByAddArgs(target, blockerId) }, 'add a blocker to');
     }
     assign(target, logins) {
         return this.write(target, { args: issueAssignArgs(target, logins) }, 'assign');
@@ -713,6 +713,25 @@ export class GitHubIssueHost {
     }
     /** One write; `missing`, when given, says what a Not Found means for it in place of the issue not being there. */
     async write(target, call, what, missing) {
+        const run = await this.runWrite(target, call, what);
+        if (run.kind !== 'exited') {
+            return run;
+        }
+        const notThere = missing !== undefined && ghFailureKind(run.code, run.stderr) === 'not-visible';
+        return { kind: 'failed', reason: notThere ? missing : this.scanner.redact(writeFailureText(target, what, run.code, run.stderr, run.access)) };
+    }
+    /** One link added: refused when GitHub turns down that link alone as a cycle, so the run may add the next one (T6160). */
+    async linkWrite(target, call, what) {
+        const run = await this.runWrite(target, call, what);
+        if (run.kind !== 'exited') {
+            return run;
+        }
+        return LINK_CYCLE.test(run.stderr)
+            ? { kind: 'refused', reason: 'GitHub refuses it as a cycle: the issues are already linked the other way round, directly or through others' }
+            : { kind: 'failed', reason: this.scanner.redact(writeFailureText(target, what, run.code, run.stderr, run.access)) };
+    }
+    /** One write's gh run: done, failed before or while gh ran, or exited non-zero with what it printed, for the caller to read. */
+    async runWrite(target, call, what) {
         const access = await this.tokens.accessFor(target.repo);
         if (access instanceof NoAccessError) {
             return { kind: 'failed', reason: access.message };
@@ -727,13 +746,14 @@ export class GitHubIssueHost {
         if (result.end.kind === 'signal') {
             return { kind: 'failed', reason: `gh was stopped (${result.end.signal}) on its way to ${what} ${targetText(target)}: look on GitHub before a rerun` };
         }
-        if (result.end.code !== 0) {
-            const notThere = missing !== undefined && ghFailureKind(result.end.code, result.stderr) === 'not-visible';
-            return { kind: 'failed', reason: notThere ? missing : this.scanner.redact(writeFailureText(target, what, result.end.code, result.stderr, access)) };
-        }
-        return { kind: 'done' };
+        return result.end.code === 0 ? { kind: 'done' } : { kind: 'exited', code: result.end.code, stderr: result.stderr, access };
     }
 }
+/**
+ * GitHub's answer (HTTP 422) to a blocked-by or sub-issue link that would close a loop, as gh prints it: "this
+ * dependency would create a cycle where the target is already blocked by the source".
+ */
+const LINK_CYCLE = /would create a cycle/iu;
 /** What a reader of the sync should know about one list: it may be cut short, or gh printed items it could not read. */
 function listNotes(state, list) {
     return [

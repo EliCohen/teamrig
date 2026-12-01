@@ -19,7 +19,7 @@ import type { Unsupported } from './unsupported.ts';
 import type { UsageMeter } from './usage-meter.ts';
 import type { HostUserHooks } from './user-hooks.ts';
 
-export { HOOK_EVENTS, isHookEventName, refusalOf, type HookBridge, type HookEvent, type HookEventName, type HookHelper, type HookRefusal, type HookReply, type HookVerdict, type TitleSwitch } from './hook-bridge.ts';
+export { HOOK_EVENTS, START_KINDS, isHookEventName, refusalOf, type HookBridge, type HookEvent, type HookEventName, type HookHelper, type HookRefusal, type HookReply, type HookVerdict, type StartKind, type TitleSwitch } from './hook-bridge.ts';
 export {
   SHELL_DIALECTS,
   TOOL_KINDS,
@@ -45,7 +45,7 @@ export {
 export { isUnsupported, unsupported, type Unsupported } from './unsupported.ts';
 export { OBSERVED_FROM, UNKNOWN_WHY, hostCannotTell, knownFrom, type Known, type ObservedFrom, type UnknownWhy } from './known.ts';
 export { PERMISSION_MODES, effectiveOf, observedPermission, type EffectiveConfig, type MappedPermissionMode, type ObservedPermission, type PermissionMode } from './permission-mode.ts';
-export type { HostPermissions, HostProgramPins, HostTrustedRoutes, PermissionsAnswer, PermissionsDocument, PermissionsReading, TrustedRoutesPlan } from './permissions.ts';
+export type { HostAllowGrammar, HostBypassFiles, HostBypassPlace, HostPermissions, HostProgramPins, HostTrustedRoutes, PermissionsAnswer, PermissionsDocument, PermissionsReading, TrustedRoutesPlan } from './permissions.ts';
 export { NOT_A_JSON_OBJECT, formatJsonObject, jsonSettingsDocument, parseJsonObject } from './json-document.ts';
 export type { ChannelAnswer, ChannelPlan, HostPlugin, InstallReach, MarketplaceRef, MarketplaceSource, PluginInstall } from './plugin.ts';
 export type { HostModels, RoutingOverride } from './models.ts';

@@ -91,7 +91,7 @@ function eventWith(call) {
         hostPrompt: false,
         lastReply: undefined,
         stopActive: false,
-        source: undefined,
+        start: undefined,
         reason: undefined,
         trigger: undefined,
         model: undefined,

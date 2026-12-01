@@ -14,9 +14,10 @@ import { shown } from "./issue-sync-lines.js";
  * `issue links [--repo <owner/name>] [--yes]`: puts the task tree on the GitHub issues of the team's `github.repos`.
  * Each `after` edge between two tasks mirrored in one repository (issues/links.ts) makes the whole blocked by the
  * part, and a part with one whole its sub-issue. Without `--yes` it reads the links GitHub has and prints what it
- * would add, writing nothing; with it, it adds them, one call each, and stops a repository at its first failure, so
- * a rerun reads again and adds only what is still missing. Links are only added, never removed or moved: one a person
- * set on GitHub stays. The task list is only read. Exit 1 when a repository could not be read or a link not added.
+ * would add, writing nothing; with it, it adds them, one call each. A link GitHub refuses alone (it would close a loop
+ * of links) is skipped and named, and the rest are added; any other failure stops the repository, so a rerun reads
+ * again and adds only what is still missing. Links are only added, never removed or moved: one a person set on GitHub
+ * stays. The task list is only read. Exit 1 when a repository could not be read or a link not added.
  */
 export async function issueLinks(args, runtime) {
     noPositionals(args);
@@ -60,10 +61,14 @@ export async function issueLinks(args, runtime) {
         const plan = planLinks(tasks, repo, read.issues);
         [...planLines(repo, plan), ...shown(plan.writes.map(linkLine))].forEach(say);
         if (write) {
-            const end = await addLinks(host, plan.writes);
+            const end = await addLinks(host, plan.writes, say);
             added += end.added;
             if (end.failure !== undefined) {
                 say(`FAILED ${repo}: ${end.added} of ${plan.writes.length} link(s) added, then: ${end.failure}; a rerun adds the rest`);
+                failed = true;
+            }
+            if (end.skipped > 0) {
+                say(`SKIPPED ${repo}: ${end.skipped} link(s) GitHub refuses; fix the task order or the links on GitHub, then rerun`);
                 failed = true;
             }
         }
@@ -71,17 +76,26 @@ export async function issueLinks(args, runtime) {
     say(write ? `WROTE ${added} link(s) on GitHub; the task list was only read` : `PREVIEW nothing was written; ${KIT_NAME} issue links --yes adds the links above`);
     return failed ? EXIT.failed : EXIT.ok;
 }
-/** Adds each link in turn, stopping at the first failure: a refused token or a rate limit would refuse the rest too. */
-async function addLinks(host, writes) {
+/**
+ * Adds each link in turn. A link GitHub refuses on its own (a loop of links) is printed SKIPPED and the next one is
+ * tried; any other failure stops the repository, since a refused token or a rate limit would refuse the rest too.
+ */
+async function addLinks(host, writes, say) {
     let added = 0;
+    let skipped = 0;
     for (const link of writes) {
         const end = link.kind === 'sub-issue' ? await host.addSubIssue(link.parent, link.childId) : await host.addBlockedBy(link.target, link.blockerId);
         if (end.kind === 'failed') {
-            return { added, failure: end.reason };
+            return { added, skipped, failure: end.reason };
+        }
+        if (end.kind === 'refused') {
+            say(`SKIPPED ${linkLine(link)}: ${end.reason}`);
+            skipped += 1;
+            continue;
         }
         added += 1;
     }
-    return { added, failure: undefined };
+    return { added, skipped, failure: undefined };
 }
 /** A repository's counts: the issues and links to add, those already there, and each kind of edge left as it is. */
 function planLines(repo, plan) {

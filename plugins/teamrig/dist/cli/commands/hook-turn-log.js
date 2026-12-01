@@ -5,8 +5,8 @@ import { REPLY_TAIL_BYTES, replyOf } from "../../turn-log/reply.js";
 import { TurnLog } from "../../turn-log/store.js";
 import { WakePrompts } from "../../wake/prompts.js";
 import { transcriptsIfKept } from "../host.js";
-/** What a session start's `source` logs: a /clear or a compaction, which wipe what the tab showed. */
-const WIPES = { clear: 'context cleared (/clear)', compact: 'context compacted' };
+/** What a session start logs: a clear or a compaction, which wipe what the tab showed. */
+const WIPES = { cleared: 'context cleared (/clear)', compacted: 'context compacted' };
 function entryOf(runtime, scope, said) {
     const { text, cut } = cappedText(new SecretScanner(scope.config.register.secretPatterns).redact(said.text));
     return {
@@ -108,12 +108,12 @@ export async function logReply(runtime, scope, { session: claude, transcript, la
  * SessionStart: marks a /clear or a compaction, which wipe what the tab showed, and removes every session's
  * hours past `turnLog.keepHours` (folder listings only).
  */
-export async function logStart(runtime, scope, { session, source }) {
+export async function logStart(runtime, scope, { session, start }) {
     if (!scope.config.turnLog.enabled) {
         return;
     }
     const log = logOf(runtime, scope);
-    const wipe = source === undefined ? undefined : WIPES[source];
+    const wipe = start === undefined ? undefined : WIPES[start];
     if (session !== undefined && wipe !== undefined) {
         await log.append(scope.id, entryOf(runtime, scope, { kind: 'clear', claude: session, text: wipe }));
     }

@@ -17,8 +17,8 @@ export const TITLE_MAX_CHARS = 40;
 const HELPER_KINDS = new Set(['helper', 'workflow']);
 /** The one kind of transcript entry a first prompt can be. */
 const KINDS = ['input'];
-/** The SessionStart sources that open a session on an empty prompt; a compaction's start falls mid-turn. */
-const OPENING_SOURCES = new Set(['startup', 'resume', 'clear']);
+/** The starts that open a session on an empty prompt; a compaction's start falls mid-turn. */
+const OPENING_STARTS = new Set(['new', 'resumed', 'cleared', 'forked']);
 /** A prompt that is a slash command: most run in the tab without a turn, so no Stop would end a working state. */
 const SLASH_COMMAND = /^\/[A-Za-z][\w:.-]*(\s|$)/;
 /**
@@ -36,7 +36,7 @@ const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
 export function tabChangeOf(event) {
     switch (event.name) {
         case 'session-start':
-            return OPENING_SOURCES.has(event.source ?? '') ? 'ready' : undefined;
+            return event.start !== undefined && OPENING_STARTS.has(event.start) ? 'ready' : undefined;
         case 'prompt':
             return SLASH_COMMAND.test(event.prompt ?? '') ? 'ready' : 'working';
         case 'tool-start':

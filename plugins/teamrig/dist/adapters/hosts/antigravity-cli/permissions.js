@@ -1,4 +1,5 @@
 import { isRecord, isStringArray, jsonSettingsDocument, } from "../../../plugin-api/index.js";
+import { antigravityAllowGrammar } from "./allow-grammar.js";
 /**
  * Antigravity CLI's permission rules: `permissions.allow` and `permissions.deny` in `settings.json`, using
  * Antigravity's `read_file(<pattern>)` and `command(<target>)` rule syntax, and `toolPermission` for bypass
@@ -69,8 +70,11 @@ export const antigravityPermissions = (paths) => ({
     writeAllow,
     /** `agy 1.5.14` did not match trailing `*` (`command(echo *)`) in `allow` or `deny`, so prefix allow sync is empty. */
     prefixAllowRules: () => [],
+    allowGrammar: antigravityAllowGrammar,
     /** Antigravity CLI has no setting of routes its automatic approval reads. */
     routes: undefined,
     /** It syncs no prefix allow rule (above), so no rule of teamrig's can approve another file of its name. */
     programPins: undefined,
+    /** `toolPermission` in the same settings file turns its prompts off (`read`'s `bypass`). */
+    bypassFiles: undefined,
 });

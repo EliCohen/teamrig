@@ -2282,8 +2282,10 @@ Puts the task tree on the issues of `github.repos`. A task planned after another
 both mirrored in one repository (their `ref`s are `gh:owner/name#n`), becomes blocked by it on GitHub; a part of
 exactly one whole (a task planned after its parts) becomes its sub-issue too. Without `--yes` it reads the links
 GitHub has and shows what it would add, writing nothing. It only adds: a link a person set, or a part under another
-parent, stays as it is, and an edge to another repository is left for a person (the `LEFT` line counts them). It
-stops a repository at its first failed link; a rerun reads again and adds only what is still missing. The task list
+parent, stays as it is, and an edge to another repository is left for a person (the `LEFT` line counts them). A link
+GitHub refuses on its own, because it would close a loop of links (the issues are already linked the other way round,
+directly or through others), is printed `SKIPPED` and the rest are added; a `SKIPPED <repo>` line counts them. Any
+other failed link stops the repository; a rerun reads again and adds only what is still missing. The task list
 is only read. Exit 1 when a repository could not be read or a link not added, 2 when refused, else 0.
 
 Flags:
@@ -5928,7 +5930,7 @@ exits 1, starting no second UI here. It runs only the released UI this teamrig p
 `ui/<version>-<sha256>` under the kit home, refusing one whose sha256 is not the pinned one, and each start holds every
 installed file to the pin again, refusing a folder changed since; remove that folder to fetch it again. The released UI
 gets only PATH, HOME, USERPROFILE, SYSTEMROOT, TERM, COLORTERM, LANG, LANGUAGE, TEAMRIG_HOME, TEAMRIG_TEAM,
-TEAMRIG_SESSION and the `LC_*` variables of yours. This teamrig pins teamrig-pane 0.88.0's UI. No config key names
+TEAMRIG_SESSION and the `LC_*` variables of yours. This teamrig pins teamrig-pane 0.89.0's UI. No config key names
 another script: to run a UI build of your own, run `npm run ui:dev` in a teamrig-pane checkout. A `ui.path` left in
 the team config is reported until deleted. As it starts a program, `/teamrig ui` runs only when you type it in the
 tab, never from a session's line.
@@ -5957,7 +5959,7 @@ Output: none of its own while the UI runs, and exit 0 when you quit it. The refu
 fetch the released UI:
 
 ```text
-REFUSED the UI 0.88.0 could not be fetched: <why>
+REFUSED the UI 0.89.0 could not be fetched: <why>
 ```
 
 Every 15 s it also looks whether it should still run. Once `kit install` or `kit use` made a newer teamrig the
@@ -6364,6 +6366,10 @@ hold a credential (text in a secret's shape: the built-in shapes and [register.s
 every rule off it goes. A `.claude/settings.json` its repository tracks is only reported: change it by a commit
 in its repo. One git ignores or never added is the person's own and is trimmed like a local file; where git
 cannot tell (no repository, no answer), it counts as committed. Its `--yes` changes a permission, the owner's to make, so it is refused where an agent runs it (an agent's tool call, a `!` line, a script it runs or a hook: `$CLAUDECODE` is set there), and the [exec guard](hooks.md#before-a-shell-command-the-exec-guard) refuses a tool call that runs it; its preview stays open. The owner types `/teamrig permissions trim --yes` in a tab, or runs it in their own terminal.
+
+Each AI CLI's adapter says how its rules read (which are wide, which spellings are the same rule). An AI CLI that
+keeps the person's own allow rules where teamrig never rewrites them has nothing to trim: the command prints
+`UNCHANGED <AI CLI> keeps no allow rule teamrig trims` and exits 0.
 
 It never prints a rule, since a rule can hold a value such as a password: each file shows its counts before and
 after, and the rules it removes or keeps off the list as counts by class (the tool, `mcp`, `other` or

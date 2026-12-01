@@ -19,14 +19,12 @@ export const LIVE_WAITING_ROWS = 3;
 const LIVE_NOTE_CHARS = 60;
 /** Work in hand first, then what waits, then what is not started: the rows a fresh start takes over lead. */
 const LIVE_ORDER = ['in-progress', 'verifying', 'waiting', 'open'];
-/** Claude Code's SessionStart source after a compaction (proven on 2.1.302, T444). */
-export const COMPACT_SOURCE = 'compact';
 /**
  * Whether a start shows the block: the fresh start a refresh handover was written for (`refreshed`), and a start after
  * a compaction. Any other start keeps its context (resume) or begins a work block whose `start` lists the tasks.
  */
-export function showsLiveTasks(source, refreshed) {
-    return refreshed || source === COMPACT_SOURCE;
+export function showsLiveTasks(start, refreshed) {
+    return refreshed || start === 'compacted';
 }
 /** Work in hand first (LIVE_ORDER), then plan order on effective dues. */
 function byLiveOrder(tree) {

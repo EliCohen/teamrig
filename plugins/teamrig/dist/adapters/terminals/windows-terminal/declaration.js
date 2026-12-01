@@ -8,7 +8,7 @@ const NO_STATE = { kind: 'unsupported', notice: 'Windows Terminal cannot tell wh
  * teamrig names (`-w`), and its title is the id teamrig finds it by again, through UI Automation, to bring it forward.
  */
 export const declaration = {
-    apiVersion: '0.1.0',
+    apiVersion: '1.0.0',
     id: 'windows-terminal',
     name: 'Windows Terminal',
     manifest: {

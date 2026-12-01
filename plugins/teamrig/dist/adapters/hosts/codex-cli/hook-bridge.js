@@ -20,6 +20,19 @@ const HOST_NAMES = {
 function eventNameOf(hostName) {
     return HOOK_EVENTS.find((name) => HOST_NAMES[name] !== undefined && HOST_NAMES[name] === hostName);
 }
+/** teamrig's name for each `source` word of Codex's SessionStart input (`hook-input.ts` holds the schema's list). */
+const START_KINDS_BY_WORD = new Map([
+    ['startup', 'new'],
+    ['resume', 'resumed'],
+    ['clear', 'cleared'],
+    ['compact', 'compacted'],
+    ['fork', 'forked'],
+]);
+/** Why the session started; undefined for no `source` or a word Codex may add later. */
+function startOf(payload) {
+    const word = stringField(payload, 'source');
+    return word === undefined ? undefined : START_KINDS_BY_WORD.get(word);
+}
 /**
  * A Codex session id, as hook stdin carries it: a thread id, which wraps a UUID and prints it in its hyphenated
  * lower-case form (`codex-rs/protocol/src/thread_id.rs`, tag rust-v0.170.0). Any other text is no session.
@@ -92,7 +105,7 @@ function eventOf(payload, shape) {
         hostPrompt: false,
         lastReply: stringField(payload, 'last_assistant_message'),
         stopActive: payload['stop_hook_active'] === true,
-        source: stringField(payload, 'source'),
+        start: startOf(payload),
         reason: stringField(payload, 'reason'),
         trigger: stringField(payload, 'trigger'),
         model: stringField(payload, 'model'),

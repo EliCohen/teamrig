@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { formatCount } from "../budget/format.js";
 import { clipEnd } from "../core/clip.js";
 import { hookCommandLine, hookCommandsOf } from "../doctor/settings-hooks.js";
@@ -33,14 +34,32 @@ function fileFindings(path, settings, reading, hooks, secrets) {
     const bypass = reading.bypass === undefined ? [] : [{ kind: 'bypass', path, what: `${reading.bypass}: every tool call runs without asking` }];
     return [...bypass, ...hookFindings(path, settings, hooks, secrets)];
 }
+/** Prompts turned off by the host's files apart from its rules files (`HostPermissions.bypassFiles`), one finding a file. */
+async function bypassFileFindings(permissions, files, places) {
+    const bypass = permissions.bypassFiles;
+    if (bypass === undefined)
+        return [];
+    const found = [];
+    for (const place of bypass.places) {
+        const folder = place.folder(places.userHome, places.project);
+        for (const name of (await files.list(folder)).filter((one) => place.holds(one)).sort()) {
+            const path = join(folder, name);
+            const text = await files.read(path);
+            const setting = text === undefined ? undefined : bypass.read(text);
+            if (setting !== undefined)
+                found.push({ kind: 'bypass', path, what: `${setting}: every tool call runs without asking`, copies: 0 });
+        }
+    }
+    return found;
+}
 /**
  * The settings findings of the host's settings files in `scope`: per file, the allow rules a `permissions trim`
  * removes (counted by class, never printed), prompts turned off, and the context hooks `hooks` (the transcripts read)
  * show printing into the context, with what they printed, the same finding in a file's worktree copies folded into its
- * first, with their count; then one finding when no file denies anything, on `userSettings`, the person's own settings
- * file, where a deny rule holds in every project. It only reads.
+ * first, with their count; then prompts turned off by the host's other files under `places`; then one finding when no
+ * file denies anything, on the person's own settings file, where a deny rule holds in every project. It only reads.
  */
-export async function scanSettings(permissions, files, userSettings, scope, keep, secrets, hooks) {
+export async function scanSettings(permissions, files, places, scope, keep, secrets, hooks) {
     /** Keyed by the file (a worktree's copy as the project folder's own), the kind and the words. */
     const found = new Map();
     let denies = false;
@@ -59,9 +78,9 @@ export async function scanSettings(permissions, files, userSettings, scope, keep
             found.set(key, first === undefined ? { ...finding, copies: 0 } : { ...first, copies: first.copies + 1 });
         }
     }
-    const grouped = [...found.values()];
+    const grouped = [...found.values(), ...(await bypassFileFindings(permissions, files, places))];
     if (!denies) {
-        grouped.push({ kind: 'no-deny', path: userSettings, what: `no settings file has a ${permissions.denySetting} rule, so nothing is refused outright (secret files, force pushes)`, copies: 0 });
+        grouped.push({ kind: 'no-deny', path: places.userSettings, what: `no settings file has a ${permissions.denySetting} rule, so nothing is refused outright (secret files, force pushes)`, copies: 0 });
     }
     return grouped;
 }

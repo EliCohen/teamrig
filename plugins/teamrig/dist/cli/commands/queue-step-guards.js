@@ -36,7 +36,7 @@ export function unboundShellEventOf(line, cwd) {
         hostPrompt: false,
         lastReply: undefined,
         stopActive: false,
-        source: undefined,
+        start: undefined,
         reason: undefined,
         trigger: undefined,
         model: undefined,

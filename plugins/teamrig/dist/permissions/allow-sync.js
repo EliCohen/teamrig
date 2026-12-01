@@ -1,6 +1,6 @@
 import { REGISTER_COMMANDS } from "../automode/lines.js";
 import { KIT_NAME } from "../core/home.js";
-import { KeepList, normalRule } from "./allow-rules.js";
+import { KeepList } from "./allow-rules.js";
 import { READ_ROUTE_COMMANDS } from "./route-read.js";
 /**
  * teamrig's own allow rules in the host's settings (T5070 S4, security verdict T5156): `automode install` puts one host
@@ -75,8 +75,10 @@ function standingOf(permissions, settings, owned, commands) {
         return allow;
     }
     const wanted = allowRulesOf(permissions, commands);
-    const present = new Set(allow.value.map(normalRule));
-    const missing = wanted.filter((rule) => !present.has(normalRule(rule)));
+    /** Two spellings of one rule read the same, so a rule the person wrote another way is not added again. */
+    const normal = (rule) => permissions.allowGrammar?.normal(rule) ?? rule;
+    const present = new Set(allow.value.map(normal));
+    const missing = wanted.filter((rule) => !present.has(normal(rule)));
     const held = owned.filter((rule) => allow.value.includes(rule));
     const stale = held.filter((rule) => !wanted.includes(rule));
     const kept = held.filter((rule) => wanted.includes(rule));
@@ -99,8 +101,9 @@ export function planProgramPin(permissions, settings, files) {
 }
 /**
  * The team's keep-list with the synced rules on it, so `permissions trim` never takes out a rule install puts back,
- * and the doctor never counts one as wide.
+ * and the doctor never counts one as wide; undefined on a host with no allow grammar, whose rules a trim never reads.
  */
 export function keepListOf(permissions, keepAllow) {
-    return new KeepList([...keepAllow, ...allowRulesOf(permissions, ALLOW_COMMANDS)]);
+    const grammar = permissions.allowGrammar;
+    return grammar === undefined ? undefined : new KeepList(grammar, [...keepAllow, ...allowRulesOf(permissions, ALLOW_COMMANDS)]);
 }

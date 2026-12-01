@@ -67,7 +67,7 @@ function eventWith(permission) {
         hostPrompt: false,
         lastReply: undefined,
         stopActive: false,
-        source: undefined,
+        start: undefined,
         reason: undefined,
         trigger: undefined,
         model: undefined,

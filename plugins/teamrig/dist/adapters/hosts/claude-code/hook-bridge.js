@@ -18,6 +18,13 @@ const HOST_NAMES = {
     'form-start': 'Elicitation',
     'form-end': 'ElicitationResult',
 };
+/** teamrig's name for each `source` word of Claude Code's SessionStart input. */
+const START_KINDS_BY_WORD = new Map([
+    ['startup', 'new'],
+    ['resume', 'resumed'],
+    ['clear', 'cleared'],
+    ['compact', 'compacted'],
+]);
 /** A Claude Code session id, as hook stdin carries it: any other text is no session. */
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The events whose reply Claude Code reads a top-level `decision: "block"` from. */
@@ -92,6 +99,11 @@ function isHostPrompt(prompt) {
     const head = prompt?.trimStart();
     return head !== undefined && HOST_PROMPT_STARTS.some((start) => head.startsWith(start));
 }
+/** Why the session started; undefined for no `source` or a word Claude Code may add later. */
+function startOf(payload) {
+    const word = stringField(payload, 'source');
+    return word === undefined ? undefined : START_KINDS_BY_WORD.get(word);
+}
 function eventOf(payload, shape) {
     const hostName = stringField(payload, 'hook_event_name');
     const name = eventNameOf(hostName);
@@ -108,7 +120,7 @@ function eventOf(payload, shape) {
         hostPrompt: name === 'prompt' && isHostPrompt(stringField(payload, 'prompt')),
         lastReply: stringField(payload, 'last_assistant_message'),
         stopActive: payload['stop_hook_active'] === true,
-        source: stringField(payload, 'source'),
+        start: startOf(payload),
         reason: stringField(payload, 'reason'),
         trigger: stringField(payload, 'trigger'),
         model: stringField(payload, 'model'),

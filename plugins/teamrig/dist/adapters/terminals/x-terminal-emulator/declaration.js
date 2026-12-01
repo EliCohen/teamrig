@@ -8,7 +8,7 @@ const NO_STATE = { kind: 'unsupported', notice: 'the terminal cannot tell whethe
  * all teamrig knows it by.
  */
 export const declaration = {
-    apiVersion: '0.1.0',
+    apiVersion: '1.0.0',
     id: 'x-terminal-emulator',
     name: 'x-terminal-emulator',
     manifest: {

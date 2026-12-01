@@ -1,8 +1,6 @@
 import { posix, win32 } from 'node:path';
-import { codexHomeOf } from "./codex-home.js";
+import { CODEX_CONFIG_FILE as CONFIG_FILE, CODEX_PROJECT_FOLDER as CONFIG_FOLDER, codexHomeOf } from "./codex-home.js";
 import { tomlEntries, tomlUnreadLines } from "./config-toml.js";
-const CONFIG_FOLDER = '.codex';
-const CONFIG_FILE = 'config.toml';
 const HOOKS_FILE = 'hooks.json';
 /** The one table a workspace-write start lets a project config hold: the start pins each of its keys with `-c`. */
 const PINNED_TABLE = 'sandbox_workspace_write';

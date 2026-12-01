@@ -68,6 +68,43 @@ export interface HostProgramPins {
   write(settings: JsonRecord, program: string, files: readonly string[]): PermissionsAnswer<JsonRecord>;
 }
 
+/** A folder whose files may turn the host's prompts off, and which of its file names those are. */
+export interface HostBypassPlace {
+  /** The folder, for the person whose home folder is `userHome`, in the project `project`. */
+  folder(userHome: string, project: string): string;
+  /** Whether a file of this name in the folder is one the host reads such settings from. */
+  holds(name: string): boolean;
+}
+
+/**
+ * The files apart from the rules file whose settings can turn the host's prompts off, read only to say so: on a host
+ * whose rules file never holds that setting, as Codex CLI keeps it in its config.
+ */
+export interface HostBypassFiles {
+  /** Each folder to look in, under the person's home and in the project. */
+  readonly places: readonly HostBypassPlace[];
+  /** The setting in this file's text that lets every tool call run without asking, worded for a person; undefined when none does. */
+  read(text: string): string | undefined;
+}
+
+/**
+ * How the host's allow rules read for `permissions trim` and its flag: which rules approve a whole tool or a program with
+ * any arguments, as the host matches them, and how a rule is counted without its text, which can hold a credential.
+ */
+export interface HostAllowGrammar {
+  /**
+   * The class a rule is counted under: a tool the host ships, named, a family of tools such as `mcp`, `other` for any
+   * other tool, or `unreadable` for a rule of no shape the host reads; never text taken from the rule beyond that.
+   */
+  toolClass(rule: string): string;
+  /** Approves a whole tool, or a program with any arguments, as the host matches it; a rule of no known shape too. */
+  wide(rule: string): boolean;
+  /** The rule as a keep-list compares it: two spellings that approve the same calls read the same. */
+  normal(rule: string): string;
+  /** The normal forms of the wider rules that keep this normal rule when one of them is on a keep-list; none on a host that matches no prefix. */
+  covering(normal: string): readonly string[];
+}
+
 /**
  * The host's permission rules: the allow and deny lists a settings file holds, the deny lines that keep a session off
  * the well-known credential homes, and, where the host has them, its trusted routes.
@@ -89,6 +126,11 @@ export interface HostPermissions {
    * follow, in every shell tool the host has: how teamrig words the rules it syncs for its own commands.
    */
   prefixAllowRules(prefix: string): readonly string[];
+  /**
+   * How a trim reads the allow rules; undefined on a host whose own allow rules sit where teamrig never rewrites them,
+   * where `permissions trim` and its flag have nothing to read.
+   */
+  readonly allowGrammar: HostAllowGrammar | undefined;
   /** The trusted routes; undefined on a host that has no such setting, where `automode install` syncs only the allow rules. */
   readonly routes: HostTrustedRoutes | undefined;
   /**
@@ -96,4 +138,6 @@ export interface HostPermissions {
    * same name run by its path is never approved by them.
    */
   readonly programPins: HostProgramPins | undefined;
+  /** The other files that can turn prompts off; undefined on a host whose rules file holds that setting (`read`'s `bypass`). */
+  readonly bypassFiles: HostBypassFiles | undefined;
 }

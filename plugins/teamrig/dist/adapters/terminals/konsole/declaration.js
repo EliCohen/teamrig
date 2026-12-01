@@ -6,7 +6,7 @@ const NO_STATE = { kind: 'unsupported', notice: 'Konsole cannot tell whether a p
  * so teamrig has nothing to find it by again.
  */
 export const declaration = {
-    apiVersion: '0.1.0',
+    apiVersion: '1.0.0',
     id: 'konsole',
     name: 'Konsole',
     manifest: {

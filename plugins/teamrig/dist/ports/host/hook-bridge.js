@@ -22,6 +22,12 @@ export const HOOK_EVENTS = [
 export function isHookEventName(value) {
     return HOOK_EVENTS.some((name) => name === value);
 }
+/**
+ * Why a session started, under teamrig's own names, so no host's word reaches the core: `new` a fresh session,
+ * `resumed` one reopened from its transcript, `cleared` one whose context the human wiped, `compacted` one the host
+ * restarted on a summary of its context, `forked` a new session branched from another's transcript.
+ */
+export const START_KINDS = ['new', 'resumed', 'cleared', 'compacted', 'forked'];
 /** The refusal in a verdict; undefined for an allow, a rewrite and no verdict. */
 export function refusalOf(verdict) {
     return verdict?.kind === 'deny' || verdict?.kind === 'block' ? verdict : undefined;

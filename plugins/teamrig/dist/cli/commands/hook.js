@@ -15,7 +15,7 @@ import { sentMessageOf } from "../../hooks/cold-send.js";
 import { failedSendLine, failedSendOf } from "../../hooks/failed-send.js";
 import { deliveredSendOf } from "../../hooks/route-reminder.js";
 import { JsonlHintLog } from "../../hooks/hint-log.js";
-import { COMPACT_SOURCE, showsLiveTasks } from "../../hooks/live-tasks.js";
+import { showsLiveTasks } from "../../hooks/live-tasks.js";
 import { requirementsNoteOnce } from "../../hooks/requirements-note.js";
 import { helperOf } from "../../hooks/helper-start.js";
 import { sessionStartContext, sessionStartReply } from "../../hooks/session-start.js";
@@ -463,7 +463,7 @@ async function helperGateOf(runtime, event) {
     return scope === undefined ? undefined : helperGateReply(runtime, scope, event.transcript);
 }
 /** The start whose input was no hook input: nothing is known of it, and the session still gets its rules. */
-const UNKNOWN_START = { session: undefined, cwd: undefined, transcript: undefined, title: undefined, source: undefined, model: undefined };
+const UNKNOWN_START = { session: undefined, cwd: undefined, transcript: undefined, title: undefined, start: undefined, model: undefined };
 /**
  * The rules.md of a loaded team and of each team above it, the kept local rules of those above, and its rename log, after binding a hand-started tab by its Claude Code title
  * and recording a Claude Code rename of the session; the pointer to its handover after a refresh; who
@@ -477,7 +477,7 @@ const UNKNOWN_START = { session: undefined, cwd: undefined, transcript: undefine
 async function teamPartsOf(runtime, kit, config, start) {
     const title = await readTitle(runtime, start);
     const hostSession = start.session;
-    const bound = hostSession === undefined ? undefined : await startBindNoteOf(runtime, kit, config, start.source, hostSession, title);
+    const bound = hostSession === undefined ? undefined : await startBindNoteOf(runtime, kit, config, start.start, hostSession, title);
     const renamed = sessionStartNote(await titleOutcome(runtime, kit, config, hostSession, title), hostNameOf(runtime));
     const titleNote = bound === undefined || renamed === undefined ? (bound ?? renamed) : `${bound} ${renamed}`;
     const { renames } = await new JsonlRenameLog(runtime.files, kit.paths.renames).read();
@@ -496,7 +496,7 @@ async function teamPartsOf(runtime, kit, config, start) {
         }
     }
     const recorded = id === undefined || hostSession === undefined ? undefined : await recordSessionStart(runtime, kit, roster.ids, id, hostSession, start.transcript);
-    if (id !== undefined && hostSession !== undefined && start.source === COMPACT_SOURCE) {
+    if (id !== undefined && hostSession !== undefined && start.start === 'compacted') {
         // As logStart: a start never fails for its bookkeeping; the lines then stay as shown, as before T4228.
         await forgetShownAtCompact(runtime, kit, id, hostSession).catch(() => undefined);
     }
@@ -511,7 +511,7 @@ async function teamPartsOf(runtime, kit, config, start) {
         renames,
         titleNote,
         refreshNote: refresh.note,
-        liveTasksNote: await liveTasksPartOf(runtime, kit, config, id, start.source, refresh),
+        liveTasksNote: await liveTasksPartOf(runtime, kit, config, id, start.start, refresh),
         modelNote: modelNoteOf(modelsIfKnown(runtime), config, roster, id, start.model),
         verifyNote: await verifyStartNoteOf(runtime, kit.paths, id),
         worktreeNote: worktreeNoteOf(start.cwd, pathsIfKnown(runtime)),
@@ -529,13 +529,13 @@ async function forgetShownAtCompact(runtime, kit, id, hostSession) {
     await inboxDepsOf(runtime, kit.paths).shown.append(compactedShownMark(id, hostSession, new Date(runtime.clock.now())));
 }
 /**
- * The SessionStart note for a tab bound as it started: by its title, else, after a /clear, by the Claude
- * Code process its session refreshed in (a /clear keeps the process; the title may name no session).
+ * The SessionStart note for a tab bound as it started: by its title, else, after a clear, by the host process its
+ * session refreshed in (a clear keeps the process; the title may name no session).
  */
-async function startBindNoteOf(runtime, kit, config, source, hostSession, title) {
+async function startBindNoteOf(runtime, kit, config, start, hostSession, title) {
     const roster = await rosterOf(runtime, kit, config);
     const { outcome } = await bindTab(runtime, kit, { team: kit.paths.team, roster }, hostSession, title);
-    if (source !== 'clear' || outcome.kind === 'kept' || outcome.kind === 'bound') {
+    if (start !== 'cleared' || outcome.kind === 'kept' || outcome.kind === 'bound') {
         return boundStartNote(outcome, hostNameOf(runtime));
     }
     return bindAfterClear(runtime, kit, roster, hostSession);
@@ -596,9 +596,9 @@ async function keepCarried(store, id, crons, start, fresh) {
  * file; a /clear records its jobs for the next refresh. A transcript it cannot read, or a record it cannot write, is
  * said, never thrown: the note itself must still reach the session.
  */
-async function carriedLinesOf(runtime, store, id, transcript, { source, transcript: fresh }, zone) {
+async function carriedLinesOf(runtime, store, id, transcript, { start: kind, transcript: fresh }, zone) {
     const now = runtime.clock.now();
-    const start = carryStartOf(source);
+    const start = carryStartOf(kind);
     let read;
     try {
         read = await carryFrom(runtime, store, id, transcript, now);
@@ -640,12 +640,12 @@ async function ownerTurnsNoteOf(runtime, store, id, turns) {
  * it on to the fresh transcript with the jobs the cleared session made, a compaction keeps the transcript and the
  * record, and a new process ends them all. Says, never throws, when it cannot.
  */
-async function carryRecordAt(runtime, store, id, { source, transcript: fresh }) {
-    if (source === undefined || source === 'compact') {
+async function carryRecordAt(runtime, store, id, { start, transcript: fresh }) {
+    if (start === undefined || start === 'compacted') {
         return undefined;
     }
     try {
-        if (carryStartOf(source) === 'new-process') {
+        if (carryStartOf(start) === 'new-process') {
             await store.clearCarried(id);
             return undefined;
         }
@@ -674,10 +674,9 @@ async function refreshStartOf(runtime, kit, config, roster, start) {
             return NO_REFRESH;
         }
         const store = new RefreshStore(runtime.files, kit.paths);
-        const { source } = start;
         const now = new Date(runtime.clock.now()).toISOString();
         const state = await store.state(id);
-        const decision = decideStart(state, source, config.refresh, store.handoverPath(id), now);
+        const decision = decideStart(state, start.start, config.refresh, store.handoverPath(id), now);
         if (decision.kind !== 'inject') {
             if (decision.kind === 'reset') {
                 await store.setState(id, decision.state);
@@ -701,8 +700,8 @@ async function refreshStartOf(runtime, kit, config, roster, start) {
  * first lines, which make it the work block's start (T1529), with its shorter forms for a start with less room (T1939);
  * none at another start or for no session.
  */
-async function liveTasksPartOf(runtime, kit, config, id, source, refresh) {
-    if (id === undefined || !showsLiveTasks(source, refresh.refreshed)) {
+async function liveTasksPartOf(runtime, kit, config, id, kind, refresh) {
+    if (id === undefined || !showsLiveTasks(kind, refresh.refreshed)) {
         return undefined;
     }
     const start = await blockStartOf(runtime, kit, config, id);
