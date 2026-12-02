@@ -1,7 +1,8 @@
 # Working on teamrig
 
 The rules below apply on every turn. [CONTRIBUTING.md](CONTRIBUTING.md) is the methodology they come from, and the
-project skills in `.claude/skills/` hold the steps of each repeated job.
+project skills in `.claude/skills/` hold the steps of each repeated job. `AGENTS.md` is drawn from this file for AI
+CLIs that read only it (`npm run docs:agents`): edit this file, never that one.
 
 - **Generic first**: teamrig is its own main user, so weigh every solution before you build it. One any team using
   teamrig would need ships in the plugin for every user (a command or flag, a config key with a default, a hook, a
@@ -12,6 +13,9 @@ project skills in `.claude/skills/` hold the steps of each repeated job.
 - **Weigh every user and tool**: before a feature or fix, ask how it behaves on every AI CLI, OS, tracker, team shape
   and size, with defaults that streamline the work; only a truly specific change stays narrow. The questions are in
   CONTRIBUTING.md, [How it behaves for everyone](CONTRIBUTING.md#how-it-behaves-for-everyone).
+- **Every AI CLI**: every fix or feature says per host (Claude Code, Codex CLI, Antigravity CLI, any other adapter)
+  `needed`, `covered` or `n/a` with the reason, on the task and in the pull request, and is built once behind the host
+  port; `dev-every-ai-cli` holds the steps.
 - **A branch per change**, cut from the newest `origin/main`; it lands through a pull request, never a push to `main`.
   A rebase or conflict fix goes back to the same branch with `git push --force-with-lease`: one branch, one pull
   request, never a new branch for the same change.
@@ -41,6 +45,7 @@ project skills in `.claude/skills/` hold the steps of each repeated job.
 | Skill | Use it for |
 | --- | --- |
 | `dev-add-adapter` | a new connector, AI CLI host or terminal, or a port or choice on one: behind the interface, the user decides |
+| `dev-every-ai-cli` | every fix or feature: per AI CLI needed, covered or n/a, built once behind the host port, tested per host |
 | `dev-add-command` | a new CLI command, or a flag on one |
 | `dev-add-config-key` | a new key in the team config |
 | `dev-update-docs` | the docs a change must update, and the checks that hold them to the code |

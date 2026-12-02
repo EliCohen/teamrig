@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { HookEventName, HookReply, JsonRecord, ToolCall, ToolCallShape } from '../../../plugin-api/index.ts';
 import type { SharedHookEvent } from './events.ts';
 import { hookBridge } from './hook-bridge.ts';
-import { codexReply } from './reply.ts';
+import { codexReads } from './testing/codex-reading.ts';
 import { SOURCE_BUILT_HOOK_INPUTS } from './testing/hook-inputs.ts';
 
 /** A shape that names every call `other`, so these specs read the bridge and not a tool's reading. */
@@ -71,6 +71,14 @@ describe("Codex CLI's hook input", () => {
     assert.equal(end?.call?.replaceable, undefined);
     assert.equal(end?.call?.withheldOnBlock, ' M src/app.ts\n');
     assert.equal(start?.call?.withheldOnBlock, undefined);
+  });
+
+  it("withholds an MCP tool's answer on a block like any other tool's (T6171)", () => {
+    const answer = { content: [{ type: 'text', text: 'rows: 3' }] };
+    const end = parse({ ...SOURCE_BUILT_HOOK_INPUTS.postToolUseShell.input, tool_name: 'mcp__docs__search', tool_input: { query: 'x' }, tool_response: answer });
+    assert.equal(end?.call?.name, 'mcp__docs__search');
+    assert.equal(end?.call?.replaceable, undefined);
+    assert.deepEqual(end?.call?.withheldOnBlock, answer);
   });
 
   it('reads the helper a hook came from, and none on the main thread', () => {
@@ -145,9 +153,9 @@ describe('the reply Codex CLI reads', () => {
     assert.deepEqual(JSON.parse(text), {
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'run outside the sandbox', updatedInput: { command: 'teamrig result 7' } },
     });
-    const read = codexReply('PreToolUse', text);
-    assert.deepEqual(read.dropped, []);
-    assert.deepEqual(JSON.parse(read.stdout), JSON.parse(text));
+    const read = codexReads('PreToolUse', text);
+    assert.equal(read.invalid, undefined);
+    assert.deepEqual(read.rewrite, { command: 'teamrig result 7' });
     assert.equal(bridge.inputRewrite, true);
   });
 
@@ -212,7 +220,7 @@ describe('the reply Codex CLI reads', () => {
     assert.equal(bridge.reply('stop', { tabTitle: 'T12', sessionTitle: 'T12', toolOutput: { text: 'x' } }), '');
   });
 
-  it('writes only replies Codex takes whole, so none of its fields is dropped', () => {
+  it('writes only replies Codex takes whole and acts on, so no verdict is thrown away', () => {
     const cases: readonly (readonly [HookEventName, SharedHookEvent, HookReply])[] = [
       ['session-start', 'SessionStart', { context: 'c', notice: 'n' }],
       ['prompt', 'UserPromptSubmit', { verdict: BLOCK, context: 'c', notice: 'n' }],
@@ -228,9 +236,9 @@ describe('the reply Codex CLI reads', () => {
     ];
     for (const [on, host, reply] of cases) {
       const text = bridge.reply(on, reply);
-      const read = codexReply(host, text);
-      assert.deepEqual(read.dropped, [], on);
-      assert.deepEqual(JSON.parse(read.stdout), JSON.parse(text), on);
+      const read = codexReads(host, text);
+      assert.equal(read.taken, true, on);
+      assert.equal(read.invalid, undefined, on);
     }
   });
 });

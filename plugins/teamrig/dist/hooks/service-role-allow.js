@@ -42,6 +42,20 @@ export function roleAllowRecord(facts) {
 export function roleAllowReply(role, call) {
     return { verdict: { kind: 'allow', reason: `teamrig: the service role ${role} lets this session run ${call.command} on ${call.target}` } };
 }
+/** True when some role gives a queued ship or merge, so a near miss of one is worth a hint. */
+export function anyRoleShips(roles) {
+    return Object.values(roles).some((role) => role.commands.includes('queue ship') || role.commands.includes('queue merge'));
+}
+/**
+ * The hook's reply for a queued ship or merge that runs the team's ship tool off the role call's form (#1468): context
+ * naming each condition it failed, and no verdict, so the permission check decides as it would have.
+ */
+export function shipNearMissReply(failed) {
+    return {
+        context: `teamrig: this queued ship or merge runs the team's ship tool but is not the form a service role allows, so no role allow: ${failed.join('; ')}. ` +
+            'The form: teamrig queue --kind test|ship|merge --session <you> -- node <absolute ship tool> ... (see the service-role allow in hooks.md).',
+    };
+}
 /**
  * The hook's reply once the role has no room left in 24 hours for a call weighing `weight` (a migrate's issue rows): a
  * refusal, saying when the role runs again, and for a migrate that a file past the whole cap must be split.

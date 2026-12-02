@@ -12,6 +12,9 @@ export const PROTOCOL_OUTPUT_CAP_BYTES = ANSWER_CAP_BYTES + 64 * 1024;
  */
 export const SHORT_ENV_NAMES = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'LANG'];
 const SHA256 = /^[0-9a-f]{64}$/;
+export function isSha256(text) {
+    return SHA256.test(text);
+}
 export function sha256Of(bytes) {
     return createHash('sha256').update(bytes).digest('hex');
 }
@@ -20,7 +23,7 @@ export function pinProblem(pin) {
     if (!isAbsolute(pin.path)) {
         return `the terminal program's pinned path ${quoted(pin.path)} is not an absolute path`;
     }
-    return SHA256.test(pin.sha256) ? undefined : `the terminal program's pin holds no sha256 (64 lowercase hex characters)`;
+    return isSha256(pin.sha256) ? undefined : `the terminal program's pin holds no sha256 (64 lowercase hex characters)`;
 }
 /**
  * The names of `env` that `SHORT_ENV_NAMES` lists, matched without case (Windows spells `Path` and `PATH` alike),
@@ -33,15 +36,27 @@ export function shortEnv(env) {
 function messageOf(error) {
     return error instanceof Error ? error.message : String(error);
 }
-function answerOf(path, result) {
+function answerOf(label, result) {
     if (result.end.kind === 'signal') {
-        return failed(`the terminal program ${path} was stopped by ${result.end.signal}, as when it outlives its time limit`);
+        return failed(`${label} was stopped by ${result.end.signal}, as when it outlives its time limit`);
     }
     if (result.end.code !== 0) {
         const [first = ''] = result.stderr.trim().split(/\r?\n/);
-        return failed(`the terminal program ${path} exited with code ${result.end.code}${first === '' ? '' : `: ${quoted(first)}`}`);
+        return failed(`${label} exited with code ${result.end.code}${first === '' ? '' : `: ${quoted(first)}`}`);
     }
     return { kind: 'answered', output: result.stdout };
+}
+/** Runs a checked program once and reads how it ended; `label` names it in a failure. Never a throw. */
+export async function runPinned(label, run, request) {
+    try {
+        return answerOf(label, await run(request));
+    }
+    catch (error) {
+        if (error instanceof ProgramOutputCapError) {
+            return failed(`${label} printed more than ${PROTOCOL_OUTPUT_CAP_BYTES} bytes, so teamrig stopped it and used none of it`);
+        }
+        return failed(`${label} would not start: ${quoted(messageOf(error))}`);
+    }
 }
 /**
  * The transport to a pinned terminal program, run once per request line. Each run reads the program's file, checks
@@ -71,14 +86,6 @@ export function pinnedTransport(pin, ports, options = {}) {
         catch (error) {
             return failed(`teamrig could not read or copy the terminal program ${pin.path}: ${quoted(messageOf(error))}`);
         }
-        try {
-            return answerOf(pin.path, await ports.run({ program, args: pin.args, env, input: line }));
-        }
-        catch (error) {
-            if (error instanceof ProgramOutputCapError) {
-                return failed(`the terminal program ${pin.path} printed more than ${PROTOCOL_OUTPUT_CAP_BYTES} bytes, so teamrig stopped it and used none of it`);
-            }
-            return failed(`the terminal program ${pin.path} would not start: ${quoted(messageOf(error))}`);
-        }
+        return runPinned(`the terminal program ${pin.path}`, ports.run, { program, args: pin.args, env, input: line });
     };
 }

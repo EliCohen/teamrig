@@ -22,7 +22,7 @@ import { DEFAULT_ALERTS, DEFAULT_BUDGET, DEFAULT_BURST, DEFAULT_RUSH, DEFAULT_RE
 import { OWNER_PROOF_ADAPTERS, isOwnerProofAdapterId } from "../owner-proof/port.js";
 import { SIGNATURE_ALGORITHMS, isSignatureAlgorithm, pinKeyProblem } from "../owner-proof/pin.js";
 import { isApprovalWord, isEffort, isModel, isSandboxName, isTerminalName } from "./launch.js";
-import { APPLY_FLAG_PATTERN, BUDGET_ACCOUNT_MAX_LENGTH, CLIENT_RECEIVER_PATTERN, CONNECTOR_LIMITS, CONFIG_LIMITS, DB_PROGRAM_NAME_PATTERN, DB_WRITE_ENTRYPOINT_LIMITS, DB_WRITE_NAME_LIMITS, GITHUB_LABEL_MAX_LENGTH, ISSUE_FIELD_NAME_MAX_LENGTH, MEETING_COLOUR_PATTERN, MEETING_HELD_TEXT_MAX_LENGTH, NODE_MODULE_PATTERN, REVIEW_PATH_LIMITS, RULE_CONFLICT_LIMITS, SERVICE_ROLE_LIMITS, } from "./limits.js";
+import { APPLY_FLAG_PATTERN, BUDGET_ACCOUNT_MAX_LENGTH, CLIENT_RECEIVER_PATTERN, CONNECTOR_LIMITS, CONFIG_LIMITS, DB_PROGRAM_NAME_PATTERN, DB_WRITE_ENTRYPOINT_LIMITS, DB_WRITE_NAME_LIMITS, GITHUB_LABEL_MAX_LENGTH, ISSUE_FIELD_NAME_MAX_LENGTH, MEETING_COLOUR_PATTERN, MEETING_HELD_TEXT_MAX_LENGTH, NODE_MODULE_PATTERN, REVIEW_PATH_LIMITS, RULE_CONFLICT_LIMITS, SERVICE_ROLE_LIMITS, TERMINAL_HOST_LIMITS, } from "./limits.js";
 import { HIRE_CAP_DROPPED, IDLE_RETIRE_DROPPED, LARGE_WINDOW_DROPPED } from "./migrate.js";
 import { ConfigReader, describe, isValidRegex, shortLine } from "./reader.js";
 import { splitAreaGlob } from "./areas.js";
@@ -409,6 +409,7 @@ export function parseConfig(raw, above) {
         sync: parseSync(read, read.section(raw, 'sync', '')),
         serviceRoles: parseServiceRoles(read, read.section(raw, 'serviceRoles', ''), sessions),
         connectors: parseConnectors(read, read.section(raw, 'connectors', '')),
+        terminalHosts: parseTerminalHosts(read, read.section(raw, 'terminalHosts', '')),
         alerts: parseAlerts(read, read.section(raw, 'alerts', '')),
         decisions: {
             batchTimesUtc: read.stringList(decisions, 'batchTimesUtc', 'decisions', DEFAULT_DECISIONS.batchTimesUtc, isUtcTime, CONFIG_LIMITS.decisionBatchTimes.maxItems),
@@ -761,6 +762,49 @@ function parseConnectors(read, raw) {
         }
     }
     return connectors;
+}
+const isSha256 = (text) => (TERMINAL_HOST_LIMITS.sha256Pattern.test(text) ? undefined : 'expected a sha256: 64 lowercase hex characters');
+/**
+ * `terminalHosts`: each outside host's pin under its name. A pin that names no program, or both a file and a manifest,
+ * is an issue and is left out, so teamrig never runs a host on half a pin.
+ */
+function parseTerminalHosts(read, raw) {
+    const names = Object.keys(raw);
+    if (names.length > TERMINAL_HOST_LIMITS.maxHosts) {
+        read.report('terminalHosts', `pins ${names.length} hosts; at most ${TERMINAL_HOST_LIMITS.maxHosts}`);
+        return {};
+    }
+    const hosts = {};
+    for (const name of names) {
+        const path = `terminalHosts.${name}`;
+        if (!TERMINAL_HOST_LIMITS.namePattern.test(name)) {
+            read.report(path, 'expected a host name: lower-case words joined by -');
+            continue;
+        }
+        const entry = read.objectItem(raw[name], path);
+        const pin = entry === undefined ? undefined : parseTerminalHostPin(read, entry, path);
+        if (pin !== undefined) {
+            hosts[name] = pin;
+        }
+    }
+    return hosts;
+}
+function parseTerminalHostPin(read, entry, at) {
+    const issues = read.issues.length;
+    const path = read.optionalString(entry, 'path', at, isAbsoluteFile);
+    const manifest = read.optionalString(entry, 'manifest', at, isAbsoluteFile);
+    const sha256 = read.requiredString(entry, 'sha256', at, isSha256);
+    const args = read.stringList(entry, 'args', at, [], shortLine(TERMINAL_HOST_LIMITS.argMaxLength), TERMINAL_HOST_LIMITS.maxArgs);
+    if ((entry['path'] === undefined) === (entry['manifest'] === undefined)) {
+        read.report(at, 'expected one of path (a host of one file) and manifest (its teamrig-host.json)');
+    }
+    if (read.issues.length > issues) {
+        return undefined;
+    }
+    if (manifest !== undefined) {
+        return { manifest, sha256, args };
+    }
+    return path === undefined ? undefined : { path, sha256, args };
 }
 /** The shape of a command name in the table (`issue close`): a name of this shape the table lacks may be a newer one. */
 const COMMAND_NAME_SHAPE = /^[a-z][a-z-]*(?: [a-z][a-z-]*){1,3}$/;

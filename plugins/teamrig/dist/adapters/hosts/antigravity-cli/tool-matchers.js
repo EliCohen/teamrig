@@ -7,7 +7,14 @@
  * `git push --force origin main` through that way. Each Claude Code tool here maps to the agy tools that do its job,
  * named from the tools this adapter's tool-call port reads; a tool agy has no counterpart for maps to none. A matcher
  * naming a tool this table does not know is refused, since a guess would either miss calls or guard the wrong tool.
+ *
+ * A few matchers name a family of tools by pattern rather than one tool: Claude Code and Codex name an MCP server's
+ * tool `mcp__<server>__<tool>`, agy names it with one underscore (the host study's ToolCallShape row), so the pattern
+ * is rewritten from the table below rather than refused, and a hook on MCP results (secret-redact) still loads there.
  */
+const AGY_PATTERN_OF = {
+    'mcp__.*': 'mcp_.*',
+};
 const AGY_TOOLS_OF = {
     Bash: ['run_command'],
     PowerShell: ['run_command'],
@@ -34,6 +41,11 @@ export function agyMatcherOf(matcher) {
     }
     const tools = new Set();
     for (const name of matcher.split(ALTERNATIVE)) {
+        const pattern = Object.hasOwn(AGY_PATTERN_OF, name) ? AGY_PATTERN_OF[name] : undefined;
+        if (pattern !== undefined) {
+            tools.add(pattern);
+            continue;
+        }
         const agyTools = Object.hasOwn(AGY_TOOLS_OF, name) ? AGY_TOOLS_OF[name] : undefined;
         if (agyTools === undefined) {
             return { ok: false, reason: `the matcher ${matcher} names ${name === '' ? 'an empty tool' : `the tool ${name}`}, which has no rule for an Antigravity tool` };

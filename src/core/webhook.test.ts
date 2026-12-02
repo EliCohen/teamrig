@@ -1,6 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { listening, readBody, stopped } from '../testing/local-server.ts';
 import { chatWebhook, httpsOnly, httpWebhook, WEBHOOK_MAX_CONTENT, type ChatWebhook } from './webhook.ts';
 
@@ -12,10 +13,16 @@ interface Heard {
   readonly body: unknown;
 }
 
+/** How long a spec waits for the server to hear a post its client gave up on. */
+const LATE_POST_MS = 2_000;
+
 describe('httpWebhook', () => {
   const heard: Heard[] = [];
   let server: Server;
   let base = '';
+
+  /** Takes the response the server holds back once it has heard a `/slow` post. */
+  let slowHeard: ((response: ServerResponse) => void) | undefined;
 
   before(async () => {
     server = createServer((request, response) => {
@@ -23,6 +30,7 @@ describe('httpWebhook', () => {
         const body: unknown = JSON.parse(text);
         heard.push({ method: request.method ?? '', path: request.url ?? '', contentType: request.headers['content-type'], body });
         if (request.url === '/slow') {
+          slowHeard?.(response);
           return;
         }
         if (request.url === '/moved') {
@@ -57,7 +65,13 @@ describe('httpWebhook', () => {
 
   it('names the status of a refused post, and a post with no answer in time', async () => {
     assert.equal(await httpWebhook().post(`${base}/gone`, 'RAN R1'), 'the webhook answered HTTP 404');
+    const slow = new Promise<ServerResponse>((hear) => {
+      slowHeard = hear;
+    });
     assert.equal(await httpWebhook(50).post(`${base}/slow`, 'RAN R1'), 'the webhook did not answer within 50 ms');
+    // The server may hear the post after its client gave up: heard in here, it never lands in a later spec's list. A
+    // stalled host can end the post before any of it is sent, so nothing is heard and the wait is bounded.
+    (await Promise.race([slow, delay(LATE_POST_MS, undefined, { ref: false })]))?.end();
   });
 
   it('follows no redirect: the post fails and the address it points to hears nothing', async () => {

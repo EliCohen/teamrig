@@ -3,7 +3,7 @@ import { readable } from "../slash/plan.js";
 import { ABSOLUTE, matchesKit } from "./route-kit.js";
 import { plainWordsOf } from "./route-line.js";
 import { isIssueCommand, MIGRATE_COMMAND } from "./service-commands.js";
-import { shipCallOf } from "./ship-role-call.js";
+import { shipCallOf, shipNearMissOf } from "./ship-role-call.js";
 /**
  * The call shapes a service role lets run (T2984, design 1): each table command as the CLI's own parser reads it, with
  * typed slots and no wildcard. `teamrig issue close <owner/name#n> [--comment "<text>"]`, through this install's own launcher, on a
@@ -106,4 +106,20 @@ async function migrateCallOf(words, parsed, context) {
 export async function shellRoleCallOf(call, context) {
     const [only] = call.readings;
     return call.dialect !== 'bash' || call.readings.length !== 1 || only === undefined ? undefined : roleCallOf(only, context);
+}
+/**
+ * The conditions a shell call's queued ship or merge failed when it runs the team's ship tool but is no role call, read
+ * through the same mask and parser as shellRoleCallOf, a relative tool path from the call's folder `cwd`; empty for any
+ * other dialect or line (shipNearMissOf, #1468).
+ */
+export async function shellShipNearMissOf(call, context, cwd) {
+    const [only] = call.readings;
+    if (call.dialect !== 'bash' || call.readings.length !== 1 || only === undefined) {
+        return [];
+    }
+    const scanned = roleScanTextOf(only);
+    const words = scanned === undefined ? undefined : plainWordsOf(only, scanned);
+    const parsed = words === undefined ? undefined : readable(words.slice(1), context.cli);
+    const [program] = words ?? [];
+    return program === undefined || parsed === undefined ? [] : shipNearMissOf(program, parsed, context, cwd);
 }
