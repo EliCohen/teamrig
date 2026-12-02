@@ -5,26 +5,26 @@ const TEAM_STEP_ID = 'team';
 function bindFix(command) {
     return `say which session this tab is: ${command} inbox read --session <id>`;
 }
-/** Every problem the report holds, in the order a person fixes them: install first, then the team, then this tab. */
+/** The missing steps of `results`, each with its fix. */
+function missingOf(results) {
+    return results.flatMap((result) => (result.state.kind === 'missing' ? [{ detail: result.state.detail, fix: result.state.fix }] : []));
+}
+/** Every problem the report holds, in the order a person fixes them: install first, then the team, this tab, then the setup flow. */
 export function statusProblems(report, command) {
-    const install = report.install.flatMap((result) => {
-        if (result.id === TEAM_STEP_ID && report.team.kind !== 'team') {
-            return [];
-        }
-        return result.state.kind === 'missing' ? [{ detail: result.state.detail, fix: result.state.fix }] : [];
-    });
+    const install = missingOf(report.install.filter((result) => result.id !== TEAM_STEP_ID || report.team.kind === 'team'));
+    const setup = missingOf(report.setup);
     const team = report.team;
     if (team.kind === 'broken') {
-        return [...install, { detail: `this project's team pointer cannot be read: ${team.problem}`, fix: `${command} doctor` }];
+        return [...install, { detail: `this project's team pointer cannot be read: ${team.problem}`, fix: `${command} doctor` }, ...setup];
     }
     if (team.kind === 'team' && team.seat.kind === 'unbound') {
-        return [...install, { detail: `this tab is no session of team ${team.team}`, fix: bindFix(command) }];
+        return [...install, { detail: `this tab is no session of team ${team.team}`, fix: bindFix(command) }, ...setup];
     }
-    return install;
+    return [...install, ...setup];
 }
-/** The install probes that could not tell (a throw or a time-out): neither a pass nor a fault, so never "all checks pass". */
+/** The install and setup probes that could not tell (a throw or a time-out): neither a pass nor a fault, so never "all checks pass". */
 function incompleteOf(report) {
-    return report.install.filter((result) => result.state.kind === 'unknown').length;
+    return [...report.install, ...report.setup].filter((result) => result.state.kind === 'unknown').length;
 }
 function teamPart(team) {
     switch (team.kind) {

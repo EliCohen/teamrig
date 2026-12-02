@@ -21,10 +21,13 @@ async function probeOne(step, deps, limit) {
 export async function checkInstall(steps, deps, limit) {
     return Promise.all(steps.map(async (step) => ({ id: step.id, title: step.title, state: await probeOne(step, deps, limit) })));
 }
-/** The results as lines for a person: a header with the counts, then one line per step with its detail and any fix. */
-export function installLines(results) {
+/**
+ * The results as lines for a person: a header, `section` (INSTALL, SETUP) with the counts, then one line per step with
+ * its detail and any fix.
+ */
+export function stepLines(section, results) {
     const count = (kind) => results.filter((result) => result.state.kind === kind).length;
-    const header = `INSTALL ${results.length} step(s): ${count('ok')} ok, ${count('missing')} missing, ${count('unknown')} unknown`;
+    const header = `${section} ${results.length} step(s): ${count('ok')} ok, ${count('missing')} missing, ${count('unknown')} unknown`;
     return [header, ...results.map(resultLine)];
 }
 function resultLine(result) {

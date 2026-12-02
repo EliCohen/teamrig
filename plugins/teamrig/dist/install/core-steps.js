@@ -33,6 +33,23 @@ export const GIT_STEP = {
     title: 'git on PATH',
     probe: (deps) => requirementState(deps, 'git', (problem) => problem.kind === 'git-missing' ? { kind: 'missing', detail: 'no git on PATH', fix: 'install git from git-scm.com, then start a new session' } : undefined, 'git is on PATH'),
 };
+/**
+ * Whether the node or git step shows `problem` as missing or unknown, so the status line already names it and the
+ * session start's requirements note need not say it again (T6213). Every other kind, a host's own version among them,
+ * stays in the note; the default keeps this core file free of host names, and the spec checks each kind against the
+ * steps' own probes.
+ */
+export function shownByInstallSteps(problem) {
+    switch (problem.kind) {
+        case 'git-missing':
+        case 'node-old':
+            return true;
+        case 'check-failed':
+            return problem.requirement === 'git' || problem.requirement === 'Node.js';
+        default:
+            return false;
+    }
+}
 /** The path helpers of the platform the paths come from. */
 function pathsOf(platform) {
     return platform === 'win32' ? win32 : posix;

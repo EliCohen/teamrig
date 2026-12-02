@@ -1,9 +1,17 @@
-import { resolveKitHome } from "../core/home.js";
+import { KIT_NAME, resolveKitHome } from "../core/home.js";
 import { KIT_VERSION } from "../core/version.js";
+import { HiringLog } from "../hiring/log.js";
+import { retiredSessions } from "../hiring/record.js";
 import { CORE_STEPS } from "../install/core-steps.js";
+import { SETUP_STEPS } from "../install/setup-steps.js";
 import { checkInstall, PROBE_TIMEOUT_MS } from "../install/steps.js";
 import { cliLauncherFolder } from "../restore/cli-launcher.js";
+import { VerdictStore } from "../rules/verdicts.js";
+import { SessionRecordStore } from "../sessions/record.js";
+import { installedEntry, uiFolder } from "../ui/install.js";
+import { openRuleLines } from "./commands/rule-conflicts.js";
 import { hostNameOf } from "./host.js";
+import { rosterOf } from "./kit.js";
 /**
  * The install steps every host shares (install/core-steps.ts), each probed under `PROBE_TIMEOUT_MS`, side by side:
  * PATH searches and an in-process version read, no program started and no network, so a session's start can run them.
@@ -13,17 +21,72 @@ export async function installResults(runtime, team) {
     const deps = { env: runtime.env, platform: runtime.platform, probe: runtime.probe, requirements: runtime.requirements, script: runtime.self.script, kitBin, team };
     return checkInstall(CORE_STEPS, deps, { timeoutMs: PROBE_TIMEOUT_MS, sleep: runtime.idleSleep });
 }
+/**
+ * The roster's sessions, retired ones and `self` left out, that have no session record: no tab of theirs ever started.
+ * The session asking is open now even when its record is not written yet, as at its own first start.
+ */
+async function unopenedOf(runtime, kit, roster, self) {
+    const { records } = await new HiringLog(runtime.files, kit.paths.hires).read();
+    const retired = new Set(retiredSessions(records).map((record) => record.session));
+    const live = roster.ids.filter((id) => !retired.has(id) && id !== self);
+    const opened = await new SessionRecordStore(runtime.files, kit.paths).readEach(live);
+    return live.filter((id) => opened.get(id) === undefined).map((id) => roster.nameOf(id) ?? id);
+}
+/**
+ * The rule lines left to judge: none once the team judged any (a kept conflict or a cleared line), so only a team that
+ * never ran the scan pays for one here.
+ */
+async function unjudgedRulesOf(runtime, kit, config) {
+    if (config.ruleConflicts.length > 0 || (await new VerdictStore(runtime.files, kit.paths.ruleVerdicts).read()).length > 0) {
+        return 0;
+    }
+    return openRuleLines(runtime, kit, config);
+}
+/** The pinned task UI's folder under the kit home, held to the pin as `teamrig ui` holds it before it starts it. */
+export async function uiLookOf(runtime, kitHome, pin) {
+    if (pin === undefined) {
+        return { kind: 'unreleased' };
+    }
+    const installed = await installedEntry(runtime.files, uiFolder(kitHome, pin.version, pin.sha256), pin.sha256);
+    switch (installed.state) {
+        case 'ok':
+            return { kind: 'installed', version: pin.version };
+        case 'none':
+            return { kind: 'missing', version: pin.version, why: 'is not installed' };
+        case 'changed':
+            return { kind: 'missing', version: pin.version, why: `changed since its install: ${installed.reason}` };
+    }
+}
+/**
+ * The setup flow's checks (install/setup-steps.ts) for a team whose config loaded, each under `PROBE_TIMEOUT_MS`; `self`
+ * is the asking tab's session id, which counts as opened.
+ */
+export async function setupResults(runtime, kit, config, self) {
+    const roster = await rosterOf(runtime, kit, config);
+    const deps = {
+        command: KIT_NAME,
+        lead: roster.nameOf(config.roles.lead) ?? config.roles.lead,
+        budgetOn: config.budget.enabled,
+        unopened: () => unopenedOf(runtime, kit, roster, self),
+        unjudgedRules: () => unjudgedRulesOf(runtime, kit, config),
+        ui: () => uiLookOf(runtime, kit.paths.kitHome, runtime.releasedUi),
+    };
+    return checkInstall(SETUP_STEPS, deps, { timeoutMs: PROBE_TIMEOUT_MS, sleep: runtime.idleSleep });
+}
 /** The seat of the team session `id` names in `config`: the lead's, a member's, or none when `id` is no session of it. */
 export function seatOf(roster, config, id) {
     if (id === undefined) {
         return { kind: 'unbound' };
     }
-    return { kind: 'bound', session: roster.nameOf(id) ?? id, lead: config.roles.lead === id };
+    return { kind: 'bound', id, session: roster.nameOf(id) ?? id, lead: config.roles.lead === id };
 }
 /**
- * The status report (status/report.ts) of this run: the running version, its AI CLI, `team`, and the install probes,
- * read once here so `doctor` and the session-start hook show the same thing.
+ * The status report (status/report.ts) of this run: the running version, its AI CLI, `team`, the install probes and,
+ * for `kit` when its config loaded, the setup flow's checks, read once here so `doctor` and the session-start hook
+ * show the same thing.
  */
-export async function readStatus(runtime, team, look) {
-    return { version: KIT_VERSION, host: hostNameOf(runtime), team, install: await installResults(runtime, look) };
+export async function readStatus(runtime, team, look, kit) {
+    const self = team.kind === 'team' && team.seat.kind === 'bound' ? team.seat.id : undefined;
+    const [install, setup] = await Promise.all([installResults(runtime, look), kit?.load.status === 'loaded' ? setupResults(runtime, kit, kit.load.config, self) : []]);
+    return { version: KIT_VERSION, host: hostNameOf(runtime), team, install, setup };
 }

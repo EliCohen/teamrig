@@ -14,6 +14,7 @@ import { nodeHostMemory } from "../delivery/memory.js";
 import { launchingShellsOf, nodeEvery, starterWatch } from "../delivery/starter-watch.js";
 import { nodeStepRunner } from "../delivery/steps.js";
 import { idleSleep, realSleep, systemClock } from "../core/lock.js";
+import { RELEASED_UI } from "../ui/pin.js";
 import { NODE_PATH_PROBE } from "../core/path-probe.js";
 import { NODE_FOLDER_LISTING } from "../core/folder-walk.js";
 import { storeWriter } from "../core/store-program.js";
@@ -106,6 +107,7 @@ export async function runWithNode(argv, entry) {
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         sleep: realSleep,
         idleSleep,
+        releasedUi: RELEASED_UI,
         git: GIT_CLI,
         pointerGit: GIT_POINTER,
         commitLog: GIT_COMMIT_LOG,

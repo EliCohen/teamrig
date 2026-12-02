@@ -135,11 +135,16 @@ export function resultLine(dialect, program, id, session) {
     }
     return dialect === 'powershell' ? `& ${powershellQuote(program)} ${tail}` : `${posixQuote(program)} ${tail}`;
 }
-/** Runs `argv` with `env`, its output kept rather than printed, for the store. */
+/**
+ * Runs `argv` with `env`, its output kept rather than printed, for the store. The run takes the hook line's `--host`:
+ * `runCli` chooses a run's host from its own words, and without it would take the team's first host, whose launcher
+ * may not pass the caller's restriction (T6225). The line itself cannot name one: `--host` is off the writer's flags.
+ */
 async function runWith(runtime, event, env, argv, deps) {
     const stdout = [];
     const stderr = [];
-    const code = await deps.run(argv, {
+    const hosted = runtime.hostId === undefined ? argv : [...argv, '--host', runtime.hostId];
+    const code = await deps.run(hosted, {
         ...runtime,
         out: { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) },
         readStdin: async () => '',

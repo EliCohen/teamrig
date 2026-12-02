@@ -41,6 +41,7 @@ import { contextSourceIfTold, hostHomeIfKnown, hostNameOf, leadLaunchFrom, model
 import { openKit, renameDepsOf, rosterOf, rulesClockOf, teamZone } from "../kit.js";
 import { EXIT } from "../runtime.js";
 import { readStatus, seatOf } from "../status.js";
+import { shownByInstallSteps } from "../../install/core-steps.js";
 import { statusSummary } from "../../status/report.js";
 import { hostSessionLookup } from "../session-process.js";
 import { projectRulesOf } from "../project-rules.js";
@@ -967,7 +968,8 @@ export async function sessionStart(args, runtime) {
     const restriction = event === undefined ? undefined : await restrictionOfEvent(runtime, event);
     const context = restriction === undefined ? rules : `${rules}\n${restrictionLine(restriction, KIT_NAME)}`;
     const requirementsNote = await requirementsNoteOnce({
-        problems: await runtime.requirements.problems(),
+        // The status line an opening session shows names what the node and git steps find: the note keeps the rest.
+        problems: (await runtime.requirements.problems()).filter((problem) => !opens || !shownByInstallSteps(problem)),
         log: new JsonlHintLog(hookLogOf(runtime, kit.paths, 'bind-hints')),
         hostSession: event?.session ?? null,
         now: new Date(runtime.clock.now()),
@@ -977,15 +979,15 @@ export async function sessionStart(args, runtime) {
         // A team whose sessions all stopped has no watch; the first to start brings it back, before any turn ends.
         await ensureWatch(runtime, kit, kit.load.config).catch(() => undefined);
     }
-    const status = opens ? await statusNoticeOf(runtime, { kind: 'team', team: found.team, seat: startSeatOf(kit, parts) }, { kind: 'found', team: found.team, load: kit.load }) : undefined;
+    const status = opens ? await statusNoticeOf(runtime, { kind: 'team', team: found.team, seat: startSeatOf(kit, parts) }, { kind: 'found', team: found.team, load: kit.load }, kit) : undefined;
     writeReply(runtime, 'session-start', sessionStartReply(context, [status, parts.duplicateNote, parts.modelNote, parts.recordNote, parts.envBindNote, requirementsNote]));
     return EXIT.ok;
 }
 /** What the TEAM install step says where no pointer names a team: the status line says "no team yet" in its place. */
 const NO_TEAM_HERE = 'no team found from here';
 /** The status line a session opens with (status/report.ts): the summary `teamrig doctor` prints first, from the same report. */
-async function statusNoticeOf(runtime, team, look) {
-    return statusSummary(await readStatus(runtime, team, look), KIT_NAME);
+async function statusNoticeOf(runtime, team, look, kit) {
+    return statusSummary(await readStatus(runtime, team, look, kit), KIT_NAME);
 }
 /** This tab's seat as the start found it: unknown where the config does not load, whose install step names that instead. */
 function startSeatOf(kit, parts) {

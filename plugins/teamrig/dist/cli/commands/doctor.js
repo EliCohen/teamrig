@@ -16,7 +16,7 @@ import { cliLauncherFolder } from "../../restore/cli-launcher.js";
 import { readWideAllow } from "../allow-scope.js";
 import { noPositionals } from "../args.js";
 import { launchHostOf, modelsIfKnown, pathsIfKnown, permissionsIfKept, transcriptsFolderIfKnown } from "../host.js";
-import { installLines } from "../../install/steps.js";
+import { stepLines } from "../../install/steps.js";
 import { statusLines } from "../../status/report.js";
 import { readStatus, seatOf } from "../status.js";
 import { envSession } from "./hook-input.js";
@@ -121,7 +121,7 @@ async function doctorStatus(runtime, look) {
     const { kit } = look;
     const session = envSession(runtime);
     const seat = kit.load.status !== 'loaded' || session === undefined ? { kind: 'unknown' } : seatOfNamed(kit.load.config, kit, session);
-    return readStatus(runtime, { kind: 'team', team: look.team, seat }, teamLookOf(look));
+    return readStatus(runtime, { kind: 'team', team: look.team, seat }, teamLookOf(look), kit);
 }
 /** The seat `$TEAMRIG_SESSION` names: its session when the roster knows the name, else unbound. */
 function seatOfNamed(config, kit, name) {
@@ -145,7 +145,8 @@ function seatOfNamed(config, kit, name) {
  * alerts name that resolves to no https URL (src/cli/login-page.ts; resolved, never posted or printed); and the kit home's
  * bin folder missing from the user's PATH (src/restore/user-path.ts; read, never written). After the findings, an
  * INSTALL section: each install step every host shares, probed live, with the fix for one missing
- * (src/install/core-steps.ts). First of all, a STATUS line, the one a session opens with (status/report.ts, T6213), and
+ * (src/install/core-steps.ts), then, for a team whose config loads, a SETUP section: the team setup flow's checks
+ * (src/install/setup-steps.ts). First of all, a STATUS line, the one a session opens with (status/report.ts, T6213), and
  * a line per problem with its fix; with no team found it prints STATUS and INSTALL only, and exits 0. It reads only and exits 0
  * like `check`: a finding is advice, and each line says the fix. `check` prints the context, allow and deny findings too.
  */
@@ -154,10 +155,10 @@ export async function doctor(args, runtime) {
     const look = await lookForKit(runtime);
     const status = await doctorStatus(runtime, look);
     statusLines(status, KIT_NAME).forEach((line) => runtime.out.stdout(line));
-    const install = installLines(status.install);
+    const steps = [...stepLines('INSTALL', status.install), ...(status.setup.length === 0 ? [] : stepLines('SETUP', status.setup))];
     if (look.kind === 'none') {
         // No team yet is a state to report, not a fault: the STATUS line says how to start one (T6213).
-        install.forEach((line) => runtime.out.stdout(line));
+        steps.forEach((line) => runtime.out.stdout(line));
         return EXIT.ok;
     }
     const { kit } = look;
@@ -198,6 +199,6 @@ export async function doctor(args, runtime) {
     });
     runtime.out.stdout(findings.length === 0 ? `DOCTOR clean, team ${paths.team}` : `DOCTOR ${findings.length} finding(s), team ${paths.team}`);
     findings.forEach((finding) => runtime.out.stdout(formatFinding(finding)));
-    install.forEach((line) => runtime.out.stdout(line));
+    steps.forEach((line) => runtime.out.stdout(line));
     return EXIT.ok;
 }
