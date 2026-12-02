@@ -83,6 +83,7 @@ import { EXIT, RefusedError, type CliRuntime, type ExitCode } from '../runtime.t
 import { addIssuePlan } from '../../sync/issue-at-add.ts';
 import { offGitHubRuleOf } from '../../sync/off-github.ts';
 import { ADD_ISSUE_FLAGS, addIssueAskOf, addIssueHost, addWithIssue } from './add-issue.ts';
+import { issueAssigneesOf } from '../../composition/issue-assignees.ts';
 import { loadTree, skillOwnersElsewhere, type KitTree, type TreeTeam } from '../tree.ts';
 import { readBursts } from '../burst-reading.ts';
 import { readScaleOutBudget } from '../hire-cost.ts';
@@ -249,7 +250,10 @@ async function addHere(args: ParsedArgs, runtime: CliRuntime, caller: string): P
   const ids = addInputIds(team, issue.value.kind === 'local' || issue.value.kind === 'later' ? { ...input, ref: issue.value.ref } : input);
   const end =
     issue.value.kind === 'open'
-      ? await addWithIssue((line) => runtime.out.stdout(line), team.register, await addIssueHost(runtime, scanner, team.config.github.stamp, team.config.connectors), by, ids, issue.value.draft)
+      ? await addWithIssue((line) => runtime.out.stdout(line), team.register, await addIssueHost(runtime, scanner, team.config.github.stamp, team.config.connectors), by, ids, issue.value.draft, {
+          assignees: issueAssigneesOf(team.config),
+          fields: team.config.github.fields,
+        })
       : { kind: 'written' as const, verdict: await team.register.add(by, ids), ref: undefined };
   if (end.kind === 'stopped') {
     return end.code;
