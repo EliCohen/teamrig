@@ -63,6 +63,7 @@ import { transcriptsIfKept } from '../host.ts';
 import { idleFactsOf } from '../idle-check.ts';
 import { logSizeWarnings } from '../log-size-check.ts';
 import { githubLateWarnings } from '../github-late-check.ts';
+import { areaLabelWarnings } from '../area-label-check.ts';
 import { promptHoldWarnings } from '../prompt-hold-page.ts';
 import { restartStalledWarnings } from '../restart-stalled-check.ts';
 import { hostSessionRunOf } from '../session-process.ts';
@@ -1278,6 +1279,7 @@ export async function checkReport(args: ParsedArgs, runtime: CliRuntime): Promis
   const fiveHour = await fiveHourWarnings(runtime.files, snapshotDirOf(own.config.budget, own.paths), own.config.budget, zone, now.getTime());
   const resets = resetExpiryWarnings(own.config.budget, zone, now.getTime());
   const late = await githubLateWarnings(runtime.files, own.paths, zone, now.getTime(), own.config.replies.targetHours);
+  const areas = await areaLabelWarnings(runtime.files, own.paths, own.config.github.areaOwners);
   const restore = await restoreLauncherWarnings(runtime.files, resolveKitHome(runtime.env, runtime.userHome));
   const holds = await promptHoldWarnings(runtime, own.paths, zone, new SecretScanner(own.config.register.secretPatterns), now.getTime());
   const logs = await logSizeWarnings(runtime.files, own.paths);
@@ -1291,7 +1293,7 @@ export async function checkReport(args: ParsedArgs, runtime: CliRuntime): Promis
   const autoMode = await autoModeStaleWarnings(runtime, own.paths, own.config);
   const roles = oversightRoleWarnings(loaded.tree, own.team);
   const lead = own.config.roles.lead;
-  return { sections, scope, skills, skillsDir: own.paths.skills, hires, unowned: [...unowned, ...idle, ...hooks, ...stamps, ...off, ...drift, ...autoMode, ...fiveHour, ...resets, ...restore, ...late, ...holds, ...logs, ...overCap, ...stalled, ...roles], lead, decisions };
+  return { sections, scope, skills, skillsDir: own.paths.skills, hires, unowned: [...unowned, ...idle, ...hooks, ...stamps, ...off, ...drift, ...autoMode, ...fiveHour, ...resets, ...restore, ...late, ...areas, ...holds, ...logs, ...overCap, ...stalled, ...roles], lead, decisions };
 }
 
 /**

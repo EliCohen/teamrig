@@ -20,7 +20,7 @@ import { formatIdlePassTrouble, type IdlePassTrouble } from './idle-pass-log.ts'
  * pane's read limit (LOG-SIZE, T3482) is the team's state, no one area's; a team past its tab cap (OVER-CAP, T5479)
  * is the whole team's tab count, no one session's; a team with no security reviewer or delivery owner, or one named
  * on a team it cannot reach (ROLE-MISSING, ROLE-UNREACHABLE, T5477), is a gap in the team config, which only the
- * lead sets. Such a
+ * lead sets, as is an area label on open issues that the area map routes to no one (AREA-UNMAPPED, T5797). Such a
  * warning goes to the team's lead, with the check it came from, so it never reaches no one: the lead fixes it, hands
  * it on or settles the check.
  */
