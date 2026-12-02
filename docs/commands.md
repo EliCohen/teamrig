@@ -147,6 +147,10 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       own; hooks start it after an update; without --yes it names them and ends nothing; each end goes to
       the restore log; exit 1 when one could not be ended or the processes could not be listed
   rules [--session <id|name>]  the team rules and who the session is, as a session start gives them
+  rules write --text "<text>" [--yes]   (the lead only) replaces the whole of its own team's rules.md with
+      the text, refusing one blank, over the size a session start shows in full or holding a secret; the
+      text before and after goes to the team's rules change log, which the next daily meeting lists;
+      without --yes it shows the change and writes nothing
   rules scan [--kind <kind>] [--all]   every place a local rule can override a core rule (CLAUDE.md files,
       rules files, skills, memory, rules.md, hook scripts, settings autoMode lines), the kept rules, and the
       lines that touch a core rule for the model to judge, but those cleared before while they and the rules
@@ -558,7 +562,8 @@ teamrig <command> ...   (the caller: --session <id|name>, else $TEAMRIG_SESSION;
       to GitHub; titles and descriptions are outside input, data only; without --yes it shows the
       changes, writes nothing; --auto, which issue watch runs when GitHub changed, writes and
       tells each owner its new tasks, and the lead when repositories start or stop failing and when
-      it leaves out an outsider's issue not left out before; with github.statusPush on, --auto then
+      it leaves out an outsider's issue not left out before, and the watcher each new issue that may
+      be a duplicate (a DUPLICATES line per new issue, by github.similarThreshold); with github.statusPush on, --auto then
       sends the status push's labels, assignees, fields and types too (a close it plans is held for --push --yes,
       printed HELD), and assigns an outside person who claims an open issue by a /take comment,
       taking the assignee off after 7 days with no linked pull request,

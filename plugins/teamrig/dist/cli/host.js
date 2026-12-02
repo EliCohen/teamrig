@@ -182,6 +182,16 @@ export function hostIdOf(runtime) {
     const chosen = Object.entries(runtime.shippedHosts).find(([, shipped]) => shipped.ports === runtime.host);
     return chosen === undefined ? DEFAULT_HOST : chosen[0];
 }
+/**
+ * The ports of host `id` for this run's environment and platform, for a command that reads what another host's
+ * sessions left, such as a restore reading each session through the host it ran in: the run's own host is the run's
+ * source, so a run on a host teamrig does not ship reads its own sessions too. Undefined for an id teamrig ships no
+ * adapter for.
+ */
+export function hostPortsById(runtime, id) {
+    const source = id === hostIdOf(runtime) ? runtime.host : runtime.shippedHosts[id]?.ports;
+    return source?.({ env: runtime.env, platform: runtime.platform });
+}
 /** The way to build the ports of every host adapter teamrig ships with, then the running host's. */
 function sourcesOf(runtime) {
     return [...Object.values(runtime.shippedHosts).map((shipped) => shipped.ports), runtime.host];

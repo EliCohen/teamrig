@@ -76,7 +76,7 @@ function resumeArgs(resume) {
  * pinned too (`workspaceWriteArgs`).
  *
  * Codex has no flag for a session's shown name or for a settings file loaded over the person's own, so `name` and
- * `settingsFile` pass nothing: the declaration keeps `sessions.open` unsupported until a live run proves a start.
+ * `settingsFile` pass nothing: the declaration keeps `sessions.open` partial and names both.
  */
 export function launchArgs(start) {
     return [

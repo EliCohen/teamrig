@@ -1,3 +1,4 @@
+import { HELP, HELP_FLAGS, VERSION } from "../cli/args.js";
 import { KIT_NAME } from "../core/home.js";
 import { isStaticWord, parseShell } from "../push-guard/tokenizer.js";
 /** The value a line gives `flag`, or undefined when it gives none. */
@@ -36,6 +37,14 @@ function openRule(tail, caller) {
 export function openTargetOf(tail) {
     const [target, extra] = positionalsOf({ flags: [...OPEN_COMMAND.flags, ...Object.values(CALLER_FLAGS)], switches: OPEN_COMMAND.switches }, tail);
     return extra === undefined ? target : undefined;
+}
+/**
+ * `rules write` through the writer (W2c, security T6013): only a team's lead runs it. The CLI writes only its caller's
+ * own team's rules.md, refuses a size past a session start's and a secret, and logs the text before and after outside
+ * the sandbox for the next daily meeting.
+ */
+function rulesWriteRule(_tail, caller) {
+    return caller.lead ? undefined : `rules write runs through the writer for a team's lead only; ask your lead to change the team rules`;
 }
 /** What `hire` may carry through the writer. */
 const HIRE_COMMAND = { flags: ['session', 'scope', 'reason', 'name', 'model', 'effort', 'review'], switches: ['yes'] };
@@ -89,6 +98,7 @@ export const WRITER_COMMANDS = {
     /** `retire` refuses a role holder and any caller but a lead over the session (src/hiring/retire.ts, D3). */
     retire: { flags: ['session', 'to', 'no-handover', 'reason'], switches: ['yes'] },
     open: { ...OPEN_COMMAND, rule: openRule },
+    'rules write': { flags: ['session', 'text'], switches: ['yes'], rule: rulesWriteRule },
 };
 /** The flags every command reads for its caller (src/cli/args.ts COMMON_FLAGS): through the writer, only the caller's own. */
 const CALLER_FLAGS = { session: 'session', team: 'team' };
@@ -133,10 +143,13 @@ function runsKit(command) {
 function staticIn(word, dialect) {
     return dialect === 'bash' ? isStaticWord(word) : !word.dynamic && word.string !== true;
 }
-/** True when the parse is one plain command the shell reads one way, with nothing around it. */
-function plainCommand(parse, dialect) {
+/**
+ * The words of `parse` when it is one plain command with nothing around it, else undefined. `subshells` is the one
+ * grouping it may sit in: none for a line read one way, its reading's own mark for one reading of several.
+ */
+function plainWordsOf(parse, dialect, subshells) {
     const [only, extra] = parse.commands;
-    return (parse.complete &&
+    const plain = parse.complete &&
         !parse.skipped &&
         !parse.bindingsUnclear &&
         parse.unreadBodies.length === 0 &&
@@ -144,11 +157,43 @@ function plainCommand(parse, dialect) {
         only !== undefined &&
         extra === undefined &&
         only.nesting === 0 &&
-        only.subshells.length === 0 &&
+        only.subshells.length === subshells.length &&
+        only.subshells.every((id, at) => id === subshells[at]) &&
         only.redirections.length === 0 &&
         only.stdin === undefined &&
         only.terminator === '' &&
-        only.words.every((word) => staticIn(word, dialect)));
+        only.words.every((word) => staticIn(word, dialect));
+    return plain ? only.words.map((word) => word.text) : undefined;
+}
+/** The items of a command's words with every comma list split: `lead,ui` and `lead ui` give the same items. */
+function commaItemsOf(words) {
+    return JSON.stringify(words.flatMap((word) => word.split(',')).filter((item) => item !== ''));
+}
+/**
+ * The words of the one plain command `parse` runs, or undefined. Where the shell's readings differ only in how they
+ * group a comma list, such as PowerShell's `--sessions lead,ui` (one word on 5.1's native line, two items to a cmdlet,
+ * T6224), it gives the reading that keeps each list one word, as the CLI reads a list. That is safe because the writer
+ * runs the words itself and no shell's reading of them ever runs; readings that differ in anything else are refused.
+ */
+function plainWords(parse, dialect) {
+    if (parse.readings === undefined) {
+        return plainWordsOf(parse, dialect, []);
+    }
+    const lists = [];
+    for (const [at, reading] of parse.readings.entries()) {
+        const words = plainWordsOf(reading, dialect, [-1 - at]);
+        if (words === undefined) {
+            return undefined;
+        }
+        lists.push(words);
+    }
+    const [first] = lists;
+    if (first === undefined || lists.some((words) => commaItemsOf(words) !== commaItemsOf(first))) {
+        return undefined;
+    }
+    const fewest = Math.min(...lists.map((words) => words.length));
+    const [kept, other] = [...new Set(lists.filter((words) => words.length === fewest).map((words) => JSON.stringify(words)))];
+    return kept === undefined || other !== undefined ? undefined : lists.find((words) => JSON.stringify(words) === kept);
 }
 /** The refusal of a line that runs teamrig some way the writer does not take, saying `why`. */
 export function writerRefusal(why) {
@@ -197,7 +242,7 @@ function flagProblem(name, spec, tail, caller) {
     return undefined;
 }
 /**
- * The teamrig run in `command`: passed when it runs none, refused unless it runs one plain command led by the kit's
+ * The teamrig run in `command`: passed when it runs none or one that only prints ({@link printsOnly}), refused unless it runs one plain command led by the kit's
  * own program (a bare `teamrig` or one of `programs`), else that run's words.
  */
 function kitRunOf(command, dialect, programs) {
@@ -205,18 +250,34 @@ function kitRunOf(command, dialect, programs) {
     if (!parse.commands.some(runsKit) && !(parse.readings ?? []).some((reading) => reading.commands.some(runsKit))) {
         return { kind: 'pass' };
     }
-    if (!plainCommand(parse, dialect)) {
+    const words = plainWords(parse, dialect);
+    if (words === undefined) {
         return writerRefusal('this line runs more than one plain command, or a word only the shell knows (a variable, a substitution, a glob, a redirection)');
     }
-    const [program, ...argv] = parse.commands[0].words.map((word) => word.text);
+    const [program, ...argv] = words;
     if (program === undefined || (program !== KIT_NAME && !programs.includes(program))) {
         return writerRefusal(`${program ?? 'the program'} is not how the writer runs ${KIT_NAME}: an assignment, a wrapper or another spelling leads the line`);
     }
-    return { kind: 'run', program, argv };
+    return printsOnly(argv) ? { kind: 'pass' } : { kind: 'run', program, argv };
+}
+/**
+ * True when `argv` only prints the usage, the version or one command's help: `help`, `version` and their flags first,
+ * or `--help` after plain words only (`set --help`, `inbox add -h`), as src/cli/run.ts runCli and src/cli/args.ts
+ * parseArgs read them, before they read or write any file. Such a run passes: it runs in the sandbox as typed, so a
+ * tab bound to no team, or a bound one, can read the version and the help before anything else (T6198).
+ */
+function printsOnly(argv) {
+    const [first = ''] = argv;
+    if (HELP.has(first) || VERSION.has(first)) {
+        return true;
+    }
+    const helpAt = argv.findIndex((word) => HELP_FLAGS.has(word));
+    return helpAt > 0 && argv.slice(0, helpAt).every((word) => !word.startsWith('-'));
 }
 /**
  * What the writer does with a shell call's `command` in `dialect`, for `caller`. `programs` are the spellings of the
- * kit's own program besides a bare `teamrig`, such as its resolved path. A line that runs no teamrig passes; one that
+ * kit's own program besides a bare `teamrig`, such as its resolved path. A line that runs no teamrig, or one that only
+ * prints the help or the version, passes; one that
  * runs it as one plain command off {@link WRITER_COMMANDS}, within its flags, is taken; every other teamrig run is
  * refused.
  */
@@ -253,7 +314,8 @@ function positionalsOf(spec, tail) {
 /**
  * What the writer does with a shell call from a tab bound to no team, in a folder tied to none (security D4): its one
  * bootstrap, `team create <team>` of a new top-level team on the tab's own folder, which the hook then binds the tab
- * to as that team's lead, is taken; every other teamrig run is refused, so no other command ever binds a tab.
+ * to as that team's lead, is taken; a run that only prints the help or the version passes, as it binds nothing; every
+ * other teamrig run is refused, so no other command ever binds a tab.
  */
 export function bootstrapLineOf(command, dialect, programs) {
     const run = kitRunOf(command, dialect, programs);

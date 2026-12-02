@@ -112,6 +112,16 @@ describe("teamrig's own hooks file, rewritten for Codex", () => {
     ]);
   });
 
+  // Codex fires this matcher on its apply_patch file edit, so a lost or renamed group would let an edit of the
+  // installed kit past install-guard there (T5715).
+  it('keeps the file-edit PreToolUse group with install-guard under the matcher it had (T5715)', () => {
+    const edit = file.hooks.PreToolUse?.find((group) => group.matcher === 'Write|Edit|MultiEdit|NotebookEdit');
+    const hooksOf = (command: string): readonly string[] => command.split(' hook ')[1]?.split(' --host ')[0]?.split(' ') ?? [];
+    assert.deepEqual(edit?.hooks.map((handler) => hooksOf(handler.command)), [
+      ['guards', 'pass-record-guard', 'install-guard', 'service-role-guard', 'secret-guard'],
+    ]);
+  });
+
   it('runs each hook through the kit launcher, naming its entry and its event, with no plugin folder or variable left', () => {
     for (const [event, groups] of Object.entries(file.hooks)) {
       for (const handler of groups.flatMap((group) => group.hooks)) {
@@ -132,6 +142,11 @@ describe("teamrig's own hooks file, rewritten for Codex", () => {
     const guards = TEAMRIG_HOOKS_TEXT.match(/dist\/cli\/guard-main\.js/gu)?.length ?? 0;
     assert.ok(guards > 0);
     assert.equal(handlers.filter((handler) => handler.command.includes('--launcher-entry guard-main ')).length, guards);
+  });
+
+  it('lets every group matching the question picker also match Codex request_user_input', () => {
+    const matchers = (file.hooks.PreToolUse ?? []).flatMap((group) => group.matcher ?? []).filter((matcher) => matcher.split('|').includes('AskUserQuestion'));
+    assert.deepEqual(matchers, ['AskUserQuestion|ExitPlanMode|request_user_input', 'AskUserQuestion|request_user_input']);
   });
 
   it("keeps each handler's own timeout, but the 3 seconds Codex gives a SessionEnd handler", () => {
@@ -214,9 +229,27 @@ describe('a Codex hooks file', () => {
     assert.equal(onlyHandler(fileWith({ timeout: 2 }, 'SessionEnd')).timeout, 2);
   });
 
-  it('keeps a matcher as it is', () => {
+  it('keeps a matcher naming no tool Codex calls by another name as it is', () => {
     const source = { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: 'node', args: [MAIN] }] }] } };
     assert.deepEqual(rewritten(source).file.hooks.PreToolUse?.map((group) => group.matcher), ['Bash|PowerShell']);
+  });
+
+  it('adds request_user_input once to a name list holding AskUserQuestion, and leaves any other regex unread', () => {
+    const group = (matcher: string): unknown => ({ matcher, hooks: [{ type: 'command', command: 'node', args: [MAIN] }] });
+    const source = {
+      hooks: {
+        PreToolUse: [group('AskUserQuestion'), group('ExitPlanMode|AskUserQuestion'), group('AskUserQuestion|request_user_input'), group('(AskUserQuestion|Bash)'), group('AskUserQuestionX')],
+      },
+    };
+    assert.deepEqual(
+      rewritten(source).file.hooks.PreToolUse?.map((entry) => entry.matcher),
+      ['AskUserQuestion|request_user_input', 'ExitPlanMode|AskUserQuestion|request_user_input', 'AskUserQuestion|request_user_input', '(AskUserQuestion|Bash)', 'AskUserQuestionX'],
+    );
+  });
+
+  it('lists a skipped handler under the matcher of the source file', () => {
+    const source = { hooks: { PreToolUse: [{ matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: 'node', args: ['wake'], asyncRewake: true }] }] } };
+    assert.deepEqual(rewritten(source).skipped, [{ event: 'PreToolUse', matcher: 'AskUserQuestion', words: ['node', 'wake'], reason: 'rewake Codex lacks' }]);
   });
 
   it('lists a skipped handler with its event, matcher and words', () => {

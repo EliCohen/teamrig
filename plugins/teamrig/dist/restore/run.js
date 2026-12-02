@@ -5,7 +5,7 @@ import { CARRY_TAIL_BYTES } from "../refresh/carry.js";
 import { turnRunning } from "../refresh/turn.js";
 import { resumeFolderOf } from "../sessions/resume-folder.js";
 import { ARCHIVE_KEEP_MS } from "./archive.js";
-import { chooseMode, CLOSED_KEEP_MS, continuePrompt, diedAt, endFactsOf, HUNG_AFTER_MS, judgeEntry, lastRecordedEffort, lostWorkOf, nearestExistingFolder, selectRestorePlan, summarizeRestore, } from "./plan.js";
+import { chooseMode, CLOSED_KEEP_MS, continuePrompt, diedAt, endFactsOf, HUNG_AFTER_MS, judgeEntry, lastRecordedEffort, lostWorkOf, nearestExistingFolder, placeByEntry, selectRestorePlan, summarizeRestore, } from "./plan.js";
 import { teamSessionOf } from "./teams.js";
 import { KIND_TAIL_BYTES, transcriptKindOf } from "./transcript-kind.js";
 /** How long the person has to start, idle or cancel the restore before it starts on its own. */
@@ -22,7 +22,7 @@ function reopenEffortOf(reader, team, text) {
     if (team?.effort !== undefined) {
         return { level: team.effort, from: 'config' };
     }
-    const last = lastRecordedEffort(reader, text);
+    const last = reader === undefined ? undefined : lastRecordedEffort(reader, text);
     return last === undefined ? undefined : { level: last, from: 'last run' };
 }
 /** The effort in words for the preview and the log: `high (config)`, `max (last run)` or `default`. */
@@ -35,6 +35,7 @@ async function factsOf(deps, entries, since) {
     const transcripts = new Map();
     const kinds = new Map();
     const stalled = new Set();
+    const unread = new Map();
     const now = deps.clock.now();
     // One at a time: on Windows each process check starts a program.
     for (const entry of entries) {
@@ -42,36 +43,53 @@ async function factsOf(deps, entries, since) {
         if (live) {
             running.add(entry.hostSession);
         }
-        const transcript = await deps.transcriptOf(entry);
+        const host = deps.hostOf(entry);
+        if (host.kind === 'unread') {
+            unread.set(entry.hostSession, host.why);
+            continue;
+        }
+        const transcript = await host.transcriptOf(entry);
         if (transcript !== undefined) {
             transcripts.set(entry.hostSession, transcript);
             const tail = await deps.readTail(transcript, KIND_TAIL_BYTES);
             if (tail !== undefined) {
-                kinds.set(entry.hostSession, transcriptKindOf(deps.reader, tail));
-                if (live && turnRunning(deps.reader, tail) && (await stalledSince(deps, transcript, now))) {
+                kinds.set(entry.hostSession, transcriptKindOf(host.reader, tail));
+                if (live && turnRunning(host.reader, tail) && (await stalledSince(deps, transcript, now))) {
                     stalled.add(entry.hostSession);
                 }
             }
         }
     }
     const closedByTeamrig = new Set(deps.teams.flatMap((team) => [...team.closed]));
-    return { now, since, shutdown: await deps.shutdowns.lastShutdown(), running, stalled, transcripts, kinds, placeOf: deps.placeOf, closedByTeamrig };
+    const placeOf = (entry) => {
+        const host = deps.hostOf(entry);
+        return host.kind === 'read' ? placeByEntry(host.placeOf)(entry) : undefined;
+    };
+    return { now, since, shutdown: await deps.shutdowns.lastShutdown(), running, stalled, transcripts, kinds, placeOf, unread, closedByTeamrig };
 }
 /** Whether the transcript was last written HUNG_AFTER_MS ago or more: a live turn writes it at each step. */
 async function stalledSince(deps, transcript, now) {
     const modifiedAt = await deps.modifiedAt(transcript);
     return modifiedAt !== undefined && now - modifiedAt >= HUNG_AFTER_MS;
 }
-/** The label is the team session's name, else the title the person gave the session, else its short id. */
+/** What a session of a host whose transcripts are not read leaves running, as far as the restore can tell: nothing. */
+const NOTHING_READ = { background: 0, crons: 0, wake: false };
+/**
+ * The label is the team session's name, else the title the person gave the session, else its short id. Each is read
+ * through the reader of the host the session ran in; a host teamrig cannot read tells only what its entry kept.
+ */
 async function itemOf(deps, facts, judged) {
     const { entry } = judged;
-    const transcript = facts.transcripts.get(entry.hostSession);
+    const host = deps.hostOf(entry);
+    const read = host.kind === 'read' ? host : undefined;
+    const transcript = read === undefined ? undefined : facts.transcripts.get(entry.hostSession);
     const text = (transcript === undefined ? undefined : await deps.readTail(transcript, CARRY_TAIL_BYTES)) ?? '';
-    const lost = lostWorkOf(deps.reader, text, Buffer.byteLength(text, 'utf8') >= CARRY_TAIL_BYTES, diedAt(entry, facts.shutdown?.start));
+    const lost = read === undefined ? NOTHING_READ : lostWorkOf(read.reader, text, Buffer.byteLength(text, 'utf8') >= CARRY_TAIL_BYTES, diedAt(entry, facts.shutdown?.start));
     const team = teamSessionOf(entry, deps.teams);
-    const label = team?.name ?? customTitleOf(deps.reader, text) ?? `session ${entry.hostSession.slice(0, 8)}`;
-    const resumeFolder = transcript === undefined ? undefined : resumeFolderOf(transcript, text, entry.projectDir, deps.projectsDir, deps.platform);
-    return { ...judged, transcript, resumeFolder, label, team, lost, effort: reopenEffortOf(deps.reader, team, text), ...chooseMode(entry, lost, team?.isLead === true) };
+    const title = read === undefined ? undefined : customTitleOf(read.reader, text);
+    const label = team?.name ?? title ?? `session ${entry.hostSession.slice(0, 8)}`;
+    const resumeFolder = read === undefined || transcript === undefined ? undefined : resumeFolderOf(transcript, text, entry.projectDir, read.projectsDir, deps.platform);
+    return { ...judged, transcript, resumeFolder, label, team, lost, effort: reopenEffortOf(read?.reader, team, text), ...chooseMode(entry, lost, team?.isLead === true) };
 }
 /**
  * The folder a restored session reopens in: the one `claude --resume` finds its transcript from, since Claude Code

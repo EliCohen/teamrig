@@ -16,6 +16,7 @@ import { SPOTLIGHT_LOG, spotlightHolderPath, spotlightLine, startSpotlight } fro
 import { MEETING_LAPSE_MS, MeetingStore, phaseOf, startingKindOf, stoppedAt } from "../../meeting/state.js";
 import { MergeLog } from "../../merge/merge-log.js";
 import { pendingSteps } from "../../steps/pending.js";
+import { RulesChangeLog, rulesChangeLines } from "../../rules/changes.js";
 import { goalScores } from "../../register/goal-board.js";
 import { windowOpensAfter } from "../../register/snapshot.js";
 import { currentWeekOf } from "../../register/week.js";
@@ -142,6 +143,18 @@ async function mergeDigestOf(runtime, mk, since, { own, teams }) {
         gated: teams.some((rolled) => rolled.config.pushGuard.pushToProtected === 'gated'),
     };
 }
+/**
+ * Each team's rules change log, the lead's team's first, then each team under it (T6077): a lead that rewrote its
+ * team's rules.md with `rules write`, from a sandbox too, shows at the owner's meeting.
+ */
+async function rulesChangesOf(runtime, { own, teams }) {
+    const readOf = async (rolled, team) => {
+        const log = new RulesChangeLog(runtime.files, rolled.paths.rulesChanges);
+        return { team, path: log.path, log: await log.read() };
+    };
+    const below = teams.filter((rolled) => rolled.team !== own.team);
+    return Promise.all([readOf(own, undefined), ...below.map((rolled) => readOf(rolled, rolled.team))]);
+}
 /** The range of the stats the agenda opens with: the last week, as `stats` reads by default. */
 export const AGENDA_STATS_RANGE = '7d';
 /**
@@ -190,6 +203,7 @@ async function printAgenda(args, runtime, mk, phase) {
     const scheduled = await new MeetingSchedule(runtime.files, mk.kit.paths.meetings).read();
     agendaMeetingLines(scheduled.meetings, mk.zone, mk.now).forEach((line) => runtime.out.stdout(line));
     mergeDigestLines(await mergeDigestOf(runtime, mk, since, rolled)).forEach((line) => runtime.out.stdout(line));
+    rulesChangeLines(await rulesChangesOf(runtime, rolled), since, mk.zone).forEach((line) => runtime.out.stdout(line));
     await read({ ...args, flags: new Map([['session', mk.lead]]) }, runtime);
     runtime.out.stdout(await weekLineOf(runtime, mk.kit, mk.config, mk.roster));
     const resets = resetSummaryLine(mk.config.budget.resets, mk.now, mk.zone, KIT_NAME);

@@ -10,6 +10,10 @@ export class UsageError extends Error {
 }
 /** Asks for the help of the command they follow, wherever a flag or word could stand: `set --help`, `inbox -h`. */
 export const HELP_FLAGS = new Set(['--help', '-h']);
+/** The first words that print the usage; the LLM guide documents them as `teamrig help`. */
+export const HELP = new Set(['help', ...HELP_FLAGS]);
+/** The first words that print the version; the LLM guide documents them as `teamrig version`. */
+export const VERSION = new Set(['version', '--version', '-v']);
 /**
  * The flags every command reads (#654): the caller and its team. A command that takes them for its own use lists them
  * in its flags; on any other, `runCli` checks them (src/cli/common-flags.ts) and the command ignores them.

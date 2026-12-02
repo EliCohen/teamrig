@@ -49,7 +49,7 @@ export const declaration: HostDeclaration = {
   apiVersion: '1.0.0',
   id: 'antigravity-cli',
   name: 'Antigravity CLI',
-  steps: ['host.hooks-file'],
+  steps: ['host.hooks-file', 'host.skills-folder'],
   sessionVariables: {
     marks: ['ANTIGRAVITY_CONVERSATION_ID'],
     identity: ['ANTIGRAVITY_CONVERSATION_ID'],
@@ -143,7 +143,10 @@ export const declaration: HostDeclaration = {
     'tabs.memory': NO_HOST_SUPPORT('terminal tab memory tracking'),
     'wake.api-retry': NO_HOST_SUPPORT('StopFailure hook'),
     'wake.cost': NO_HOST_SUPPORT('in-tab wake cost tracking'),
-    'skills.plugin': UNPROVED,
+    'skills.plugin': {
+      kind: 'supported',
+      proofs: [{ os: 'windows', toolVersion: '1.5.21', date: '2026-12-02', evidence: 'proofs/antigravity-cli.md#skillsplugin' }],
+    },
     'skills.team': UNPROVED,
     'skills.session-listing': UNPROVED,
     'helpers.start-rules': UNPROVED,

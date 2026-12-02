@@ -1,3 +1,4 @@
+import { DEFAULT_HOST } from "../../composition/adapters.js";
 import { DEFAULT_HEADROOM } from "../../config/defaults.js";
 import { ownLaunchOf } from "../../config/launch.js";
 import { errorMessage } from "../../core/guards.js";
@@ -13,13 +14,14 @@ import { shellCommand } from "../../open/quote.js";
 import { plainSessionEnv } from "../../open/session-env.js";
 import { RestoreArchive, restoreArchiveDir } from "../../restore/archive.js";
 import { RestoreRegistry, restoreLogPath, restoreSessionsDir } from "../../restore/registry.js";
+import { isUnsupported } from "../../ports/host/index.js";
 import { checkRestore, previewRestore, runRestore } from "../../restore/run.js";
 import { TranscriptFinder } from "../../restore/transcripts.js";
 import { noRoomText } from "../../sessions/headroom.js";
 import { onePositional, requiredFlag, UsageError } from "../args.js";
 import { EXIT, RefusedError } from "../runtime.js";
 import { admitBusyText, admitTab, dropTabHold } from "../headroom.js";
-import { cacheBinOf, childEnvOf, launcherOf, transcriptsFolderOf, transcriptsOf } from "../host.js";
+import { cacheBinOf, childEnvOf, hostPortsById, launcherOf, NO_TRANSCRIPTS_FOLDER } from "../host.js";
 import { hostSessionRunOf } from "../session-process.js";
 import { loadTree } from "../tree.js";
 import { handStep, hostExit, hostSessionArg, effortFlag, encodedPromptFlag, homeArgs, homeRuntimeOf, hostProgramOf, openSessionTab, stepFlagsOf, tabScriptOf, TERMINAL_LABELS, terminalFlag } from "./open.js";
@@ -174,11 +176,54 @@ async function endSession(runtime, entry) {
     }
     return runtime.sessionProcesses.end(pid, 'force');
 }
+/**
+ * How the restore reads the sessions of host `id`: its transcript reader, its transcripts folder and its launcher's
+ * reading of a session's place. A host teamrig ships no adapter for, or one missing any of the three, is unread, with
+ * the host's own reason.
+ */
+function restoreHostOf(runtime, id) {
+    const ports = hostPortsById(runtime, id);
+    if (ports === undefined) {
+        return { kind: 'unread', why: `${KIT_NAME} ships no host adapter ${id}` };
+    }
+    const { transcripts, launcher, paths } = ports;
+    if (isUnsupported(transcripts)) {
+        return { kind: 'unread', why: transcripts.notice };
+    }
+    if (isUnsupported(launcher)) {
+        return { kind: 'unread', why: launcher.notice };
+    }
+    if (isUnsupported(paths)) {
+        return { kind: 'unread', why: paths.notice };
+    }
+    const projectsDir = paths.transcriptsFolder(runtime.userHome);
+    if (projectsDir === undefined) {
+        return { kind: 'unread', why: NO_TRANSCRIPTS_FOLDER };
+    }
+    const finder = new TranscriptFinder(runtime.files, runtime.probe, projectsDir);
+    return { kind: 'read', reader: transcripts, placeOf: launcher.sessionPlaceOf, projectsDir, transcriptOf: (entry) => finder.find(entry) };
+}
+/**
+ * Each entry's host as the restore reads it, built once per host: the host the session ran in (`RestoreEntry.host`,
+ * none for the default host), whatever host the restore runs in, so one restore brings back the sessions of every
+ * AI CLI the machine ran.
+ */
+function restoreHostsOf(runtime) {
+    const built = new Map();
+    return (entry) => {
+        const id = entry.host ?? DEFAULT_HOST;
+        const known = built.get(id);
+        if (known !== undefined) {
+            return known;
+        }
+        const host = restoreHostOf(runtime, id);
+        built.set(id, host);
+        return host;
+    };
+}
 /** The restore over this machine: the kit home's sessions folder, every team on it, its processes and terminals. */
 async function restoreDepsOf(runtime, terminal) {
     const kitHome = resolveKitHome(runtime.env, runtime.userHome);
-    const projectsDir = transcriptsFolderOf(runtime);
-    const finder = new TranscriptFinder(runtime.files, runtime.probe, projectsDir);
     const { teams } = await loadTree(runtime);
     return {
         registry: new RestoreRegistry(runtime.files, restoreSessionsDir(kitHome)),
@@ -186,18 +231,15 @@ async function restoreDepsOf(runtime, terminal) {
         clock: runtime.clock,
         sleep: runtime.sleep,
         probe: runtime.probe,
-        reader: transcriptsOf(runtime),
-        placeOf: launcherOf(runtime).sessionPlaceOf,
         shutdowns: runtime.restore.shutdowns,
         countdown: runtime.restore.countdown,
         stops: runtime.restore.stops,
         teams: await restoreTeamsOf(runtime, teams),
         home: runtime.userHome,
-        projectsDir,
         platform: runtime.platform,
         roomWaitMs: roomWaitMsOf(teams),
         stillRunning: async (entry) => (await hostSessionRunOf(runtime, entry.pid)) !== 'other',
-        transcriptOf: (entry) => finder.find(entry),
+        hostOf: restoreHostsOf(runtime),
         modifiedAt: (path) => runtime.files.modifiedAt(path),
         end: (entry) => endSession(runtime, entry),
         readTail: (path, maxBytes) => runtime.files.readTail(path, maxBytes),

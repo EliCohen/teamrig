@@ -1349,7 +1349,8 @@ them (`add`, `set`, `inbox add` and the like) itself, as your session, and turns
 A lead's session may also set up its team this way: `team create` of a sub-team under its own team (`--parent`
 names its own team, and `--project` is not taken), `hire` (no `--approved-by` or `--burst`: under `hiring.policy`
 owner the owner approves the hire outside the sandbox) and `retire`, and `open` of one session of its own team or a
-team right under it (`--terminal` and `--resume` only, no `--project` or `--prompt`). None of them starts a session
+team right under it (`--terminal` and `--resume` only, no `--project` or `--prompt`), and `rules write` of its own
+team's `rules.md` (`--text` and `--yes` only; the next daily meeting lists the change). None of them starts a session
 looser than the lead's own sandbox, approval and network, read by a fixed order (sandbox `read-only` before
 `workspace-write` before `none`; approval `untrusted` before `on-request` and `on-failure` before `never`):
 
@@ -1533,7 +1534,9 @@ Flags:
   line that never wakes: a close of a task already done or dropped, teamrig's own labels and a label put on by a login
   in `github.owners` are not told, and the first read of an issue only marks it. A read cut short (over 10 pages of 100 posts per list, or the reviews of 20 pull requests)
   is told to the watcher and goes on from the cut next run; a failed one fails the repository and keeps its scan. A
-  run without `--auto` reads no posts. It reads every
+  run without `--auto` reads no posts. For each issue it adds, `--auto` prints a `DUPLICATES <task> <ref>:` line naming the
+  issues the register mirrors that may be its duplicates, as `teamrig issue similar` scores them (at most 3 at or above
+  the similarity threshold, or none), and tells the watcher those with candidates in one line that never wakes. It reads every
   repository, so it refuses `--repo`. With `github.statusPush` on it
   then sends the status push (`--push --yes`) too, labels, assignees, fields and types only: a close it plans is printed as a `HELD` line and
   sent only by a session's `--push --yes`. It counts its writes over the rolling hour in
@@ -4002,6 +4005,33 @@ Output (first lines):
 These rules win over conflicting CLAUDE.md, rules files, skills, memory, hook text and team rules. [brackets] name a value's config key.
 ```
 
+### teamrig rules write
+
+The lead replaces the whole of its own team's `rules.md` with new text: the route for a lead whose AI CLI
+runs sandboxed and cannot write the file itself. It refuses blank text, text over the size a session start
+shows in full, and text that looks like it holds a secret, since every session of the team reads the file.
+Before it writes, it appends the whole text before and after to the team's rules change log
+(`state/rules-changes.jsonl` in the team folder), and the next daily meeting lists each change. Without `--yes`
+it prints the change and writes nothing; text equal to the file's prints `UNCHANGED`.
+
+Flags:
+
+- `--text "<text>"`: the whole new `rules.md`.
+- `--yes`: write it.
+- `--session <id|name>`: who you are (the lead).
+
+Example:
+
+```sh
+teamrig rules write --session lead --text "- Every change is reviewed before it lands." --yes
+```
+
+Output:
+
+```text
+WROTE <team folder>/rules.md: 120 -> 46 characters, 3 line(s) removed, 1 added; the old text is in <team folder>/state/rules-changes.jsonl, and the next daily meeting lists the change
+```
+
 ### teamrig rules scan
 
 Lists every place a local rule can override a core rule, and the lines there for the model to judge. The places:
@@ -4311,6 +4341,9 @@ as an inbox line. So no session is told the meeting started, and none is woken. 
   one or a missed one is moved;
 - `MERGES`: under `pushGuard.pushToProtected: gated`, the branches merged with no approval since then (from
   `merges.jsonl` in `delivery.dir`), check-clean ones first, marked `CHECK-CLEAN` for security's weekly sample;
+- `RULES`: each `rules.md` change `rules write` made since then, the root team's first, then each team's under it
+  (`web/front`), with the lines it removed and added (8 at most; the whole text before and after stays in the
+  team's `state/rules-changes.jsonl`), so writing the old text back undoes one;
 - the lead's unread inbox lines, marked read;
 - the week's use, then the resets in stock (the `start` line, when [budget.resets] lists grants) and, under it, the
   planned week's fit to the weekly limit, as `plan` gives it.
@@ -5140,7 +5173,8 @@ live one may still be working. A discarded entry is not deleted: `restore check`
 `<home>/restore/archive/` (logged `archived <id> (<reason>)`) and delete it there 7 days later, so a session judged
 wrongly can still be found. This command prints each recorded session as `RESTORE` (how it comes back and at which
 effort, `(config)` or `(last run)`), `CLOSED`, `HUNG`, `KEEP` or `DISCARD`, with the reason, and what each lead's first prompt says of its team. It only
-reads.
+reads. Each session is read through the AI CLI it ran in, whichever AI CLI the restore runs in; one whose AI CLI keeps
+no transcript teamrig reads is `KEEP` (`its host's transcripts are not read: <why>`), its entry left as it is.
 
 Flags: none.
 
@@ -6673,7 +6707,10 @@ ones and drops those the plugin no longer ships. It copies from the installed pl
 checkout (`setup skills runs from the installed plugin's dist/cli/main.js`). It prints `PREVIEW nothing written (add
 --yes to write) <folder>: inserted <n>, unchanged <n>, changed <n>, removed <n>` (counted in files); when the folder
 already holds the same files, one `UNCHANGED` line. With `--yes` a folder that held files is first moved whole into
-the kit's `backups` folder, and a `NOTE` line says to start a new session, which loads the new skills.
+the kit's `backups` folder, and a `NOTE` line says to start a new session, which loads the new skills. A host that
+reads skills only beside a file of its own (Antigravity's `plugin.json`, which makes `plugins/teamrig` one plugin)
+gets that file too: the counts end `; marker files to write: <path>` while it is missing or differs, and it is
+written in place, never moved aside.
 
 Flags:
 

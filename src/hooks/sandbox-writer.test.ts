@@ -36,10 +36,29 @@ describe('writerLineOf', () => {
     assert.equal(kindOf(writerLineOf('teamrig add --title "a b"', 'cmd', CALLER, [])), 'take');
   });
 
+  it('takes a bare PowerShell comma list as the one word 5.1 hands a program, as every printed Next line writes it (T6224)', () => {
+    const create = { kind: 'take', command: 'team create', program: 'teamrig', argv: ['team', 'create', 'web', '--sessions', 'lead,ui', '--parent', 'alpha'] };
+    assert.deepEqual(writerLineOf('teamrig team create web --sessions lead,ui --parent alpha', 'powershell', LEAD, []), create);
+    assert.deepEqual(writerLineOf("teamrig team create web --sessions 'lead,ui' --parent alpha", 'powershell', LEAD, []), create, 'quoted, read one way');
+  });
+
+  it('refuses a PowerShell line whose readings differ in more than how they group a comma list (T6224)', () => {
+    for (const command of ['teamrig add --title a,b`0 --session w2', 'teamrig add --title a`0b', 'teamrig add --title a,b; rm x']) {
+      assert.equal(kindOf(writerLineOf(command, 'powershell', CALLER, [])), 'refuse', command);
+    }
+  });
+
   it('passes a line that runs no teamrig, one that only names it as data among them', () => {
     for (const command of ['git status', 'grep -r teamrig src', 'echo teamrig add', 'ls ~/.teamrig', 'npm test && git log -1']) {
       assert.deepEqual(bash(command), { kind: 'pass' }, command);
     }
+  });
+
+  it('passes a run that only prints the version or a command help, which no list command covers (T6198)', () => {
+    for (const command of ['teamrig version', 'teamrig help', 'teamrig hire --help', 'teamrig who --help', `${KIT_PATH} -v`]) {
+      assert.deepEqual(bash(command), { kind: 'pass' }, command);
+    }
+    assert.equal(kindOf(bash('teamrig set T12 --note --help')), 'refuse', 'a --help after a flag stays the flag value the CLI may read');
   });
 
   it('refuses a teamrig run inside a compound line, never running the teamrig part alone (C2)', () => {
@@ -98,7 +117,6 @@ describe('writerLineOf', () => {
       'teamrig add --title a --issue-repo o/r',
       'teamrig inbox add --from lead --to w2 --text hi',
       'teamrig list --host codex-cli',
-      'teamrig who --help',
       'teamrig set T1 --status done -- extra',
       'teamrig set T1 --status',
     ]) {
@@ -143,6 +161,19 @@ describe('writerLineOf', () => {
     assert.match(refusal(writerLineOf('teamrig hire ui --scope a --reason b --burst --yes', 'bash', LEAD, [])), /hire takes no --burst/);
   });
 
+  it("takes rules write from a team's lead alone, with its text and --yes only (W2c, T6077)", () => {
+    assert.deepEqual(writerLineOf('teamrig rules write --text "- one rule" --yes', 'bash', LEAD, []), {
+      kind: 'take',
+      command: 'rules write',
+      program: 'teamrig',
+      argv: ['rules', 'write', '--text', '- one rule', '--yes'],
+    });
+    const refusal = (line: WriterLine): string => (line.kind === 'refuse' ? line.reason : `not refused: ${line.kind}`);
+    assert.match(refusal(bash('teamrig rules write --text "- one rule" --yes')), /rules write runs through the writer for a team's lead only/);
+    assert.equal(kindOf(writerLineOf('teamrig rules write --text a --team beta --yes', 'bash', LEAD, [])), 'refuse', "another team's rules");
+    assert.equal(kindOf(writerLineOf('teamrig rules keep a.md:1 --rule 1 --wins local --yes', 'bash', LEAD, [])), 'refuse', 'the other rules commands stay off');
+  });
+
   it('says why and what to run instead', () => {
     const line = bash('teamrig add --title a; ls');
     assert.equal(line.kind, 'refuse');
@@ -167,6 +198,19 @@ describe('bootstrapLineOf (W2, D4)', () => {
 
   it('passes a line that runs no teamrig', () => {
     assert.deepEqual(bootstrapLineOf('git status', 'bash', []), { kind: 'pass' });
+  });
+
+  it('passes a run that only prints the version or the help, so a new user reads them before making a team (T6198)', () => {
+    for (const line of ['teamrig version', 'teamrig --version', 'teamrig -v', 'teamrig help', 'teamrig --help', 'teamrig set --help', 'teamrig inbox add -h', 'teamrig team create --help']) {
+      assert.deepEqual(bootstrapLineOf(line, 'bash', []), { kind: 'pass' }, line);
+    }
+    assert.deepEqual(bootstrapLineOf(`${KIT_PATH} version`, 'powershell', [KIT_PATH]), { kind: 'pass' }, 'its resolved path');
+  });
+
+  it('refuses a --help after a flag, which may stand as its value (liar: passes any line naming --help)', () => {
+    for (const line of ['teamrig add --title --help', 'teamrig who --session lead --help']) {
+      assert.match(refusal(bootstrapLineOf(line, 'bash', [])), /bound to no team/, line);
+    }
   });
 
   it('refuses every other command, which would bind an unbound tab (liar: binds for a command other than team create)', () => {

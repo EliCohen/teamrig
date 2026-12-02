@@ -10,7 +10,8 @@ import { EXIT, RefusedError } from "../runtime.js";
  * every other skill as a plugin-loading host's does. The folder is teamrig's alone: the copy makes it hold exactly the
  * installed plugin's skills, so the same command after an update rewrites them and drops the ones the plugin no
  * longer ships. Without --yes it only counts the files it would insert, keep, change and remove; with it, a folder
- * that held files is first moved whole into the kit's backups folder.
+ * that held files is first moved whole into the kit's backups folder. A marker file the host needs beside the folder
+ * (its port names it) is written when missing or different, and never moved aside, being teamrig's own text.
  */
 /** The plugin's skills, below its root: `<root>/skills/<skill>/SKILL.md` and the files beside each. */
 const PLUGIN_SKILLS = 'skills';
@@ -27,8 +28,9 @@ export async function skills(args, runtime) {
     const target = port.folder(runtime.userHome);
     const current = await filesBelow(runtime.files, target, path);
     const counts = countsOf(current, shipped);
-    const counted = `inserted ${counts.inserted}, unchanged ${counts.unchanged}, changed ${counts.changed}, removed ${counts.removed}`;
-    if (counts.inserted + counts.changed + counts.removed === 0) {
+    const stale = await staleMarkers(runtime.files, port.markers?.(runtime.userHome) ?? []);
+    const counted = `inserted ${counts.inserted}, unchanged ${counts.unchanged}, changed ${counts.changed}, removed ${counts.removed}${stale.length === 0 ? '' : `; marker files to write: ${stale.map((marker) => marker.path).join(', ')}`}`;
+    if (counts.inserted + counts.changed + counts.removed + stale.length === 0) {
         runtime.out.stdout(`UNCHANGED ${target}: teamrig's skills are already in it (${counted})`);
         return EXIT.ok;
     }
@@ -36,10 +38,15 @@ export async function skills(args, runtime) {
         runtime.out.stdout(`PREVIEW nothing written (add --yes to write) ${target}: ${counted}`);
         return EXIT.ok;
     }
-    const backup = current.size === 0 ? undefined : await movedAside(runtime, target, port.host, path);
-    for (const [relative, text] of shipped) {
-        await runtime.files.write(path.join(target, ...relative.split('/')), text);
+    const moved = counts.inserted + counts.changed + counts.removed > 0;
+    const backup = moved && current.size > 0 ? await movedAside(runtime, target, port.host, path) : undefined;
+    if (moved) {
+        for (const [relative, text] of shipped) {
+            await runtime.files.write(path.join(target, ...relative.split('/')), text);
+        }
     }
+    for (const marker of stale)
+        await runtime.files.write(marker.path, marker.text);
     runtime.out.stdout(`WROTE ${target}: ${counted}${backup === undefined ? '' : `; the old folder is at ${backup}`}`);
     port.afterWrite.forEach((line) => runtime.out.stdout(`  NOTE ${line}`));
     return EXIT.ok;
@@ -65,6 +72,15 @@ async function filesBelow(files, folder, path) {
     };
     await walk(folder, []);
     return found;
+}
+/** The marker files the host needs that are missing or hold other text than teamrig keeps in them. */
+async function staleMarkers(files, markers) {
+    const stale = [];
+    for (const marker of markers) {
+        if ((await files.read(marker.path)) !== marker.text)
+            stale.push(marker);
+    }
+    return stale;
 }
 function countsOf(before, after) {
     let inserted = 0;

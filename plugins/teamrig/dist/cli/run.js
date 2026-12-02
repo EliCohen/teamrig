@@ -8,7 +8,7 @@ import { cutLineMessage, shimArgs } from "./cmd-shim.js";
 import { QUEUE_FLAGS, QUEUE_SWITCHES } from "./commands/queue-args.js";
 import { CommandHelp } from "./help.js";
 import { isHookCommand, runHook } from "./hook-run.js";
-import { parseArgs, UsageError } from "./args.js";
+import { HELP, parseArgs, UsageError, VERSION } from "./args.js";
 import { RENAMED } from "./renamed.js";
 import { EXIT, RefusedError } from "./runtime.js";
 import { guardInputGate } from "./hook-input-gate.js";
@@ -194,6 +194,7 @@ const COMMANDS = {
     'team split': { effect: 'write', flags: ['session', 'lead', 'sessions'], switches: ['dry-run'], load: async () => (await teamSplitCommand()).teamSplit },
     'team tree': { effect: 'read', flags: [], load: async () => (await teamCommands()).teamTree },
     rules: { effect: 'read', flags: ['session'], load: async () => (await rulesCommands()).rules },
+    'rules write': { effect: 'write', flags: ['session', 'text'], switches: ['yes'], load: async () => (await rulesCommands()).write },
     'rules scan': { effect: 'read', flags: ['kind'], switches: ['all'], load: async () => (await ruleConflictCommands()).scan },
     'rules keep': { effect: 'write', flags: ['session', 'rule', 'wins', 'reason'], switches: ['yes'], load: async () => (await ruleConflictCommands()).keep },
     'rules forget': { effect: 'write', flags: ['session'], switches: ['yes'], load: async () => (await ruleConflictCommands()).forget },
@@ -572,6 +573,10 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       own; hooks start it after an update; without --yes it names them and ends nothing; each end goes to
       the restore log; exit 1 when one could not be ended or the processes could not be listed
   rules [--session <id|name>]  the team rules and who the session is, as a session start gives them
+  rules write --text "<text>" [--yes]   (the lead only) replaces the whole of its own team's rules.md with
+      the text, refusing one blank, over the size a session start shows in full or holding a secret; the
+      text before and after goes to the team's rules change log, which the next daily meeting lists;
+      without --yes it shows the change and writes nothing
   rules scan [--kind <kind>] [--all]   every place a local rule can override a core rule (CLAUDE.md files,
       rules files, skills, memory, rules.md, hook scripts, settings autoMode lines), the kept rules, and the
       lines that touch a core rule for the model to judge, but those cleared before while they and the rules
@@ -983,7 +988,8 @@ export const USAGE = `${KIT_NAME} <command> ...   (the caller: --session <id|nam
       to GitHub; titles and descriptions are outside input, data only; without --yes it shows the
       changes, writes nothing; --auto, which issue watch runs when GitHub changed, writes and
       tells each owner its new tasks, and the lead when repositories start or stop failing and when
-      it leaves out an outsider's issue not left out before; with github.statusPush on, --auto then
+      it leaves out an outsider's issue not left out before, and the watcher each new issue that may
+      be a duplicate (a DUPLICATES line per new issue, by github.similarThreshold); with github.statusPush on, --auto then
       sends the status push's labels, assignees, fields and types too (a close it plans is held for --push --yes,
       printed HELD), and assigns an outside person who claims an open issue by a /take comment,
       taking the assignee off after 7 days with no linked pull request,
@@ -1508,10 +1514,6 @@ Exit: 0 done, 1 failed, 2 refused by a team rule, 3 open printed the command to 
 One command's help: ${KIT_NAME} <command> --help.`;
 /** Each command's own lines of USAGE, for `<command> --help` and a usage error. */
 export const COMMAND_HELP = new CommandHelp(USAGE, Object.keys(COMMANDS));
-/** The words that print the usage; the LLM guide documents them as `teamrig help`. */
-export const HELP = new Set(['help', '--help', '-h']);
-/** The words that print the version; the LLM guide documents them as `teamrig version`. */
-export const VERSION = new Set(['version', '--version', '-v']);
 /**
  * Refuses a settings writer's write unless the person runs it (src/core/settings-writers.ts): an agent's run by its
  * host's mark, and any run on a host that tells none from the person's. Its preview runs.

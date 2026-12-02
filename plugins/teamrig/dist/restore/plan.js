@@ -33,9 +33,13 @@ export const CLOSED_KEEP_MS = 48 * 60 * 60_000;
  * hung tab is only offered, never ended unasked.
  */
 export const HUNG_AFTER_MS = 3 * 60 * 60_000;
+/** Reads an entry's place through one host's launcher, from the words the entry kept. */
+export function placeByEntry(sessionPlaceOf) {
+    return (entry) => sessionPlaceOf({ startedAs: entry.entrypoint, sessionKind: entry.sessionKind });
+}
 export function judgeEntry(entry, facts) {
     const session = entry.hostSession;
-    const place = facts.placeOf({ startedAs: entry.entrypoint, sessionKind: entry.sessionKind });
+    const place = facts.placeOf(entry);
     if (place === 'elsewhere') {
         return { verdict: 'discard', reason: entry.entrypoint === undefined ? 'not a terminal session' : `not a terminal session (${entry.entrypoint})` };
     }
@@ -50,6 +54,10 @@ export function judgeEntry(entry, facts) {
     }
     if (facts.now - entry.updatedAt > MAX_ENTRY_AGE_MS) {
         return { verdict: 'discard', reason: 'stale' };
+    }
+    const unread = facts.unread.get(session);
+    if (unread !== undefined) {
+        return { verdict: 'keep', reason: `its host's transcripts are not read: ${unread}` };
     }
     // Before `active since logon`: a tab that hung after this logon began is still hung (10-31, T1744).
     if (facts.running.has(session) && facts.stalled.has(session)) {

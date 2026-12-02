@@ -159,6 +159,8 @@ export function teamPaths(kitHome, team, hostSkills, overrides = {}) {
         promptAnswersLock: join(state, 'prompt-answers.lock'),
         acts: join(state, 'acts.jsonl'),
         actsLock: join(state, 'acts.lock'),
+        rulesChanges: join(state, 'rules-changes.jsonl'),
+        rulesChangesLock: join(state, 'rules-changes.lock'),
         turnLog: join(state, 'turn-log'),
         sessions: join(state, 'sessions'),
         tabs: join(state, 'tabs'),
